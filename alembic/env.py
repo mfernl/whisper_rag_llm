@@ -5,15 +5,22 @@ from sqlalchemy import pool
 
 from alembic import context
 
-from app.database import Base, pg_uri
-import app.models
+from app.database import get_engine
+pg_uri = get_engine().url
+
+from app.models import Base
 
 from pgvector.sqlalchemy import Vector
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
-config.set_main_option('sqlalchemy.url', pg_uri)
+# pg_uri is a sqlalchemy URL object: str() would hide the password as ***.
+# '%' is doubled because Alembic's config uses ConfigParser interpolation.
+config.set_main_option(
+    'sqlalchemy.url',
+    pg_uri.render_as_string(hide_password=False).replace('%', '%%'),
+)
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.

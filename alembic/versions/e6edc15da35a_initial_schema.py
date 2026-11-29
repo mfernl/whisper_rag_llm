@@ -1,4 +1,4 @@
-"""esquema inicial
+"""initial schema
 
 Revision ID: e6edc15da35a
 Revises: 
@@ -118,4 +118,5 @@ def downgrade() -> None:
     op.drop_table('users')
     op.drop_index(op.f('ix_admins_id'), table_name='admins')
     op.drop_table('admins')
+    op.execute("DROP EXTENSION IF EXISTS vector")
     # ### end Alembic commands ###

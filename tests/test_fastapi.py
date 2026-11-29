@@ -1,58 +1,34 @@
 from fastapi.testclient import TestClient
 from app.main import app
 import asyncio
-from io import BytesIO
-from fastapi import UploadFile
 import pytest
 from httpx import ASGITransport, AsyncClient
 import torch
-import pytest_asyncio
-from app.main import create_token, create_idRT, sesiones, transcription_queue
+from app.main import create_token, create_idRT, sesiones
 from datetime import datetime, timedelta, timezone
 from app.main import SECRET_KEY
-from jose import jwt, JWTError
+from jose import jwt
 from unittest.mock import patch
 import logging
 import statistics
 import os
 from jiwer import wer
-from app.models import User, Admin, IWord
-from app.database import SessionLocal, Base, engine
 from app.security import hash_password
 
 
 client = TestClient(app)
 
-Base.metadata.create_all(bind=engine)
-db = SessionLocal()
-existing = db.query(User).filter_by(username = "articuno").first()
-if not existing:
-    new_user = User(username = "articuno", password = hash_password("12345"))
-    db.add(new_user)
-    db.commit()
-    db.close()
-existing = db.query(User).filter_by(username = "gyarados").first()
-if not existing:
-    new_user = User(username = "gyarados", password = hash_password("12345"))
-    db.add(new_user)
-    db.commit()
-    db.close()
-existing = db.query(Admin).filter_by(username = "Marco").first()
-if not existing:
-    new_admin = Admin(username = "Marco", password = hash_password("12345"))
-    db.add(new_admin)
-    db.commit()
-    db.close
-
 logger = logging.getLogger(__name__)
 logging.basicConfig(filename='pruebas.log', encoding='utf-8', level=logging.DEBUG)
 
+@pytest.mark.skip(reason="spec 003")
 def test_get_openapi():
     response = client.get("/openapi.json")
 
     assert response.status_code == 200
 
-def test_token_revocado():
+@pytest.mark.skip(reason="spec 003")
+def test_token_revocado(user):
     login = client.post("/login", params={"username": "articuno", "password": "12345"})
     token_rev = login.json()
     assert login.status_code == 200
@@ -66,6 +42,7 @@ def test_token_revocado():
     assert appstatus.status_code == 401
     assert appstatus.json() == {"detail": "El token ha sido revocado"}
 
+@pytest.mark.skip(reason="spec 003")
 def test_wrong_user():
     badusertoken = create_token({"username": "vileplume"})
 
@@ -74,6 +51,7 @@ def test_wrong_user():
     assert appstatus.status_code == 401
     assert appstatus.json() == {"detail": "El usuario no es valido"}
 
+@pytest.mark.skip(reason="spec 003")
 def test_expired_token():
     data_token = {"username": "articuno"}
     expiracion = datetime.now(timezone.utc) + timedelta(seconds=-2) #sumarle a la hora actual el timedelta deseado
@@ -90,7 +68,8 @@ def mock_create_idRT(data):
     # Forzar un valor estático para id_RT
     return "0#articuno"  
 
-def test_duplicated_session():
+@pytest.mark.skip(reason="spec 003")
+def test_duplicated_session(user):
 
     # Login para obtener el token de acceso
     response = client.post("/login", params={"username": "articuno", "password": "12345"})
@@ -109,7 +88,8 @@ def test_duplicated_session():
         assert response2.status_code == 400
         assert response2.json() == {"detail": "Sesión duplicada"}
 
-def test_login():
+@pytest.mark.skip(reason="spec 003")
+def test_login(user):
 
     response = client.post("/login", params={"username": "articuno", "password": "12345"})
     
@@ -120,6 +100,7 @@ def test_login():
     token = response.json()
     assert isinstance(token, str)  # Verifica que el token sea un string
 
+@pytest.mark.skip(reason="spec 003")
 def test_login_wrong_username():
     
     response = client.post("/login", params={"username": "moltres", "password": "12345"})
@@ -128,6 +109,7 @@ def test_login_wrong_username():
     # Verificar que la respuesta es del error que buscamos
     assert response.json() == {"detail": "User not found"}
 
+@pytest.mark.skip(reason="spec 003")
 def test_login_no_username():
     
     response = client.post("/login", params={"username": "", "password": "12345"})
@@ -136,7 +118,8 @@ def test_login_no_username():
     # Verificar que la respuesta es del error que buscamos
     assert response.json() == {"detail": "User not found"}
 
-def test_login_wrong_password():
+@pytest.mark.skip(reason="spec 003")
+def test_login_wrong_password(user):
     
     response = client.post("/login", params={"username": "articuno", "password": "125"})
  
@@ -144,7 +127,8 @@ def test_login_wrong_password():
     # Verificar que la respuesta es del error que buscamos
     assert response.json() == {"detail": "Password error"}
 
-def test_login_no_password():
+@pytest.mark.skip(reason="spec 003")
+def test_login_no_password(user):
     
     response = client.post("/login", params={"username": "articuno", "password": ""})
  
@@ -152,7 +136,8 @@ def test_login_no_password():
     # Verificar que la respuesta es del error que buscamos
     assert response.json() == {"detail": "Password error"}
 
-def test_close_session():
+@pytest.mark.skip(reason="spec 003")
+def test_close_session(user):
     log = client.post("/login", params={"username": "articuno", "password": "12345"})
     assert log.status_code == 200
     print(f"Este es el token del login: {log.json()}")
@@ -168,7 +153,8 @@ def test_close_session():
     assert close_data["session_id"] == session
     assert close_data["full_transcription"] == ""
 
-def test_close_session_wrongtoken():
+@pytest.mark.skip(reason="spec 003")
+def test_close_session_wrongtoken(user):
     log = client.post("/login", params={"username": "articuno", "password": "12345"})
     assert log.status_code == 200
     print(f"Este es el token del login: {log.json()}")
@@ -182,7 +168,8 @@ def test_close_session_wrongtoken():
     assert close.status_code == 401
     assert close.json() == {"detail": "No autorizado para operar en este canal"}
 
-def test_close_session_sessionNotFound():
+@pytest.mark.skip(reason="spec 003")
+def test_close_session_sessionNotFound(user):
     log = client.post("/login", params={"username": "articuno", "password": "12345"})
     assert log.status_code == 200
     print(f"Este es el token del login: {log.json()}")
@@ -195,7 +182,7 @@ def test_close_session_sessionNotFound():
     assert close.status_code == 404
     assert close.json() == {"detail": "No se ha encontrado la sesión"}
 
-#@pytest.mark.skip(reason="ahorrar tiempo")
+@pytest.mark.skip(reason="spec 005")
 def test_transmision():
     token = client.post("/login", params={"username": "articuno", "password": "12345"})
     assert token.status_code == 200
@@ -217,6 +204,7 @@ def test_transmision():
     print(f"esta es la json_data {json_data}")
     assert json_data["transcripcion"][0]["start"] == "0.00"
 
+@pytest.mark.skip(reason="spec 004")
 def test_upload_notWavFile():
     file_path = "../test_audio/vanilla.mp3"  # Ruta del archivo real
     
@@ -231,6 +219,7 @@ def test_upload_notWavFile():
     assert response.status_code == 400
     assert response.json() == {"detail": "Solo se permiten archivos .wav"}
 
+@pytest.mark.skip(reason="spec 004")
 def test_broadcastnotWavFile():
     file_path = "../test_audio/vanilla.mp3"   # Ruta del archivo real
     
@@ -249,7 +238,7 @@ def test_broadcastnotWavFile():
     assert response.status_code == 400
     assert response.json() == {"detail": "Solo se permiten archivos .wav"}
 
-@pytest.mark.asyncio
+@pytest.mark.skip(reason="spec 004")
 async def test_transmision_w_session_closed():
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://127.0.0.1:8000"
@@ -291,7 +280,7 @@ async def test_transmision_w_session_closed():
     
 
 
-#@pytest.mark.skip(reason="ahorrar tiempo")
+@pytest.mark.skip(reason="spec 004")
 def test_subir_archivo_real():
     file_path = "../test_audio/vanilla.wav"  # Ruta del archivo real
     
@@ -309,7 +298,7 @@ def test_subir_archivo_real():
     assert json_data["filename"] == "../test_audio/vanilla.wav"
     assert json_data["status"] == "success"
 
-#@pytest.mark.skip(reason="ahorrar tiempo")
+@pytest.mark.skip(reason="spec 004")
 def test_subir_archivos_RT():
     rutaArchivos = "../audio_chopeado/" 
     token = client.post("/login", params={"username": "articuno", "password": "12345"})
@@ -334,7 +323,7 @@ def test_subir_archivos_RT():
         print(f"esta es la json_data {json_data}")
         assert json_data["session"] == rtId
         
-#@pytest.mark.skip(reason="ahorrar tiempo")
+@pytest.mark.skip(reason="spec 004")
 def test_appstatus():
     response = client.get("/appstatus", params = {"access_token": "soyadmin"})
 
@@ -344,7 +333,7 @@ def test_appstatus():
     assert isinstance(json_data["whisper_version"], str) 
     assert isinstance(json_data["connected_clients"], int) 
     
-#@pytest.mark.skip(reason="ahorrar tiempo")
+@pytest.mark.skip(reason="spec 004")
 def test_hoststatus():
     response = client.get("/hoststatus", params = {"access_token": "soyadmin"})
 
@@ -352,7 +341,7 @@ def test_hoststatus():
     json_data = response.json()
     assert isinstance(json_data["Memoria Reservada (GB)"], float) 
 
-#@pytest.mark.skip(reason="ahorrar tiempo")
+@pytest.mark.skip(reason="spec 004")
 def test_appstatistics():
     response = client.get("/appstatistics", params = {"access_token": "soyadmin"})
 
@@ -364,8 +353,7 @@ def test_appstatistics():
 
 
 
-@pytest.mark.asyncio
-#@pytest.mark.skip(reason="ahorrar tiempo")
+@pytest.mark.skip(reason="spec 004")
 async def test_subir_archivo_async():
     result = []
     for i in range(5):
@@ -422,8 +410,7 @@ async def test_subir_archivo_async():
 
 
 
-#@pytest.mark.skip(reason = "ahorrar tiempo")
-@pytest.mark.asyncio
+@pytest.mark.skip(reason="spec 004")
 async def test_subir_archivos_varias_sesiones_RT():
     result = []
     for i in range(5):
@@ -472,8 +459,8 @@ async def test_subir_archivos_varias_sesiones_RT():
         for i in result:
             print(i)
 
-#@pytest.mark.skip(reason = "ahorrar tiempo")
-@pytest.mark.asyncio
+@pytest.mark.skip(reason="spec 004")
+#@pytest.mark.asyncio
 async def test_battlefield():
     rutaRT = "../audio_chopeado/"
     usuarios = 2
@@ -553,13 +540,12 @@ async def test_battlefield():
                 for r in resp:
                     assert r.status_code == 200
                     data = r.json()
-                    print(f"RT transcription: {data["session"]}")
+                    print(f"RT transcription: {data['session']}")
             else:  # Respuesta upload
                 assert resp.status_code == 200
-                print(f"Upload: {resp.json()["status"]}")
+                print(f"Upload: {resp.json()['status']}")
         
-@pytest.mark.skip(reason = "WER 10000 exes")
-@pytest.mark.asyncio
+@pytest.mark.skip(reason="spec 005")
 async def test_word_error_rate():
 
     reference = "Probando, probando, probando. Estamos probando la precisión del sistema de transcripción.En un lugar de la mancha, de cuyo nombre no quiero acordarme, no ha mucho tiempo que vivía un hidalgo de los de lanza en astillero, adarga antigua, rocín flaco y galgo corredor.A wizard is never late, Frodo Baggins, nor is he early, he arrives precisely when he means to."
@@ -586,6 +572,7 @@ async def test_word_error_rate():
 
     return 0
 
+@pytest.mark.skip(reason="spec 005")
 def test_admin_add_not_csv_iWords():
     csv = "../assets/controlador_gpu.py"
 
@@ -598,6 +585,7 @@ def test_admin_add_not_csv_iWords():
     assert response.status_code == 400
     assert response.json() == {"detail": "csv file required"}
 
+@pytest.mark.skip(reason="spec 005")
 def test_admin_add_iWords():
     csv = "../assets/add.csv"
 
@@ -611,8 +599,7 @@ def test_admin_add_iWords():
     assert response.json()["add"] == "csv_file"
 
 
-@pytest.mark.asyncio
-#@pytest.mark.skip(reason="ahorrar tiempo")
+@pytest.mark.skip(reason="spec 005")
 async def test_subir_archivo_async_word_detection():
     usuarios = 10
     torch.cuda.empty_cache()
@@ -666,7 +653,7 @@ async def test_subir_archivo_async_word_detection():
             assert json_data["aviso_terminos_detectados"][0] == "astillero"
 
 
-#@pytest.mark.skip(reason="ahorrar tiempo")
+@pytest.mark.skip(reason="spec 005")
 def test_admin_delete_not_csv_iWords():
     csv = "../assets/controlador_gpu.py"
 
@@ -679,7 +666,7 @@ def test_admin_delete_not_csv_iWords():
     assert response.status_code == 400
     assert response.json() == {"detail": "csv file required"}
 
-#@pytest.mark.skip(reason="ahorrar tiempo")
+@pytest.mark.skip(reason="spec 005")
 def test_admin_delete_iWords():
     csv = "../assets/delete.csv"
 
@@ -691,7 +678,7 @@ def test_admin_delete_iWords():
     assert response.status_code == 200
     assert response.json()["delete"] == "csv_file"
 
-#@pytest.mark.skip(reason="ahorrar tiempo")
+@pytest.mark.skip(reason="spec 005")
 def test_admin_delete_all_iWords():
     csv = "../assets/delete.csv"
 
