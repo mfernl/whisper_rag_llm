@@ -251,10 +251,15 @@
 
 ### T16. Delete the dead code in `app/main.py`
 - **Closes:** G6.
-- **Depends on:** TODO
-- **Steps:** TODO
-- **Done when:** TODO
-- **Commit:** TODO
+- **Depends on:** T13 (it proves that `alembic upgrade head` creates the `vector` extension; `test_pgEngineSetup` already proves it creates the tables), so the commented-out code has no job left.
+- **Steps:**
+  - In `app/main.py`, delete the commented-out block above `lifespan`: the comment about pgvector, the `CREATE EXTENSION IF NOT EXISTS vector` lines and `Base.metadata.create_all(bind=engine)`.
+  - Check that no import was left unused (`text`, `Base` and `engine` were already removed in T4).
+- **Done when:**
+  - `python -m py_compile app\main.py` gives no error.
+  - `findstr /s /n /c:"create_all" /c:"CREATE EXTENSION" app\*.py` finds nothing. The schema is created only by the migration (R2).
+  - `python -m pytest -q tests\test_db.py` with Docker on: 18 passed. `test_db.py` doesn't import `app.main`, so this only proves that nothing else broke. Starting the app is checked in T17.
+- **Commit:** `refactor(app): delete the commented-out schema code in main.py`
 
 ### T17. Run the manual checks with Docker
 - **Closes:** G5, AC-1.1, AC-1.2, AC-4.1.
