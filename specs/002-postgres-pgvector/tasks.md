@@ -263,10 +263,14 @@
 
 ### T17. Run the manual checks with Docker
 - **Closes:** G5, AC-1.1, AC-1.2, AC-4.1.
-- **Depends on:** T11, T12 (so you check the final migration).
-- **Steps:** the commands in spec section 5 for AC-1.1, AC-1.2 and AC-4.1, plus `alembic current` and `\dt`/`\dx` in psql for G5.
-- **Done when:** every row of spec section 5 has a real result and a date.
-- **Commit:** none (or part of T18). TODO: decide.
+- **Depends on:** T11, T12, T16 (so you check the final migration and the final `app/main.py`).
+- **Steps:**
+  - **G5** (dev stack running): in psql (`docker exec whisper_rag_db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`), `SELECT version_num FROM alembic_version`, `\dt` and `\dx`. Compare the revision with `alembic heads`.
+  - **AC-4.1, first half:** write down the `alembic_version` row and the row counts of `users` and `admins`. Then `docker compose down` (**never `-v` on this project: it deletes the dev volume**) and `docker compose up -d`, and read them again. Repeat after `docker compose up -d --build --force-recreate server_fastAPI` (image rebuilt).
+  - **AC-1.1 and AC-1.2** (same `up -d`): the output must show `whisper_rag_db Waiting` → `Healthy` before `whisper_rag_service Starting`. Then `docker compose ps` for `(healthy)`. For the times: `docker inspect` (db health log vs API `StartedAt`). The API log must end with `Application startup complete`.
+  - **AC-4.1, `down -v` half:** on a throwaway project, `docker compose -p ac41check -f compose.yaml -f <override> up -d --wait db`. The override gives the db another `container_name` and no published port (`ports: !reset []`), so it doesn't clash with the dev db. Create a table with one row, `down`, `up` (the row is there), `down -v`, `up` (the table is gone). Finish with `down -v` to remove the throwaway volume.
+- **Done when:** the AC-1.1, AC-1.2 and AC-4.1 rows of spec section 5 say "Yes" with a date and the real output, G5 is marked resolved, and `docker volume ls` still lists `whisper_rag_llm_db-data`. Done 2026-11-29.
+- **Commit:** `docs(spec): record the manual Docker checks for spec 002`. It is a separate commit, not part of T18, because of the one-commit-per-task rule at the top of this file.
 
 ### T18. Close the spec
 - **Closes:** spec-anchored rule (CLAUDE.md section 3.2: "keep the spec up to date").
