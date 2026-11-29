@@ -177,10 +177,6 @@ class TestDatabase:
         db_session.rollback()
         assert db_session.query(User).count() == 1
 
-    # Red on purpose until T12 (G12: downgrade() does not drop the vector extension yet).
-    # strict=True: when T12 makes it pass, XPASS(strict) turns into a FAIL, which forces
-    # removing this marker in the T12 commit.
-    @pytest.mark.xfail(strict=True, reason="T12: downgrade() does not drop the vector extension yet (G12)")
     def test_alembic_downgrade(self, pg_engine):
         """
         Spec 002 AC-2.2: after alembic downgrade base, only alembic_version is left (no application

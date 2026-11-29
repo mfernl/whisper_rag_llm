@@ -208,7 +208,7 @@
 - **Steps:** 
   - Add to `downgrade()` in `alembic/versions/e6edc15da35a_initial_schema.py`: `op.execute("DROP EXTENSION IF EXISTS vector")` (add to the bottom of the method).
 - **Done when:** the `xfail` marker is removed from `test_alembic_downgrade` and T14 passes (with the marker still there, `strict=True` turns the pass into a FAIL).
-- **Commit:** TODO (Marco: a Conventional Commits type is needed; `alembic():` has none. Which type fits a change that fixes the downgrade behaviour?)
+- **Commit:** `fix(alembic): drop the vector extension in downgrade()` (`fix`, not `refactor`: the behaviour changes and a spec criterion goes from failing to passing)
 
 ### T13. `test_alembic_upgrade_extensions`
 - **Closes:** AC-2.1.
