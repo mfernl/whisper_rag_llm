@@ -2,7 +2,7 @@
 
 - **Status:** Implemented (retroactive spec)
 - **Phase:** 1
-- **Last updated:** 2026-11-17
+- **Last updated:** 2026-11-27
 - **Related:** `specs/constitution.md`, `specs/000-vision.md`, `docs/architecture.md`
 
 > Retroactive spec: it records what Phase 1 already built and links each criterion to its test.

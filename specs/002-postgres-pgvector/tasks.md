@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/002-postgres-pgvector/spec.md`
 - **Issue:** #1 · **Branch:** `002-postgres-pgvector` (the pull request says `Closes #1`)
-- **Last updated:** 2026-11-20
+- **Last updated:** 2026-11-29
 
 > Rules (constitution sections 3 and 4): one commit per task, test first where there is a test, and each task names the gap (G) and criterion (AC) it closes.
 > A task is small enough for one session. If one grows, split it.
@@ -276,9 +276,11 @@
 - **Closes:** spec-anchored rule (CLAUDE.md section 3.2: "keep the spec up to date").
 - **Depends on:** all.
 - **Steps:**
-  - Spec 002: status, section 3 (now describes the new settings and the fixture), section 5 ("Passes today?"), section 6 (mark each gap closed with its commit).
-  - Spec 001: G1-G4 closed.
-  - CLAUDE.md: tick steps 4 and 6 in section 3.4.
-  - TODO: anything else? (`docs/architecture.md`? `chuleta_comandos_rag_llm.md`?)
-- **Done when:** TODO
-- **Commit:** TODO
+  - Spec 002: status and date, the note under the title, section 3 (3.2 settings and lazy `get_engine()`, 3.3 how Alembic gets its URL, 3.4 the fixtures), section 5 ("Passes today?", done in T13-T17), section 6 (mark each gap resolved with its task and commit).
+  - Spec 001: G1-G4 are already marked resolved (T7-T10); update its date.
+  - `docs/architecture.md`: nothing to change. Section 7 was updated in T4 and still matches the code.
+  - `chuleta_comandos_rag_llm.md`: add the new commands (`py_compile`, `findstr`, `up --wait`, `-p` with an override file, `docker inspect` health). It is ignored by git, so it isn't part of the commit.
+  - CLAUDE.md: tick step 6 in section 3.4 (step 4 is already ticked; fix its stale "not committed yet"), and update section 2 (Phase 2 closed, its three pending questions answered).
+  - Open the pull request from `002-postgres-pgvector` to `main` with `Closes #1` (constitution section 4). There is no CI gate yet (`004-ci`), so check before merging: `python -m pytest -q tests\test_db.py` gives 18 passed.
+- **Done when:** in spec 002, every row of section 5 says "Yes" with a date, and every gap in section 6 is resolved with its task, except G10 (moved to `003-security-fixes`). `findstr /n /c:"TODO" specs\002-postgres-pgvector\tasks.md` finds only two lines that mention the word: the rule at the top ("Fill every ...") and this check. The `>` lines left (block B "Why first", block D "Order") record decisions, not hints, so they stay. The pull request is open. Done 2026-11-29 (except the pull request).
+- **Commit:** `docs(spec): close spec 002`
