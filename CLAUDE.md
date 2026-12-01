@@ -1,134 +1,73 @@
 # CLAUDE.md — whisper_rag_llm
 
-> Claude Code loads this file at the start of every session. It explains **how we work** and **where to pick up**.
-> Last updated: 2026-11-29.
+> Loaded at the start of every session: **how we work** and **where to pick up**. Keep it short; history lives in `specs/*/tasks.md` and git.
+> Last updated: 2026-12-01.
 
----
+## 1. How Claude works in this project
 
-## 1. How Claude has to work in this project
+- **English everywhere**: conversations, code, commits, specs, docs. Answer step by step.
+- **No `§` sign**: write "section N" (Marco can't type `§`).
+- **English practice**: point out Marco's *big* grammar or spelling mistakes briefly at the start of the reply, with the corrected phrase. Ignore small slips.
+- **Split of work (agreed 2026-12-01, replaces "never give the solution"):**
+  - **Claude does on its own, Marco reviews:** drafts of `spec.md`/`plan.md`/`tasks.md`, ADRs, docs, CLAUDE.md, the cheat sheet, commit messages, PR descriptions, closing specs; **boilerplate** (known patterns Marco already did once, e.g. env-var settings, `with SessionLocal()`, removing prints, Pydantic schemas); **config** (CI YAML, compose, Dockerfile, `render.yaml`, requirement pins, pytest options); mechanical tests; consistency checks and code review.
+  - **Marco decides:** scope and non-goals, trade-offs, answers to open questions, approving each spec before implementation, merging.
+  - **Marco implements, Claude mentors** (hints, guiding questions, skeletons with `TODO`s, criteria to check; diagnose from pasted code/output): the core learning features (auth/JWT design, test DB setup, chunking and embeddings, retrieval, the agent, RAGAS) and their tests.
+  - **First time a pattern or tool appears** (e.g. the first GitHub Actions workflow): Claude writes it and explains each block; Marco asks questions.
+  - Lighter process: no separate clarify/analyze rounds; Claude's drafts carry an "Open questions" section that Marco answers. If a task's category is unclear, Claude asks in one line.
+- **Design patterns + SOLID**: at each new feature's `plan.md` (Phase 5 on, and 003), suggest fitting patterns with *why* and a source link; say so when none is needed. Point out the SOLID principles that matter.
+- **Always cite sources** for claims about techniques and tools, and explain *why* for proposals about how Marco should work. Mark Claude's own judgment as such. SDD background and references: `docs/sdd.md`.
+- LangChain, LangGraph and RAGAS change fast: **check the current docs** before guiding those phases.
+- **Tests**: every test has a docstring `"Spec NNN AC-x.y: ..."` (constitution section 3).
+- **Context**: read files only when a task needs them; don't re-read what's already in the conversation.
 
-### Mentoring (rules inherited from `instrucciones.txt`)
-- **Everything in English (decided 2026-11-16)**: conversations, code, commits, specs and docs. Answer step by step.
-- **No `§` sign (decided 2026-11-19)**: write "section N" (e.g. "constitution section 5"), because Marco can't type `§` on his keyboard.
-- **English practice**: point out Marco's *big* grammar or spelling mistakes (briefly, at the start of the reply, with the corrected phrase). Ignore small slips.
-- **Don't give the full solution.** Give hints, guiding questions, skeletons with gaps (`TODO`) and criteria to check the result. If Marco asks "do X for me", give him a skeleton with hints.
-- Diagnose from the code and the output Marco pastes, and point him to where he has to look.
-- **Design patterns + SOLID (requested 2026-11-17)**: when a new feature starts (at the `plan.md` step, from Phase 5 on), suggest one or more architecture or design patterns that fit (e.g. factory, singleton, strategy, repository, dependency injection), explaining *why* each one fits and linking a source. Say so when no pattern is needed, and don't force one in. Also remind Marco to check his plan against the SOLID principles, and point out the principles that matter for that feature.
-- The LangChain, LangGraph and RAGAS APIs change fast: **check the current documentation** before guiding him through those phases.
-- Environment: Windows, **cmd.exe**, venv in `.venv`, **Python 3.11.9** (recreated 2026-11-20, spec 002 T1; packages match the pins in `requirements.txt`, torch is the CPU build). The Dockerfile uses `python:3.11-slim-bookworm` (3.11.18): 3.11.9 is the last 3.11 release with a Windows installer, so the patch version differs on purpose.
+## 2. Environment and gotchas
 
-### Always cite sources (Marco's explicit request)
-- Every claim about **how SDD works** (or any technique or tool) must come with its **source and link**.
-- Every proposal about **how Marco should work** must explain **why** and where it comes from.
-- When a recommendation is **Claude's own judgment** and doesn't come from a source, say so, with the reasoning.
-- The base references are in section 5.
+- Windows, **cmd.exe**, venv `.venv`, **Python 3.11.9** (torch CPU build). Dockerfile uses `python:3.11-slim-bookworm` (patch differs on purpose).
+- Commands: `chuleta_comandos_rag_llm.md` (Spanish, git-ignored; update it with every new command). Tests: `python -m pytest -v tests\test_db.py` **from the repo root** (`conftest.py` lives there).
+- Outside compose use `POSTGRES_HOST=127.0.0.1`, not `localhost` (`::1` hangs).
+- **Never run `docker compose down -v` on the real project** (deletes the dev volume). Use a throwaway project (`-p name`) for such checks.
+- Tests need Docker running (testcontainers fixture fails, doesn't skip).
+- `pytest -r` needs letters (`-rs`), otherwise it eats the path.
+- If uvicorn's reloader gets stuck after a failed startup: `docker compose restart server_fastAPI`.
+- After scripted edits, check for tabs (`\t` once turned `tests\test_db.py` into `tests<TAB>est_db.py`).
+- `gh` is not installed: Marco opens PRs and issues in the browser. Keep GitHub's default merge message (issues and PRs share one number sequence).
 
----
+## 3. Workflow (SDD, spec-anchored)
 
-## 2. Current state (2026-11-29)
+Per spec: issue + branch `NNN-name` → `spec.md` (EARS criteria) → `plan.md` (new work only) → `tasks.md` → implement (test first, one commit per task) → update the spec → PR (+ green CI from spec 004 on) → merge with a merge commit.
+Shared rules: `specs/constitution.md` (v3.4.0). Decisions: `docs/decisions/` (next: 0004). Architecture: `docs/architecture.md`.
 
-**Development is PAUSED.** Before continuing, Marco wants to move the project to an **SDD (Spec-Driven Development)** workflow. The plan is in section 3.
+## 4. Current state
 
-- Detailed context from earlier sessions is in `instrucciones.txt` (ignored by git and **out of date**: it says Phase 2 hasn't started). `razonamiento.md` explains why SQLAlchemy is kept, and `chuleta_comandos_rag_llm.md` is the command cheat sheet (both ignored by git, in Spanish).
-- **Phase 1 (data model and tests): closed.** Models `RealTimeSession`, `BatchTranscription` and `TranscriptionEmbeddings`, with the `check_one_source` `CheckConstraint`. Its tests now run on PostgreSQL (spec 001 gaps G1-G4 resolved in spec 002 T7-T10). Spec: `specs/001-data-model/spec.md`.
-- **Phase 2 (Postgres + pgvector + Alembic): closed 2026-11-29** (spec 002 T1-T18, branch `002-postgres-pgvector`, issue #1 closed; **PR #2 merged into `main` on 2026-11-29**, merge commit `2fcc8b3`). The `db` service has a volume and healthcheck, `get_engine()` reads the `POSTGRES_*` settings lazily, the column is `Vector(384)`, and the migration `e6edc15da35a_initial_schema.py` creates and drops the schema and the `vector` extension. `tests/test_db.py` runs on a testcontainers Postgres: 18 passed. The three pending questions from 2026-11-19 are answered in spec 002: the migration is applied (G5), the migration creates `vector` (AC-2.1), and the tests run against Postgres (section 3.4).
-- **Remaining phases** (reordered 2026-11-16, renumbered 2026-11-19 to insert the security fixes; see `specs/000-vision.md` section 7): 3 security fixes (`003-security-fixes`, gap G10 of spec 002), 4 CI (GitHub Actions + `requirements-dev.txt` + exclude GPU tests), 5 storage and ingestion (time-window chunking + sentence-transformers), 6 `/ask` endpoint with citations, 7 LangGraph agent (tools `search_transcript` and `query_metadata`), 8 RAGAS evaluation, 9 worker + multi-service compose, 10 README + CD to Render.
+- **Phase 1** (data model, `specs/001-data-model`) and **Phase 2** (Postgres + pgvector + Alembic, `specs/002-postgres-pgvector`): **closed**. PR #2 merged 2026-11-29 (`2fcc8b3`). `tests\test_db.py`: 18 passed.
+- **Branch now:** `003-security-fixes` (from `main`).
+- Roadmap (`specs/000-vision.md` section 7): 3 security fixes · 4 CI · 5 storage + ingestion · 6 `/ask` with citations · 7 LangGraph agent · 8 RAGAS · 9 worker + multi-service compose · 10 README + CD to Render.
+- Still TODO in constitution section 1: sentence-transformers version (Phase 5), LLM provider and model.
+- Open risk: torch + Whisper tiny + MiniLM in 512 MB (measure early in Phase 4).
 
----
+## 5. Next steps
 
-## 3. Plan: move to SDD, then resume
+- [x] ADR 0003 keep SQLAlchemy (2026-12-01; supersedes `razonamiento.md`).
+- [ ] Decide what to do with `instrucciones.txt` (git-ignored, out of date).
+- [ ] **Spec 003 security fixes** — open the issue (probably #3), write `specs/003-security-fixes/spec.md`, `plan.md`, `tasks.md`. Scope to decide: one spec or split security vs session handling.
+  - G10 (constitution section 5), lines as of `2fcc8b3`: `"soyadmin"` bypass `app/main.py:131`; `verify_exp: False` at `:136`, `:165`, `:274`, `:372`; JWT payload printed `:137`, token expiry printed `:106`; admin credentials as query params in `/register` `:473`.
+  - `SECRET_KEY` from `subprocess.run(["openssl", ...])` at import time (`:30`): breaks test collection without `openssl`; read it from the environment.
+  - Session handling: today `Depends(get_db)` (`:473`, `:495`, `:615`, `:647`), `next(get_db())` by hand (`:142`, `:593`, `finally` never runs), `SessionLocal()` with no `try/finally` (`:63`, `:265`, `:363`). Rule: `Depends(get_db)` in endpoints, `with SessionLocal() as db:` outside a request. Bug: `db.close()` (`:70`) inside the `if` in `lifespan`, `db` used afterwards. Background: `docs/architecture.md` section 7.
+  - Tests in `tests/test_fastapi.py` skipped "spec 003": API tests can't see the `user` fixture's data (use `dependency_overrides[get_db]` or a committing fixture with cleanup); tests without a DB fixture depend on order; no fixtures for `gyarados` and admin `Marco`. Leftovers: `@pytest.mark.asyncio` next to the skips, say *why* in skip reasons, re-check which spec owns the `soyadmin` tests and `test_word_error_rate` (GPU → 004?).
+- [ ] **Spec 004 CI**: GitHub Actions on push/PR, install `requirements-dev.txt`, exclude/rewrite GPU tests.
+- [ ] **Spec 005 ingestion** and the rest of the roadmap.
 
-### 3.1 What SDD is (summary with sources)
-- The **spec is the source of truth**. Code, tests and docs come from it, and every change starts by changing the spec. [Allstacks], [Allegro]
-- There are three levels: *spec-first* (the spec is written before coding), *spec-anchored* (the spec is kept alive afterwards) and *spec-as-source* (only the spec is edited; not practical yet). [Böckeler], [InfoWorld]
-- The reference workflow is similar in the two main tools. **GitHub Spec Kit**: constitution → specify → clarify → plan → tasks → analyze → implement [Augment], [CodeMySpec-SK], [Bitovi]. **Kiro**: `requirements.md` (criteria in EARS notation) → `design.md` → `tasks.md` [Kiro], [CodeMySpec-Kiro].
+## 6. Decisions already made for future specs
 
-### 3.2 Good practices we adopt and why
+**005-ingestion** (not implemented):
+- `batch_transcription` stores the date-time the request was received (2026-11-16).
+- ADR 0002: new table `RealTimeTranscription` (N:1 `RealTimeSession`; `id`, `session_id` FK, received date-time, full Whisper output). `RealTimeSession` keeps only `session_id`, `username`, create/close dates. Each `/broadcast` writes its row immediately.
+- Open: expiry after a restart, `username` instead of the in-memory token check, ingestion at close or per request, JSONB vs JSON, timestamptz UTC, embedding `start_time`/`end_time` vs request times, bug `timedelta(RTSESSION_EXP)` = days in `/broadcast` (`app/main.py:227`).
+- When done, update spec 001 and `docs/architecture.md` section 2.
 
-| Practice | Why | Source |
-|---|---|---|
-| Separate the **what** (spec) from the **how** (plan and tasks) | The spec is stable and the plan can be thrown away. Mixing them causes confusion and makes incremental work harder | [Allegro] |
-| Have a **constitution** with the shared principles | Standards aren't repeated in every spec and stay consistent | [Allegro], [Augment], [Bitovi] |
-| One **spec per feature or phase**, not one monolithic document | It fits better in the agent's context and is easier to maintain | [Allegro], [Osmani] |
-| **Verifiable acceptance criteria** in EARS notation (WHEN/IF … THE SYSTEM SHALL …) | They remove ambiguity and can be turned directly into tests | [Kiro], [CodeMySpec-Kiro] |
-| **Small tasks**, linked to a criterion and small enough for one session | Big, vague tasks don't go well with a limited context | [Allegro], [Kilo], [CodeMySpec-Kiro] |
-| **Tests as the feedback loop** (test first) | They give the agent, and Marco, a concrete target to check | [Allegro] |
-| **Iterate** on the spec, without too little or too much detail | A vague spec leaves too much to interpretation, and an over-detailed one ends up as code in prose | [Allegro], [Osmani], [Intent] |
-| **Keep the spec up to date** (spec-anchored) | A spec that drifts from the code stops being useful | [Intent], [Allegro] |
-| **Match rigour to risk**: no spec for trivial changes | For trivial tasks SDD costs more work than it saves | [Allegro] |
-| **Human review**, ideally in a new session with no previous context | A clean session catches what the original one missed. The final responsibility is the person's | [Allegro] |
-
-### 3.3 Adaptation decisions (Claude's own judgment, with reasoning)
-- **SDD by hand, without installing Spec Kit or Kiro.** In Spec Kit the agent generates the specs [Augment], [Bitovi], which clashes with the mentoring rule of not giving solutions. Writing them by hand makes Marco think through the requirements, which is exactly what he wants to learn. *Can be revisited if he wants to try the tool.*
-- **Spec-anchored level.** Spec-as-source isn't practical yet [Böckeler], [InfoWorld], and plain spec-first lets the spec go stale [Intent].
-- **Split of roles.** Marco writes the spec, the plan and the tasks. Claude does *clarify* and *analyze* (questions about ambiguities and checking consistency between spec and plan), which are Spec Kit steps [Augment], and gives hints during implementation.
-- **The Phase 1 and 2 specs are retroactive and short.** That work is already done; documenting it gives traceability (criterion → test), not a redesign.
-
-### 3.4 Migration steps (in order)
-- [x] 0. Create this `CLAUDE.md`.
-- [x] 1. Create `specs/constitution.md` (written by Marco with guiding questions from Claude). **Done 2026-11-16.** v1.0.0 adopted; v1.1.0 adds pinned stack versions (from the image; also pinned in `requirements.txt`, and torch in the `Dockerfile`); v2.0.0 switches to one issue/branch/PR per spec + CI gate (ADR `docs/decisions/0001-branch-per-spec-and-ci.md`); v3.0.0 (2026-11-17) redefines section 5 Persistence (ADR 0002, see step 9); v3.1.0 (2026-11-19) adds the migration naming rule to section 4 and updates the phase numbers; v3.2.0 (2026-11-20, Marco's decision) applies issue/branch/PR per spec from spec 002 on instead of waiting for CI (note added to ADR 0001); v3.3.0 (2026-11-20, Marco's decision) adds the pinned test-only dependencies to section 1 (`requirements-dev.txt`). v3.4.0 (2026-11-27, Marco's decision) adds to section 3 that every test has a docstring naming the spec and criterion it checks.
-  - Still TODO in section 1: sentence-transformers version (Phase 5) and LLM provider and model (after Marco's research).
-  - Note: the local `.venv` (3.10.11) had different versions (e.g. FastAPI 0.142.2, SQLAlchemy 2.0.54). **Done 2026-11-20:** recreated with 3.11.9 from the pinned `requirements.txt` (spec 002 T1).
-  - Code that violates section 5, moved on 2026-11-19 from Phase 2 to its own spec `003-security-fixes` (spec 002 gap G10): see step 7 for the full list with current line numbers.
-  - Open risk: measure whether torch + Whisper tiny + MiniLM fit in 512 MB (propose it as one of the first Phase 4 (CI) tasks).
-  - For the Phase 2 `tasks.md`: the testcontainers fixture must fail, not skip, when Docker isn't available.
-- [x] 2. Create `specs/000-vision.md`: goal, scope, non-goals. **Done 2026-11-16.** Problem/Solution split, goals, non-goals, success criteria, 9-phase roadmap, 10 phases since 2026-11-19 (storage of transcriptions goes at the start of Phase 5). Risks to check in the Phase 9-10 specs: Render's free tier may not offer background workers, free Postgres has a limited lifetime, and Render doesn't run Docker Compose (Blueprint `render.yaml`).
-- [x] 3. Create `specs/001-data-model/spec.md`, retroactive. **Done 2026-11-17** (commit `6acad57`; Marco's draft, corrected and completed by Claude). Q2 and Q4 in section 7 are left for `005-ingestion`. Gaps G1-G4 become tasks of `002`.
-- [x] 4. Create `specs/002-postgres-pgvector/spec.md` and `tasks.md`, with the pending items from section 2 and gaps G1-G4 of spec 001 as tasks. **In progress (2026-11-19):** `spec.md` filled in by Marco, Q1-Q5 answered (gaps G11 rename the migration, G12 `downgrade()` drops `vector`). Spec committed (`afc129f`, constitution v3.1.0 in `0feadc0`). `tasks.md` skeleton (T1-T18, blocks A-E, with `TODO`s and hints) created by Claude on 2026-11-19, committed 2026-11-20 (`d473c13`). Decided 2026-11-20: issue #1, branch `002-postgres-pgvector` (pushed); commit the skeleton on that branch after Claude's analyze pass on `Closes`/`Depends on` (every gap and AC has a task, the order works); then fill in each task's TODOs just before doing it, and commit the `tasks.md` update together with that task. No `plan.md` for this retroactive spec.
-- [ ] 5. Turn `razonamiento.md` into an ADR in `docs/decisions/` (next number: 0003) and decide what to do with `instrucciones.txt` (move what is still valid into `specs/`).
-- [x] 6. Close Phase 2 following its `tasks.md`. **Done 2026-11-29: PR #2 merged into `main` (merge commit `2fcc8b3`), issue #1 closed.** Skeleton committed 2026-11-20 (`d473c13`) on branch `002-postgres-pgvector`, issue #1. Done: T1 (`.venv` with Python 3.11.9, `0f60e28`), T2 (`requirements-dev.txt`, `b38c315`; constitution v3.3.0 in `7787cde`), T3 (`POSTGRES_HOST`/`POSTGRES_PORT` with defaults `db:5432`, `URL.create`, db port published on `127.0.0.1:5432`, `ebff75e`; written by Claude at Marco's request, overriding the mentoring rule for this task only). Outside compose use `POSTGRES_HOST=127.0.0.1`, not `localhost` (`::1` is tried first and hangs). `alembic current` from outside showed `e6edc15da35a (head)`, so pending item 1 in section 2 is answered: the migration is applied. Marco decided not to have a `.env.example`. T4 (`Base` moved to `app/models.py`, lazy `get_engine()` in `app/database.py`, `SessionLocal` bound inside it, `lifespan` calls `get_engine()` first; explained in `docs/architecture.md` section 7). Marco wrote the T4 code with hints; Claude wrote the T4 entry in `tasks.md` and the commit at his request. If uvicorn's reloader gets stuck after a failed startup, run `docker compose restart server_fastAPI`. T5 (`37a9158`, 2026-11-23): tests for AC-3.1 in `tests/test_db.py`. The `envCred` fixture (monkeypatch) resets `database._engine` to `None` and sets dummy `POSTGRES_*` values; `test_missing_postgres_var` (parametrized) and `test_missing_postgres_variables` call `get_engine()`. They pass with the shell variables set or unset, and the mutation check goes red. Marco dropped `python-dotenv` (no `.env` loading in tests). The six model tests are skipped with reason "T7: needs the Postgres fixture" (on SQLite, `embedding="asdfg"` fails in the `Vector` column). T6 (`87c0310`, 2026-11-23): `conftest.py` in the **repo root** (run tests from the root; from `tests\` pytest doesn't load it, no pytest config file). `pg_engine` (session) starts `pgvector/pgvector:0.8.7-pg18-bookworm`, sets the five `POSTGRES_*` with `MonkeyPatch.context()`, resets `_engine`, runs `alembic upgrade head` through `get_engine()` (no `set_main_option`); `db_session` (function) rolls back per test. Docker off → `pytest.fail("Docker is needed ...")`. Marco wrote the fixture with hints; Claude wrote the `try/except/finally` structure and the set-based `test_pgEngineSetup` at his request. T6 "Done when" 4 (`alembic current` on the dev DB still `e6edc15da35a (head)`) checked 2026-11-27. **T7 done** (`48dfd39`, 2026-11-25): `db_session` uses `join_transaction_mode="create_savepoint"` (the new `test_session_joinTransaction` goes red without it); `test_db.py` 8 passed, 4 skipped (T10). `test_fastapi.py` is collected and all 32 tests are skipped with the spec that fixes them. `test_rt_session_usuario_inexistente` was turned on in T7; **T8 done** (`169b14f`, 2026-11-26): renamed to `test_rt_session_nonexistentUser`, keeps `pytest.raises(IntegrityError)` and asserts `excinfo.value.orig.sqlstate == "23503"`; mutation check (`session_id=None` → `23502`) goes red; spec 001 AC-3.1 row and G2 updated. Leftovers in `test_fastapi.py` from Claude's review (not blocking): put `@pytest.mark.asyncio` back next to the skips; say *why* in the skip reasons; re-check the spec of the `soyadmin` tests (`test_appstatus`, `test_appstatistics`, `test_upload_notWavFile` → 003?) and of `test_word_error_rate` (GPU → 004?). Remember `-r` needs letters (`-rs`), otherwise it eats the path and pytest collects everything. **T9 done** (`336beca`, 2026-11-27): `test_duplicated_session_id` and `test_duplicated_batch_id` assert SQLSTATE `23505`; mutation check (new id → `DID NOT RAISE`) goes red. The unique constraints come from the migration, not `models.py`, so mutating the model proves nothing. Every T5-T9 test now has a docstring "Spec NNN AC-x.y: ..." (Marco's rule from now on). Spec 001 G1 and G3 marked resolved. `test_db.py`: 10 passed, 4 skipped (T10). **T10 done** (`6e1ac0a`, 2026-11-27): `VECTOR_384 = [0.1] * 384` (plain list), skips removed, rejection tests assert `23514` + `check_one_source`; new spec 001 AC-2.5 + `test_embedding_wrongDimension` (`DataError`, `22000`). `rollback()` after a failed commit is left to the fixture unless the test reuses the session. `test_db.py`: 15 passed, 0 skipped. **T11 done** (`20d5f8c`, 2026-11-27): migration renamed to `e6edc15da35a_initial_schema.py`, message `initial schema` (lowercase like Alembic's own slug), revision id unchanged; `alembic history`, `alembic current` (dev DB, `e6edc15da35a (head)`, which also closes T6 "Done when" 4) and the 15-passed run all checked by Marco. Order decided for block D: T13 → T14 (red) → T12 (green) → T15 (written in `tasks.md`). **T13 done** (`07e71f8`, 2026-11-27): AC-2.1 split in two, `test_pgEngineSetup` (tables half, also AC-5.1) and new `test_alembic_upgrade_extensions` (`pg_engine`, `SELECT extname FROM pg_extension WHERE extname = 'vector'` + `.scalar()`). Mutation (no `CREATE EXTENSION`) → ERROR in `pg_engine` setup (`UndefinedObject`, type `vector` does not exist), not a FAIL in the test. `test_db.py`: 16 passed. **T14 done** (`203315f`, 2026-11-27): `test_alembic_downgrade` on the shared `pg_engine` (`downgrade base` in `try`, `upgrade head` in `finally`; option b), two asserts (tables `== {'alembic_version'}`, `vector` query `is None`). Red as predicted on the extension half only; marked `xfail(strict=True)` until T12. `test_db.py`: 16 passed, 1 xfailed. Note: to prove the `finally`, a test must run *after* it (pytest keeps file order even with explicit node ids on the same file, unless each test is named). **T12 done** (`15c8112`, 2026-11-29): `downgrade()` ends with `op.execute("DROP EXTENSION IF EXISTS vector")` (after the tables that use the type), xfail marker and its comment removed; commit type `fix`, not `refactor` (behaviour changes, AC-2.2 goes from failing to passing). Spec 002 AC-2.2 row → Yes, G12 resolved. `test_db.py`: 17 passed. Claude made the T12 clean-up edits (comment, spec rows, commit type) and the commit at Marco's request, overriding the mentoring rule for this task only. **T15 done** (`0613e18`, 2026-11-29): `test_check_alembic(self, pg_engine)` calls `command.check(config)` and turns only `AutogenerateDiffsDetected` into `pytest.fail(...)` (Marco's first version caught `Exception` and had `xfail(raises=CommandError)`, so it could never fail). Mutate the **models** (extra column in `Admin` → FAIL), not the migration (that breaks `pg_engine` setup, ERROR). Spec 002 AC-2.3 row → Yes. `test_db.py`: 18 passed. Claude wrote the T15 fixes and the commit at Marco's request, overriding the mentoring rule for this task only. Gotcha: Claude's Python-in-heredoc edits turned `tests\test_db.py` into `tests<TAB>est_db.py` in the specs (T10, T12); fixed in `0613e18`. Check for tabs after scripted edits. **T16 done** (`8ff12e5`, 2026-11-29): Marco deleted the commented-out `CREATE EXTENSION` / `create_all` block above `lifespan` in `app/main.py`; Claude fixed the `tasks.md` entry at Marco's request (Depends on T13, steps by content not line numbers, commit `refactor(app): ...` in type(scope) order and imperative mood). "Done when" checks: `py_compile`, `findstr` finds no `create_all`/`CREATE EXTENSION` in `app\*.py`, 18 passed (`test_db.py` doesn't import `app.main`, so starting the app is left to T17). Spec 002 G6 resolved. **T17 done** (`bd0af1b`, 2026-11-29): G5 (dev db at `e6edc15da35a` = `alembic heads`, 7 tables + `alembic_version`, `vector` 0.8.7), AC-1.1, AC-1.2 (compose `Waiting` → `Healthy` → API `Starting`; API started 0.5 s after the first healthy check; `Application startup complete`) and AC-4.1 (data kept after `down`/`up` and after rebuilding the API image). The `down -v` half ran on a throwaway project (`-p ac41check` + override with another `container_name` and `ports: !reset []`), so **the dev volume was never deleted**: never run `down -v` on the real project for a check. **T18 done** (2026-11-29): spec 002 status Implemented; sections 3.2-3.4 rewritten for `get_engine()`, `POSTGRES_HOST`/`POSTGRES_PORT` and the fixtures; every section 5 row Yes; every gap resolved with task and commit except G10 (→ 003). Spec 001 date updated; cheat sheet updated. Claude ran T17 and wrote T17-T18 at Marco's request (mentoring rule overridden for these tasks). **PR #2** (`002-postgres-pgvector` → `main`, `Closes #1`) opened by Marco in the browser (the GitHub CLI `gh` is not installed; `winget install --id GitHub.cli` + `gh auth login` if he wants Claude to open PRs) and merged on 2026-11-29 with a merge commit, so the one-commit-per-task history is kept. The merge commit message says "#1" instead of "#2": Marco changed it because he expected the first PR to be #1, but issues and PRs share one number sequence per repository, so issue #1 took 1 and the PR got 2. Not worth rewriting `main`. Next time keep GitHub's default merge message. **Next:** spec 003 (step 7, prepared, see there) or step 5 (ADR 0003 from `razonamiento.md`, the first unchecked step); Marco decides the order.
-- [ ] 7. Phase 3 — security fixes: `specs/003-security-fixes/` (spec 002 gap G10). Issue + branch `003-security-fixes` + PR (constitution v3.2.0 section 4; no CI gate yet).
-  - **Ready for the next session (prepared 2026-11-29):** local branch `003-security-fixes` created from `main` at `2fcc8b3` and pushed (its first commit is the CLAUDE.md update for the PR #2 merge). Still to do by Marco: (1) open the GitHub issue in the browser (it will probably be #3: issues and PRs share one number sequence); (2) write `specs/003-security-fixes/spec.md` by hand, starting from spec 002 as the template (Status, Context, Scope, Components, EARS criteria, Traceability, Known gaps, Open questions); then Claude does *clarify*. No `plan.md` was needed for 002 (retroactive), but 003 is new work, so it gets `plan.md` with design patterns + SOLID (section 1). Open decision: do step 5 (ADR 0003) first as its own small PR, or later; it is independent of 003.
-  - **G10 list with current line numbers** (as of `2fcc8b3`; spec 002 G10 keeps the old ones from `ebff75e`, 7-8 lines higher, because T16 deleted 8 lines): `"soyadmin"` bypass `app/main.py:131`; `verify_exp: False` at `:136`, `:165`, `:274`, `:372`; JWT payload printed `:137`, token expiry printed `:106`; admin credentials as query parameters in `/register` `:473`.
-  - Also for 003 (added 2026-11-25, from the T7 split): the auth and session tests in `tests/test_fastapi.py` (skipped "spec 003"). Open points: the API tests can't see the `user` fixture's data (pick `dependency_overrides[get_db]` once `main.py` uses `Depends(get_db)`, or a committing fixture with cleanup); tests without a DB fixture depend on test order (`SessionLocal` unbound); no fixtures for `gyarados` and admin `Marco`. Also `SECRET_KEY` comes from `subprocess.run(["openssl", ...])` at **import time** (`app/main.py:30`): it breaks collection where `openssl` isn't on PATH (check `where openssl` in cmd); consider reading it from the environment (constitution section 5). Decide `collect_ignore` vs `importorskip` for `test_fastapi.py` until then.
-  - Also for 003 (added 2026-11-22, Marco's decision; not a section 5 violation, so the spec's title or scope may need to say "and session handling"): **make session handling consistent in `app/main.py`.** Today there are three patterns: `Depends(get_db)` in the endpoints (`:473`, `:495`, `:615`, `:647`); `next(get_db())` by hand in the token check (`:142`) and `comprueboadmin` (`:593`), where the generator's `finally` never runs; and `SessionLocal()` directly in `lifespan` (`:63`) and in the word-detection loops of `/broadcast` and `/upload` (`:265`, `:363`), which open one session per segment with no `try/finally`. Rule to apply: `Depends(get_db)` in endpoints, `with SessionLocal() as db:` outside a request. Related bug: in `lifespan`, `db.close()` (`:70`) is inside the `if` and `db` is used again afterwards. Background: `docs/architecture.md` section 7. (Line numbers as of `2fcc8b3`.)
-- [ ] 8. Phase 4 — CI: `specs/004-ci/`. GitHub Actions running the suite on push/PR (testcontainers works on GitHub's Ubuntu runners), install `requirements-dev.txt` (created and pinned in spec 002 T2; constitution v3.3.0), exclude/rewrite GPU tests in `tests/test_fastapi.py`. From here on, PRs also need green CI to merge (constitution section 3).
-- [ ] 9. **Resume development**: Phase 5 (storage and ingestion) with the full flow: issue + branch `005-ingestion` → `spec.md` → clarify → `plan.md` → analyze → `tasks.md` → implement (test first, one commit per task) → update the spec → PR with green CI → merge.
-  Decisions already made for the `005-ingestion` spec (NOT implemented yet):
-  - 2026-11-16: `batch_transcription` gets the date+time the request was received.
-  - 2026-11-17 (ADR `docs/decisions/0002-store-each-realtime-request.md`, commit `f57f946`): new table `RealTimeTranscription`, N:1 to `RealTimeSession`, with `id` (PK), `session_id` (FK), received date-time and Whisper's full output (segments included). `RealTimeSession` keeps only `session_id`, `username`, create and close dates (its JSON `transcription` and `exp_date` go away). **Each `/broadcast` writes its row immediately.**
-  - Still open: inactivity expiry after a restart (derive it from the last received time?), replacing the in-memory token check with `username`, when ingestion runs (at close or per request), JSONB vs JSON, timestamptz in UTC, how embedding `start_time`/`end_time` relate to request times, bug `timedelta(RTSESSION_EXP)` = days in `/broadcast` (`app/main.py:227` as of `2fcc8b3`).
-  - When 005 is done, update `001` and `docs/architecture.md` section 2 (constitution section 3).
-
-  Decisions already made for the `010-readme-cd` spec (NOT implemented yet):
-  - 2026-11-19: **`alembic upgrade head` runs automatically before the API starts, and IF it fails THEN the API SHALL NOT start.** Marco's decision. The idea is to chain the two commands with `&&`, so uvicorn starts only when Alembic exits with 0.
-    - Locally: in the compose `command` of `server_fastAPI` (today `uvicorn ...` only). **Decided 2026-11-19: the compose change waits for 010.** Spec 002 keeps "by hand" (its Q2), so 002 has no task for it.
-    - On Render: Render doesn't run Docker Compose, so the same chain goes in the service's Docker Command (start command). The pre-deploy command is the cleaner option but it's paid only ([Render changelog](https://render-www.onrender.com/changelog/predeploy-command)). Don't migrate inside `docker build`: the database password would have to be a build arg and could stay in the image layers, which breaks constitution section 5 ([Render community](https://community.render.com/t/release-command-for-db-migrations/247)).
-    - Why it's safe: there's only one instance on the free tier, so there's no migration race. `upgrade head` on an up-to-date database is a no-op (it runs on every wake-up after spin-down). On PostgreSQL, a failed migration is rolled back by the transaction in `alembic/env.py` (`context.begin_transaction()`).
-    - How to check success (candidates for 010 criteria): Alembic's exit code in the logs; `alembic current` == `alembic heads`; a Render health check path (if it fails, the previous deploy keeps running, see https://render.com/docs/deploys#zero-downtime-deploys, check that this also applies to the free tier). Idea: `/health` also compares the database revision with the code's head.
-    - If a migration fails: fail fast (no API start), keep the old version serving, and fix forward with a new migration. Never edit an applied one. Write migrations with expand/contract so old and new code both work ([Fowler, ParallelChange](https://martinfowler.com/bliki/ParallelChange.html)).
-
-Target structure:
-```
-CLAUDE.md
-specs/constitution.md
-specs/000-vision.md
-specs/NNN-name/{spec.md, plan.md, tasks.md}
-docs/architecture.md
-docs/decisions/NNNN-title.md
-.github/workflows/
-```
-
-**At the start of the next session:** remind Marco which step of section 3.4 he is on and propose continuing with the first unchecked step. When each step is finished, tick its box and update the date at the top of this file.
-
----
-
-## 4. Useful commands
-See `chuleta_comandos_rag_llm.md`. Tests: `python -m pytest -v tests\test_db.py` (in cmd, with the `.venv` activated).
-
----
-
-## 5. References
-- [Böckeler] B. Böckeler, *Understanding Spec-Driven-Development: Kiro, spec-kit, and Tessl*, martinfowler.com (Oct 2025): https://www.martinfowler.com/articles/exploring-gen-ai/sdd-3-tools.html
-- [Allegro] K. Piechna, *Spec-driven development best practices*, Allegro Tech Blog (Jun 2026): https://blog.allegro.tech/2026/06/spec-driven-development-best-practices.html
-- [Osmani] A. Osmani, *How to write a good spec for AI agents*: https://addyosmani.com/blog/good-spec/
-- [Intent] *Best Practices for Spec-Driven Development*, intent-driven.dev: https://intent-driven.dev/knowledge/best-practices/
-- [Allstacks] *Spec-driven development*, Allstacks: https://www.allstacks.com/blog/spec-driven-development
-- [Kilo] *Spec-Driven Development pattern*, Kilo: https://path.kilo.ai/introduction/patterns/spec-driven-development/
-- [Kiro] *Specs — concepts*, official Kiro documentation: https://kiro.dev/docs/specs/concepts
-- [CodeMySpec-Kiro] *Kiro Specs Explained: EARS, Spec Mode, and the Trade-offs*: https://codemyspec.com/blog/kiro-specs-explained
-- [CodeMySpec-SK] *GitHub Spec Kit: How It Works and When to Use It (2026)*: https://codemyspec.com/blog/github-spec-kit-guide
-- [Augment] *GitHub Spec Kit practical guide (SDD workflow)*: https://www.augmentcode.com/guides/github-spec-kit-practical-guide-sdd-workflow
-- [Bitovi] *Spec Kit — Analysis*, Bitovi wiki: https://wiki.at.bitovi.com/wiki/spaces/AIEnabledDevelopment/pages/1799847940/Spec+Kit+-+Analysis
-- [InfoWorld] M. Heller, *Four cutting-edge tools for spec-driven development*: https://infoworld.com/article/4171332/four-cutting-edge-tools-for-spec-driven-development.html
-- Official Spec Kit repository (check the current command names before citing them): https://github.com/github/spec-kit
+**010-readme-cd** (not implemented):
+- `alembic upgrade head && uvicorn ...`: IF the migration fails THEN the API SHALL NOT start. Locally in the compose `command`; on Render in the Docker Command (pre-deploy command is paid only: https://render-www.onrender.com/changelog/predeploy-command). Never migrate in `docker build` (password in image layers, constitution section 5).
+- Safe because the free tier has one instance and `upgrade head` is a no-op when up to date; failed migrations roll back (`context.begin_transaction()`).
+- Candidate checks: Alembic exit code, `alembic current` == `alembic heads`, `/health` comparing revisions, Render health check (https://render.com/docs/deploys#zero-downtime-deploys; check it applies to free tier).
+- Fix forward, never edit an applied migration; expand/contract (https://martinfowler.com/bliki/ParallelChange.html).
+- Render risks: background workers may not be free, free Postgres expires, no Docker Compose (use `render.yaml`).
