@@ -30,6 +30,7 @@ from testcontainers.community.postgres import PostgresContainer
 from alembic import command
 from alembic.config import Config
 from app import database
+from app import config as app_config   # "config" is the Alembic Config inside pg_engine
 from sqlalchemy.orm import sessionmaker
 from pathlib import Path
 from docker.errors import DockerException
@@ -84,6 +85,11 @@ def pg_engine():
             mp.setenv('POSTGRES_PORT', port)
 
             mp.setattr(database, "_engine", None) # Reset engine to create a new one using the test credentials
+
+            # JWT signing key for the API tests (spec 003 R2). Not a real secret: it only
+            # signs tokens inside this test run. Reset the cache so this value is the one used.
+            mp.setenv('SECRET_KEY', 'test-signing-key-' + '0' * 32)
+            mp.setattr(app_config, "_secret_key", None)
 
             engine = database.get_engine()
 

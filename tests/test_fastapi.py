@@ -6,7 +6,7 @@ from httpx import ASGITransport, AsyncClient
 import torch
 from app.main import create_token, create_idRT, sesiones
 from datetime import datetime, timedelta, timezone
-from app.main import SECRET_KEY
+from app.config import get_secret_key
 from jose import jwt
 from unittest.mock import patch
 import logging
@@ -57,7 +57,7 @@ def test_expired_token():
     expiracion = datetime.now(timezone.utc) + timedelta(seconds=-2) #sumarle a la hora actual el timedelta deseado
     data_token["exp"] = expiracion.isoformat()
     print(data_token["exp"])
-    token_jwt = jwt.encode(data_token, key=SECRET_KEY, algorithm="HS256")
+    token_jwt = jwt.encode(data_token, key=get_secret_key(), algorithm="HS256")
 
     appstatus = client.get("/appstatus", params={"access_token": token_jwt})
 
@@ -247,7 +247,7 @@ async def test_transmision_w_session_closed():
         token = await ac.post("/login", params={"username": "gyarados", "password": "12345"})
         assert token.status_code == 200
 
-        user_data = jwt.decode(token.json(), key=SECRET_KEY, algorithms=["HS256"], options={"verify_exp": False})
+        user_data = jwt.decode(token.json(), key=get_secret_key(), algorithms=["HS256"], options={"verify_exp": False})
         id_RT = await create_idRT({"user": user_data["username"]})
         expiracion = datetime.now(timezone.utc) + timedelta(seconds=-2) #timedelta negativo para asegurar la caducidad inmediata
         exp_iso = expiracion.isoformat()

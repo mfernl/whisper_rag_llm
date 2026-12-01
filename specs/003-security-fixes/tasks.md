@@ -32,6 +32,7 @@
   - Add `SECRET_KEY` to the local `.env` (command in plan section 2.1). Cheat sheet updated.
 - **Done when:** new tests pass; `docker compose up` starts the API; without `SECRET_KEY` in `.env` it refuses to start with a message naming it.
 - **Commit:** `fix(auth): read the JWT signing key from the environment`
+- **Done 2026-12-01.** `test_auth.py` + `test_db.py`: 24 passed; `test_fastapi.py` collects (32 tests) without `openssl`. Red first: `test_import_runs_no_commands` caught `openssl rand -hex 32`. Also refuses keys shorter than 32 characters (AC-2.1 extended, RFC 7518 section 3.2). Docker: API starts with the key (`Application startup complete`, `/openapi.json` 200); `docker compose run --rm --no-deps -e SECRET_KEY= ...` stops with `Application startup failed`. In `conftest.py` the module is imported as `app_config`, because `pg_engine` already has a local `config` (Alembic).
 
 ### T3. Test client on the test database
 - **Closes:** G9, AC-6.1 · **Depends on:** T2.

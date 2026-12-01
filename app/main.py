@@ -18,6 +18,7 @@ from threading import Thread
 from fastapi import FastAPI, Depends
 from sqlalchemy.orm import Session
 from app.database import get_db, SessionLocal, get_engine
+from app.config import get_secret_key
 from app.models import User, Admin, IWord, WordDetectionLog
 from app.security import hash_password, verify_password
 import csv
@@ -27,9 +28,7 @@ from pydub import AudioSegment
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
-clave = subprocess.run(["openssl", "rand", "-hex", "32"], capture_output=True)  #cada vez que se inicia el servidor se crea una clave
 LOAD_MODEL = "tiny"
-SECRET_KEY = clave.stdout.decode("utf-8").strip() #stdout es la salida del comando en shell, y strip se usa para quitar el \n final
 TOKEN_EXP_SECS = 86400
 RTSESSION_EXP = 3600
 WHISPER_VERSION = "v20240930"
@@ -60,6 +59,7 @@ transcription_queue = Queue() #cola para manejar todas las peticiones
 @asynccontextmanager #al iniciar la aplicación se ejecuta hasta yield, y justo antes de cerrar se ejecuta el resto
 async def lifespan(app: FastAPI):
     get_engine()
+    get_secret_key()  # spec 003 AC-2.1: without SECRET_KEY the app refuses to start
     db = SessionLocal()
     load_iwords(db)
     existingAdmin = db.query(Admin).filter_by(username = ADMIN_USERNAME).first()
@@ -104,7 +104,7 @@ def create_token(data: list):
     expiracion = datetime.now(timezone.utc) + timedelta(seconds=TOKEN_EXP_SECS) #sumarle a la hora actual el timedelta deseado
     data_token["exp"] = expiracion.isoformat()
     print(data_token["exp"])
-    token_jwt = jwt.encode(data_token, key=SECRET_KEY, algorithm="HS256")
+    token_jwt = jwt.encode(data_token, key=get_secret_key(), algorithm="HS256")
     return token_jwt
 
 async def create_idRT(data: list):
@@ -133,7 +133,7 @@ async def compruebo_token(access_token):
                 raise InvalidTokenError(
                     "El token ha sido revocado"
                 )
-            user_data = jwt.decode(access_token, key=SECRET_KEY, algorithms=["HS256"], options={"verify_exp": False})
+            user_data = jwt.decode(access_token, key=get_secret_key(), algorithms=["HS256"], options={"verify_exp": False})
             print(f"JWT: {user_data}")
             expiration_date_str = user_data.get("exp")
             expiration_date = datetime.fromisoformat(expiration_date_str)
@@ -162,7 +162,7 @@ async def crear_RTsession(access_token):
 
     await compruebo_token(access_token)
 
-    user_data = jwt.decode(access_token, key=SECRET_KEY, algorithms=["HS256"], options={"verify_exp": False})
+    user_data = jwt.decode(access_token, key=get_secret_key(), algorithms=["HS256"], options={"verify_exp": False})
     id_RT = await create_idRT({"user": user_data["username"]})
     expiracion = datetime.now(timezone.utc) + timedelta(seconds=RTSESSION_EXP) #sumarle a la hora actual el timedelta deseado
     exp_iso = expiracion.isoformat()
@@ -271,7 +271,7 @@ async def transcript_chunk(access_token, RTsession_id, uploaded_file: UploadFile
 
                     palabra_db = db.query(IWord).filter_by(word=palabra).first()
                     if palabra_db:
-                        user_data = jwt.decode(access_token, key=SECRET_KEY, algorithms=["HS256"], options={"verify_exp": False})
+                        user_data = jwt.decode(access_token, key=get_secret_key(), algorithms=["HS256"], options={"verify_exp": False})
                         user_db = db.query(User).filter_by(username=user_data["username"]).first()
                         if user_db:
                             # registrar log
@@ -369,7 +369,7 @@ async def upload_archivo(uploaded_file: UploadFile, access_token: str, iWordDete
 
                     palabra_db = db.query(IWord).filter_by(word=palabra).first()
                     if palabra_db:
-                        user_data = jwt.decode(access_token, key=SECRET_KEY, algorithms=["HS256"], options={"verify_exp": False})
+                        user_data = jwt.decode(access_token, key=get_secret_key(), algorithms=["HS256"], options={"verify_exp": False})
                         user_db = db.query(User).filter_by(username=user_data["username"]).first()
                         if user_db:
                             # registrar log

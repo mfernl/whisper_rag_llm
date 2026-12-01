@@ -92,7 +92,7 @@ Three patterns today:
 ### R2. The signing key comes from the environment
 **As** the developer, **I want** the signing key to come from an environment variable, **so that** tokens survive a restart, the key is never in git, and the app doesn't depend on `openssl`.
 
-- **AC-2.1** IF `SECRET_KEY` is not set, THEN THE SYSTEM SHALL refuse to start and raise an error that names it.
+- **AC-2.1** IF `SECRET_KEY` is not set or is shorter than 32 characters, THEN THE SYSTEM SHALL refuse to start and raise an error that names it (HS256 needs a key of at least 256 bits, [RFC 7518 section 3.2](https://www.rfc-editor.org/rfc/rfc7518#section-3.2)).
 - **AC-2.2** WHEN the app restarts with the same `SECRET_KEY`, THE SYSTEM SHALL accept a token issued before the restart that hasn't expired.
 - **AC-2.3** WHEN `app.main` is imported, THE SYSTEM SHALL NOT run external commands (no `openssl`).
 
@@ -150,9 +150,9 @@ Three patterns today:
 | AC-1.10 | New test: rotate once, reuse the old refresh token → 401, and the new one from the same login → 401 too | No |
 | AC-1.11 | New test: after login, the stored value in the refresh-token table is not equal to the token returned | No |
 | AC-1.12 | New tests: refresh token on a protected endpoint → 401; access token on `/refresh` → 401 | No |
-| AC-2.1 | New test, like spec 002's `test_missing_postgres_var` | No |
+| AC-2.1 | `test_missing_secret_key`, `test_short_secret_key`, `test_secret_key_from_env` in `tests/test_auth.py`; `lifespan` calls `get_secret_key()`. Manual: `docker compose run --rm --no-deps -e SECRET_KEY= server_fastAPI uvicorn app.main:app` | Yes (2026-12-01, T2): tests pass; the container stops with `RuntimeError: [ERR]: JWT signing key (SECRET_KEY) not found` and `Application startup failed` |
 | AC-2.2 | New test: issue a token, rebuild the app with the same key, token accepted | No: new key per start |
-| AC-2.3 | New test: monkeypatch `subprocess.run` to raise, import `app.main` | No: `:30` |
+| AC-2.3 | `test_import_runs_no_commands`: `subprocess.run` replaced by a failing function, `app.main` imported again | Yes (2026-12-01, T2). Before the fix it failed with `ran a command at import: (['openssl', 'rand', '-hex', '32'],)` |
 | AC-3.1, AC-3.2 | New tests: header → 200; same token as query param only → 401 | No: query only |
 | AC-3.3 | `test_login*` (rewritten to send a form body) | No |
 | AC-3.4 | New test: admin login → token with `role: admin`; admin endpoint with it in the header → not 401 | No: no admin login |
@@ -175,6 +175,7 @@ Three patterns today:
 - **G2. Expiry not verified by the library** (`verify_exp: False` at `:136`, `:165`, `:274`, `:372`; `exp` stored as an ISO string at `:105`). → AC-1.1, AC-1.2
 - **G3. Secrets printed** (payload `:137`, expiry `:106`). Breaks section 5 Secrets. → AC-4.1
 - **G4. Signing key from `openssl` at import time** (`:30`). New key per restart; breaks collection without `openssl`. → R2
+  **Resolved 2026-12-01 (T2):** `get_secret_key()` in `app/config.py` reads `SECRET_KEY` lazily; `lifespan` calls it; no command runs at import.
 - **G5. Tokens in query strings, on every protected endpoint.** Breaks section 5 Credentials. → AC-3.1, AC-3.2
 - **G6. Passwords in query strings**: `/login` (`:495`), and the admin's credentials on `/register` (`:473`), `/addIWordsCsv` (`:615`), `/deleteIWordsCsv` (`:647`). Breaks section 5 Credentials. → AC-3.3, AC-3.4
 - **G7. Three session patterns, two of them unsafe** (section 3.4), plus `db` used after `close()` in `lifespan` and the IWords endpoints. → R5
