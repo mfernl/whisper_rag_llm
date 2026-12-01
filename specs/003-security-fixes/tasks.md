@@ -21,6 +21,7 @@
   - `app/security.py`: call `bcrypt.gensalt()` inside `hash_password()`; delete the module-level `salt`.
 - **Done when:** the new tests pass; `tests\test_db.py` still 18 passed.
 - **Commit:** `fix(security): use a new bcrypt salt for every password hash`
+- **Done 2026-12-01** (Marco wrote the fix and the first test; Claude added docstrings, the old-hash test and the negative check). `test_db.py` + `test_auth.py`: 20 passed. Mutation check: with the old module-level salt, `test_same_password_diff_hash` fails.
 
 ### T2. Read `SECRET_KEY` from the environment
 - **Owner:** C · **Closes:** G4, AC-2.1, AC-2.3 · **Depends on:** nothing.
