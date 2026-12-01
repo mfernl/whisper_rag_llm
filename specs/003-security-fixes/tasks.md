@@ -1,0 +1,158 @@
+# 003 — Tasks
+
+- **Spec:** `specs/003-security-fixes/spec.md` · **Plan:** `specs/003-security-fixes/plan.md`
+- **Issue:** #3 · **Branch:** `003-security-fixes` (the pull request says `Closes #3`)
+- **Last updated:** 2026-12-01
+
+> Rules (constitution sections 3 and 4): one commit per task, test first (red → green), every test has a docstring `Spec 003 AC-x.y: ...`, and each task names the gaps (G) and criteria (AC) it closes.
+> **Owner** (CLAUDE.md section 1): **M** = Marco implements, Claude gives hints and reviews. **C** = Claude implements, Marco reviews.
+> Tests run from the repo root with Docker on: `python -m pytest -rs tests\test_auth.py tests\test_db.py`.
+
+**Format of each task:** Owner · Closes · Depends on · Steps · Done when · Commit.
+
+---
+
+## Block A: foundations
+
+### T1. New salt for every password hash
+- **Owner:** C · **Closes:** G13, AC-8.1 · **Depends on:** nothing.
+- **Steps:**
+  - Test first in `tests/test_auth.py`: two hashes of the same password differ and both verify; a hash made with a fixed salt (the old behaviour) still verifies.
+  - `app/security.py`: call `bcrypt.gensalt()` inside `hash_password()`; delete the module-level `salt`.
+- **Done when:** the new tests pass; `tests\test_db.py` still 18 passed.
+- **Commit:** `fix(security): use a new bcrypt salt for every password hash`
+
+### T2. Read `SECRET_KEY` from the environment
+- **Owner:** C · **Closes:** G4, AC-2.1, AC-2.3 · **Depends on:** nothing.
+- **Steps:**
+  - Tests first: missing `SECRET_KEY` → `RuntimeError` naming it; importing `app.main` with `subprocess.run` patched to raise → no error.
+  - New `app/config.py` with `get_secret_key()` (lazy and cached, like `get_engine()`; plan section 2.1).
+  - `app/main.py`: delete the `openssl` call and `clave`; use `get_secret_key()` where `SECRET_KEY` was used; call it at the start of `lifespan`.
+  - `pg_engine` in `conftest.py` sets a test `SECRET_KEY`.
+  - Marco adds `SECRET_KEY` to his `.env` (command in plan section 2.1). Cheat sheet updated.
+- **Done when:** new tests pass; `docker compose up` starts the API; without `SECRET_KEY` in `.env` it refuses to start with a message naming it.
+- **Commit:** `fix(auth): read the JWT signing key from the environment`
+
+### T3. Test client on the test database
+- **Owner:** M · **Closes:** G9, AC-6.1 · **Depends on:** T2.
+- **Steps:**
+  - In `conftest.py`, an `api_client` fixture: override `get_db` so the app uses the test's `db_session`; yield a `TestClient(app)` (without `with`); clear the overrides afterwards (plan section 2.7).
+  - `tests/test_auth.py`: a first test that creates a user with the `user` fixture and checks the API can see it (e.g. a login that doesn't fail with "user not found"; the response shape changes in T8, so assert loosely).
+  > Hint: [FastAPI, Testing Dependencies with Overrides](https://fastapi.tiangolo.com/advanced/testing-dependencies/). What must the override function `yield`, and why a generator?
+- **Done when:** the test passes; `python -m pytest --collect-only tests\test_fastapi.py` collects without `openssl` errors.
+- **Commit:** `test(api): add an API client fixture on the test database`
+
+### T4. `lifespan`: no seeding, Whisper and the worker moved in
+- **Owner:** C · **Closes:** G11, G15, part of G7, AC-5.2, AC-6.2 · **Depends on:** T2.
+- **Steps:**
+  - Tests first: AC-5.2 (run `lifespan` on the test DB with a fake model loader: no `users`/`admins` rows created, IWords cache filled, `pool.checkedout() == 0`) and AC-6.2 (import doesn't load the model; startup loads it once; shutdown stops the worker).
+  - `lifespan`: `get_engine()`, `get_secret_key()`, `with SessionLocal() as db: load_iwords(db)`, load the model into `app.state.model`, start the worker; after `yield`, send `None` to the queue and join the thread (plan section 2.8).
+  - Delete the seeding and `ADMIN_*`/`USER_*` from `app/main.py`; Marco removes them from `.env`.
+- **Done when:** new tests pass; `docker compose up` starts the API and `/upload` still transcribes a `.wav` (manual check).
+- **Commit:** `refactor(app): load Whisper at startup and stop seeding accounts`
+
+## Block B: admins and the `admin_` prefix
+
+### T5. Migration "add admin username prefix checks"
+- **Owner:** M (migration and model), C (spec 001 update) · **Closes:** G14, AC-7.4 (database half) · **Depends on:** T3.
+- **Steps:**
+  - Tests first in `tests/test_db.py`: a `User` named `admin_x` and an `Admin` named `x` both raise `IntegrityError` with SQLSTATE `23514`.
+  - Add the two CHECK constraints to `models.py` (`__table_args__`), then `alembic revision --autogenerate -m "add admin username prefix checks"`.
+  - Edit the migration by hand: the `UPDATE` that renames existing admins goes **before** the admins constraint (plan section 2.4b). Review it by hand (constitution section 3).
+  - `alembic upgrade head` on the dev DB; your admin is now `admin_<name>`.
+  > Hint: does autogenerate detect CHECK constraints? Check the Alembic docs on what autogenerate can and can't detect before trusting the generated file.
+- **Done when:** new tests pass; `test_check_alembic` passes; `alembic current` on the dev DB = `alembic heads`.
+- **Commit:** `feat(db): require the admin_ prefix for admin usernames only`
+
+### T6. `python -m app.create_admin`
+- **Owner:** M · **Closes:** AC-7.3 · **Depends on:** T1, T5.
+- **Steps:**
+  - Tests first: call the script's function (not the command line) with the test session: new `admin_` admin stored and verifiable; duplicate refused; no prefix refused; nothing changed in the refused cases.
+  - `app/create_admin.py`: a function that does the work and takes a session, plus a `main()` that asks for the username and password (`getpass`) and opens `with SessionLocal()`.
+  > Hint: why split "do the work" from "ask the user"? Think about which half the test can call.
+- **Done when:** tests pass; `docker compose exec server_fastAPI python -m app.create_admin` creates an admin in the dev DB.
+- **Commit:** `feat(auth): add a command to create admins`
+
+## Block C: access tokens and headers
+
+### T7. Access tokens with a real expiry
+- **Owner:** M · **Closes:** G1, G2, G3, AC-1.1 (access half), AC-1.2, AC-1.3, AC-1.4, AC-1.6, AC-2.2, AC-4.1 · **Depends on:** T3.
+- **Steps:**
+  - Tests first (one per criterion; plan section 2.2).
+  - New `app/auth.py`: `create_access_token(username, role)` with `sub`, `role`, `iat`, `exp` (a `datetime`, 30 min); `decode_access_token()` that lets python-jose check `exp` and turns any `JWTError` into 401.
+  - `compruebo_token()` uses it; delete `"soyadmin"`, every `verify_exp: False`, and the `print`s at `:106` and `:137`.
+  > Hint: what does `jwt.decode` raise for an expired token, and what is it a subclass of? Check python-jose's docs or source before writing the `except`.
+- **Done when:** new tests pass; `findstr /n "soyadmin verify_exp" app\*.py` finds nothing.
+- **Commit:** `fix(auth): verify token expiry and remove the admin bypass`
+
+### T8. Bearer header, auth dependencies and form login
+- **Owner:** M · **Closes:** G5, part of G6, spec G10, AC-3.1, AC-3.2, AC-3.3, AC-1.9 · **Depends on:** T7.
+- **Steps:**
+  - Tests first: header → OK, token only in the query → 401; login with a form body; unknown user and wrong password → same 401 and `detail`.
+  - `app/auth.py`: `OAuth2PasswordBearer(tokenUrl="login")`, `get_current_principal`, `require_user` (plan section 2.5). They use `Depends(get_db)`, not `next(get_db())`.
+  - Every user endpoint: replace `access_token` and `compruebo_token()` with `Depends(require_user)`; use the returned user instead of decoding again. Delete `compruebo_token()`.
+  - `/login`: `OAuth2PasswordRequestForm`, one generic 401 (with a dummy `verify_password` for unknown users, plan section 2.4).
+  - Rewrite and move the `test_login*`, `test_wrong_user`, `test_expired_token` tests from `test_fastapi.py` to `test_auth.py`.
+- **Done when:** new tests pass; in Swagger (`/docs`) the "Authorize" button logs in and a protected endpoint works.
+- **Commit:** `fix(auth): read tokens from the Authorization header`
+
+### T9. One session pattern everywhere
+- **Owner:** C · **Closes:** G7, AC-5.1 · **Depends on:** T8.
+- **Steps:**
+  - Test first: call an endpoint that succeeds and one that fails, with the real `get_db` (no override), then `pool.checkedout() == 0`.
+  - Word detection in `/broadcast` and `/upload`: use the request's `db` with one `commit()` after the loop.
+  - IWords endpoints: delete the `db.close()` calls that come before more use of `db`.
+- **Done when:** the test passes; `findstr /n "SessionLocal()" app\main.py` only matches inside `lifespan`.
+- **Commit:** `refactor(app): use one database session per request`
+
+## Block D: refresh tokens
+
+### T10. `RefreshToken` model and migration "add refresh_token table"
+- **Owner:** M (model and migration), C (spec 001 and `docs/architecture.md` update) · **Closes:** AC-1.11 (storage), prepares AC-1.5, AC-1.7-AC-1.10 · **Depends on:** T5.
+- **Steps:**
+  - Tests first in `tests/test_db.py`: a token row with both owners or with none → `23514`; deleting a user deletes their tokens (`ON DELETE CASCADE`).
+  - Model as in plan section 2.3 (columns, CHECK, FKs); autogenerate; review the migration by hand.
+  - Spec 001 gets the new table and criteria (constitution section 3: a task that changes another spec's behaviour updates it).
+- **Done when:** new tests pass; `test_check_alembic` and `test_alembic_downgrade` pass; `alembic current` on the dev DB = `alembic heads`.
+- **Commit:** `feat(db): add the refresh_token table`
+
+### T11. Login returns a refresh token; `POST /refresh` rotates it
+- **Owner:** M · **Closes:** AC-1.1 (refresh half), AC-1.7, AC-1.8, AC-1.10, AC-1.11, AC-1.12 · **Depends on:** T8, T10.
+- **Steps:**
+  - Tests first (one per criterion, spec section 5 traceability rows).
+  - `app/auth.py`: issue (random token, SHA-256 hash stored, new `family_id`), rotate (revoke old + insert new in one commit, same `expires_at`), reuse detection (revoke the whole family).
+  - `/login` returns `access_token`, `refresh_token`, `token_type`. New `POST /refresh`.
+  > Hint: `secrets.token_urlsafe` and `hashlib.sha256`. Why does the hash need to be deterministic here, unlike passwords?
+- **Done when:** new tests pass.
+- **Commit:** `feat(auth): add refresh tokens with rotation`
+
+### T12. `/logout` revokes the refresh token
+- **Owner:** M · **Closes:** G8, AC-1.5 · **Depends on:** T11.
+- **Steps:**
+  - Test first: rewrite `test_token_revocado` (after logout, `/refresh` → 401, row revoked; a cleared app state still refuses it).
+  - `/logout` takes the refresh token in the body and sets `revoked_at`. Delete `revoked_tokens`.
+- **Done when:** the test passes; `findstr /n "revoked_tokens" app\*.py` finds nothing.
+- **Commit:** `feat(auth): revoke the refresh token on logout`
+
+## Block E: admin role
+
+### T13. Admins log in through `/login`; admin-only endpoints
+- **Owner:** M · **Closes:** the rest of G6, G12, AC-3.4, AC-7.1, AC-7.2, AC-7.4 (API half) · **Depends on:** T6, T11.
+- **Steps:**
+  - Tests first: admin login → `role: admin` token (and a refresh token owned by the admin); parametrized test over the six endpoints (no token → 401, user token → 403, admin token → allowed, `/hoststatus` excluded from the "allowed" case); `/register` with `admin_x` → 400.
+  - `/login`: `admin_` names go to `admins`. `require_admin` on the six endpoints. Remove `adminuname`/`adminpswd` and `comprueboadmin()`.
+- **Done when:** new tests pass; `findstr /n "adminpswd comprueboadmin" app\main.py` finds nothing.
+- **Commit:** `feat(auth): add the admin role to tokens and protect admin endpoints`
+
+## Block F: close the spec
+
+### T14. Close spec 003
+- **Owner:** C · **Closes:** the spec · **Depends on:** T1-T13.
+- **Steps:**
+  - Run every check in spec section 5 and fill "Passes today?" with the date; mark each gap resolved with its task and commit; Status → Implemented.
+  - Delete from `tests/test_fastapi.py` the tests moved to `test_auth.py`; the remaining skips name spec 004/005 and say why.
+  - Update `docs/architecture.md`, the cheat sheet and CLAUDE.md.
+- **Done when:** `python -m pytest -rs tests\test_auth.py tests\test_db.py` all green; every skip has a reason.
+- **Commit:** `docs(spec): close spec 003`
+
+Then Marco opens the PR (`Closes #3`) and merges with a merge commit.

@@ -49,7 +49,7 @@ Shared rules: `specs/constitution.md` (v3.4.0). Decisions: `docs/decisions/` (ne
 
 - [x] ADR 0003 keep SQLAlchemy (2026-12-01; supersedes `razonamiento.md`).
 - [ ] Decide what to do with `instrucciones.txt` (git-ignored, out of date).
-- [ ] **Spec 003 security fixes** — issue #3, one spec (security + session handling, decided 2026-12-01). `spec.md` approved 2026-12-01 (Q1-Q9 answered; access + refresh tokens with rotation, admin role token, no seeding, create-admin script) → next `plan.md` (patterns + SOLID) → `tasks.md`.
+- [ ] **Spec 003 security fixes** — issue #3, one spec (security + session handling, decided 2026-12-01). `spec.md`, `plan.md` and `tasks.md` (T1-T14, each with owner M/C) done 2026-12-01. **Next: T1** (C), then T2 (C), T3 (M).
   - G10 (constitution section 5), lines as of `2fcc8b3`: `"soyadmin"` bypass `app/main.py:131`; `verify_exp: False` at `:136`, `:165`, `:274`, `:372`; JWT payload printed `:137`, token expiry printed `:106`; admin credentials as query params in `/register` `:473`.
   - `SECRET_KEY` from `subprocess.run(["openssl", ...])` at import time (`:30`): breaks test collection without `openssl`; read it from the environment.
   - Session handling: today `Depends(get_db)` (`:473`, `:495`, `:615`, `:647`), `next(get_db())` by hand (`:142`, `:593`, `finally` never runs), `SessionLocal()` with no `try/finally` (`:63`, `:265`, `:363`). Rule: `Depends(get_db)` in endpoints, `with SessionLocal() as db:` outside a request. Bug: `db.close()` (`:70`) inside the `if` in `lifespan`, `db` used afterwards. Background: `docs/architecture.md` section 7.
