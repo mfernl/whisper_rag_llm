@@ -8,7 +8,8 @@
 - **English everywhere**: conversations, code, commits, specs, docs. Answer step by step.
 - **No `§` sign**: write "section N" (Marco can't type `§`).
 - **English practice**: point out Marco's *big* grammar or spelling mistakes briefly at the start of the reply, with the corrected phrase. Ignore small slips.
-- **Split of work (agreed 2026-12-01, replaces "never give the solution"):**
+- **Before every task, Claude asks Marco who does it** (with a suggestion based on the split below). Specs, plans, tasks and docs never record who did a task (decided 2026-12-01).
+- **Split of work (agreed 2026-12-01, replaces "never give the solution"; now the default suggestion):**
   - **Claude does on its own, Marco reviews:** drafts of `spec.md`/`plan.md`/`tasks.md`, ADRs, docs, CLAUDE.md, the cheat sheet, commit messages, PR descriptions, closing specs; **boilerplate** (known patterns Marco already did once, e.g. env-var settings, `with SessionLocal()`, removing prints, Pydantic schemas); **config** (CI YAML, compose, Dockerfile, `render.yaml`, requirement pins, pytest options); mechanical tests; consistency checks and code review.
   - **Marco decides:** scope and non-goals, trade-offs, answers to open questions, approving each spec before implementation, merging.
   - **Marco implements, Claude mentors** (hints, guiding questions, skeletons with `TODO`s, criteria to check; diagnose from pasted code/output): the core learning features (auth/JWT design, test DB setup, chunking and embeddings, retrieval, the agent, RAGAS) and their tests.
@@ -50,7 +51,7 @@ Shared rules: `specs/constitution.md` (v3.4.0). Decisions: `docs/decisions/` (ne
 
 - [x] ADR 0003 keep SQLAlchemy (2026-12-01; supersedes `razonamiento.md`).
 - [ ] Decide what to do with `instrucciones.txt` (git-ignored, out of date).
-- [ ] **Spec 003 security fixes** — issue #3, one spec (security + session handling, decided 2026-12-01). `spec.md`, `plan.md` and `tasks.md` (T1-T14, each with owner M/C) done 2026-12-01. **Next: T1** (C), then T2 (C), T3 (M).
+- [ ] **Spec 003 security fixes** — issue #3, one spec (security + session handling, decided 2026-12-01). `spec.md`, `plan.md` and `tasks.md` (T1-T14, each with owner M/C) done 2026-12-01. T1 done (`bb370ca`). **Next: T2** (C), then T3 (M).
   - G10 (constitution section 5), lines as of `2fcc8b3`: `"soyadmin"` bypass `app/main.py:131`; `verify_exp: False` at `:136`, `:165`, `:274`, `:372`; JWT payload printed `:137`, token expiry printed `:106`; admin credentials as query params in `/register` `:473`.
   - `SECRET_KEY` from `subprocess.run(["openssl", ...])` at import time (`:30`): breaks test collection without `openssl`; read it from the environment.
   - Session handling: today `Depends(get_db)` (`:473`, `:495`, `:615`, `:647`), `next(get_db())` by hand (`:142`, `:593`, `finally` never runs), `SessionLocal()` with no `try/finally` (`:63`, `:265`, `:363`). Rule: `Depends(get_db)` in endpoints, `with SessionLocal() as db:` outside a request. Bug: `db.close()` (`:70`) inside the `if` in `lifespan`, `db` used afterwards. Background: `docs/architecture.md` section 7.

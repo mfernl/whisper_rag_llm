@@ -1,6 +1,6 @@
 # 003 — Security fixes and session handling
 
-- **Status:** Approved 2026-12-01 (drafted by Claude, every question in section 7 answered by Marco). Next: `plan.md`
+- **Status:** Approved 2026-12-01 (every question in section 7 answered). Next: implementation (`tasks.md`)
 - **Phase:** 3
 - **Issue / branch:** #3 · `003-security-fixes` (the PR closes #3)
 - **Last updated:** 2026-12-01
@@ -17,7 +17,7 @@ Constitution section 5 sets the security rules: tokens always expire and are alw
 
 Reading the code for this spec showed the problem is wider than G10: **every** endpoint receives the access token as a query parameter, and `/login`, `/register` and the IWords endpoints also receive passwords there. Query strings end up in server logs, proxy logs and browser history, which is why RFC 6750 says bearer tokens should not be passed in page URLs ([RFC 6750 section 5.3](https://www.rfc-editor.org/rfc/rfc6750#section-5.3)).
 
-The spec also covers **session handling** (database sessions, not real-time sessions). `app/main.py` opens sessions in three different ways, and two of them can leave a connection open when an error happens. Marco decided on 2026-11-22 to fix this together with the security work, because it touches the same functions (2026-12-01: one spec, not two).
+The spec also covers **session handling** (database sessions, not real-time sessions). `app/main.py` opens sessions in three different ways, and two of them can leave a connection open when an error happens. It was decided on 2026-11-22 to fix this together with the security work, because it touches the same functions (2026-12-01: one spec, not two).
 
 Finally, the API tests in `tests/test_fastapi.py` are all skipped today. They are the tests that would check these rules, so making them run is part of this spec.
 
@@ -199,15 +199,15 @@ Three patterns today:
 - **Q8. How does the client get a renewed token (AC-1.7)?**
   - (a) An explicit `POST /refresh` endpoint: the client sends its valid token in the header and gets a new one.
   - (b) Automatically: every authenticated response carries a new token in a header, and the client swaps it.
-  - Claude's suggestion: (a). Renewal lives in one endpoint, the tests stay simple, and the other endpoints don't change their responses. (b) touches every endpoint, and a client that forgets to swap the token gets logged out after 30 minutes anyway. *(Claude's judgment.)*
+  - Suggested: (a). Renewal lives in one endpoint, the tests stay simple, and the other endpoints don't change their responses. (b) touches every endpoint, and a client that forgets to swap the token gets logged out after 30 minutes anyway.
   - (a) split into (a1) `/refresh` with the access token, no table, or (a2) the standard access + refresh token pair, refresh tokens stored in the database and rotated ([RFC 6749 section 1.5](https://www.rfc-editor.org/rfc/rfc6749#section-1.5), [RFC 9700 section 4.14](https://www.rfc-editor.org/rfc/rfc9700#section-4.14)).
   - **Answered 2026-12-01: (a2).** It's the pattern used in real products, and it makes logout survive restarts. The client (not the endpoints) calls `/refresh` when the access token expires.
 - **Q9. Without seeding, how is the first admin created?** Without an admin nobody can call `/register`.
   - (a) A small command-line script (e.g. `python -m app.create_admin`) that asks for the username and password and stores the bcrypt hash. Run once per database, inside the API container or from cmd.
   - (b) By hand with `psql`, inserting a bcrypt hash generated separately.
   - Not an Alembic data migration: the password (or its hash) would end up in git.
-  - Claude's suggestion: (a). It's repeatable, it uses `hash_password()` from `app/security.py`, and it can be tested.
+  - Suggested: (a). It's repeatable, it uses `hash_password()` from `app/security.py`, and it can be tested.
   - **Answered 2026-12-01: (a)**, a command-line script that creates an admin.
-- **Q10. One `/login` or a separate admin login?** **Answered 2026-12-01 (Marco):** one `/login`. Admin usernames start with `admin_`, so the prefix says which table to check. Made safe by AC-7.4 (no user can have the prefix, enforced in the database). Alternative noted by Claude, not chosen: one accounts table with a `role` column (bigger refactor).
+- **Q10. One `/login` or a separate admin login?** **Answered 2026-12-01:** one `/login`. Admin usernames start with `admin_`, so the prefix says which table to check. Made safe by AC-7.4 (no user can have the prefix, enforced in the database). Alternative considered, not chosen: one accounts table with a `role` column (bigger refactor).
 - **Q11. Fix the shared bcrypt salt (G13) here?** **Answered 2026-12-01:** yes, R8.
 - **Q12. Move the Whisper model load into `lifespan` here, or in `004-ci`?** **Answered 2026-12-01:** here (AC-6.2), so the API tests don't load the model.

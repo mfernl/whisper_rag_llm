@@ -1,6 +1,6 @@
 # 003 — Plan: security fixes and session handling
 
-- **Status:** Approved 2026-12-01 (drafted by Claude, section 6 answered by Marco). Next: `tasks.md`
+- **Status:** Approved 2026-12-01 (open points in section 6 answered). Next: `tasks.md`
 - **Spec:** `specs/003-security-fixes/spec.md` (approved 2026-12-01). This file is the **how**; it can change without changing the spec.
 
 ---
@@ -22,7 +22,7 @@ tests/test_fastapi.py   keeps the audio/GPU tests (skipped → 004/005)
 conftest.py        + SECRET_KEY in pg_engine, + api_client fixture
 ```
 
-Why a new `tests/test_auth.py` instead of reviving `test_fastapi.py`: the auth tests need nothing from Whisper, and `test_fastapi.py` mixes them with audio and GPU tests that stay skipped. *(Claude's judgment.)* The auth tests there are moved, rewritten for headers, and deleted from the old file.
+Why a new `tests/test_auth.py` instead of reviving `test_fastapi.py`: the auth tests need nothing from Whisper, and `test_fastapi.py` mixes them with audio and GPU tests that stay skipped. The auth tests there are moved, rewritten for headers, and deleted from the old file.
 
 ## 2. Design
 
@@ -41,7 +41,7 @@ Why a new `tests/test_auth.py` instead of reviving `test_fastapi.py`: the auth t
 
 ### 2.3 Refresh tokens (R1, Q8 a2)
 - **Opaque random string**, not a JWT: `secrets.token_urlsafe(32)`. It can't be decoded as a JWT, so using it on a protected endpoint fails (AC-1.12), and it has no claims to leak.
-- **Stored hashed with SHA-256**, not bcrypt (AC-1.11): the token is already 256 bits of randomness, so a slow hash adds nothing, and SHA-256 is deterministic, so the row can be looked up by hash. bcrypt salts every hash, so lookup would mean checking every row. *(Claude's reasoning; OWASP's password-storage advice is for low-entropy passwords: [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).)*
+- **Stored hashed with SHA-256**, not bcrypt (AC-1.11): the token is already 256 bits of randomness, so a slow hash adds nothing, and SHA-256 is deterministic, so the row can be looked up by hash. bcrypt salts every hash, so lookup would mean checking every row. *(OWASP's password-storage advice is for low-entropy passwords: [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).)*
 - **Table `refresh_token`** (model `RefreshToken`):
 
   | Column | Type | Why |
@@ -108,7 +108,7 @@ get_db ──► get_current_principal(token, db) ──► require_user   (user
 | **Unit of Work** (already provided by SQLAlchemy's `Session`) | rotation in `/refresh` | Revoke old + insert new must succeed or fail together: one session, one `commit()` | [SQLAlchemy, Session Basics](https://docs.sqlalchemy.org/en/20/orm/session_basics.html) |
 | **Lazy initialisation** (like `get_engine()`) | `get_secret_key()` | Settings read on first use, not at import, so tests and missing-variable errors behave the same as for the database | `docs/architecture.md` section 7 |
 
-**Not needed:** a Repository layer. SQLAlchemy's `Session` already plays that role here, and a wrapper per table would be code without a second implementation to justify it. No Factory or Strategy: there's only one token format per kind. *(Claude's judgment.)*
+**Not needed:** a Repository layer. SQLAlchemy's `Session` already plays that role here, and a wrapper per table would be code without a second implementation to justify it. No Factory or Strategy: there's only one token format per kind.
 
 ## 4. SOLID check
 
@@ -119,29 +119,27 @@ get_db ──► get_current_principal(token, db) ──► require_user   (user
 
 ## 5. Order of work (becomes `tasks.md`)
 
-Owner follows CLAUDE.md section 1: **M** = Marco implements (Claude mentors), **C** = Claude does it, Marco reviews.
-
-| # | Task | Criteria | Owner |
-|---|---|---|---|
-| 0 | New salt per hash in `hash_password()` | AC-8.1 | C (one line) |
-| 1 | `get_secret_key()` + `SECRET_KEY` in `.env`, compose and `pg_engine`; remove `openssl` | AC-2.1, AC-2.3 | C (same pattern as `get_engine`) |
-| 2 | `api_client` fixture with `dependency_overrides`; `tests/test_auth.py` skeleton | AC-6.1 | M (test DB setup) |
-| 3 | `lifespan`: no seeding, `with SessionLocal()`; delete `ADMIN_*`/`USER_*`; Whisper model + worker thread moved in, stopped on shutdown | AC-5.2, AC-6.2 | C |
-| 3b | Migration "add admin username prefix checks" + constraints in `models.py` + spec 001 update | AC-7.4 (database half) | M (migration), C (spec 001) |
-| 4 | `app/create_admin.py` (requires the `admin_` prefix) | AC-7.3 | M |
-| 5 | Access token: `create_access_token`, decode without `verify_exp: False`, remove `soyadmin` and prints | AC-1.1 (access part), 1.2-1.4, 1.6, 2.2, 4.1 | M |
-| 6 | `OAuth2PasswordBearer` + `get_current_principal`/`require_user` on every user endpoint; form login with one 401 | AC-3.1-3.3, 1.9 | M |
-| 7 | Session clean-up: word detection on the request `db`, IWords `close()` bugs | AC-5.1 | C |
-| 8 | `RefreshToken` model + migration "add refresh_token table" (reviewed by hand) + update spec 001 | AC-1.11 (storage) | M (model), C (spec 001 update) |
-| 9 | Login returns a refresh token; `/refresh` with rotation and reuse detection | AC-1.1, 1.7, 1.8, 1.10-1.12 | M |
-| 10 | `/logout` revokes the refresh token; delete `revoked_tokens` | AC-1.5 | M |
-| 11 | `/login` routes `admin_` names to `admins`; `require_admin` on the six endpoints; `/register` rejects `admin_`; remove `comprueboadmin` | AC-3.4, 7.1, 7.2, 7.4 (API half) | M |
-| 12 | Close: traceability table filled, `docs/architecture.md`, cheat sheet, move/delete old tests from `test_fastapi.py` | all | C |
+| # | Task | Criteria |
+|---|---|---|
+| 0 | New salt per hash in `hash_password()` | AC-8.1 |
+| 1 | `get_secret_key()` + `SECRET_KEY` in `.env`, compose and `pg_engine`; remove `openssl` | AC-2.1, AC-2.3 |
+| 2 | `api_client` fixture with `dependency_overrides`; `tests/test_auth.py` skeleton | AC-6.1 |
+| 3 | `lifespan`: no seeding, `with SessionLocal()`; delete `ADMIN_*`/`USER_*`; Whisper model + worker thread moved in, stopped on shutdown | AC-5.2, AC-6.2 |
+| 3b | Migration "add admin username prefix checks" + constraints in `models.py` + spec 001 update | AC-7.4 (database half) |
+| 4 | `app/create_admin.py` (requires the `admin_` prefix) | AC-7.3 |
+| 5 | Access token: `create_access_token`, decode without `verify_exp: False`, remove `soyadmin` and prints | AC-1.1 (access part), 1.2-1.4, 1.6, 2.2, 4.1 |
+| 6 | `OAuth2PasswordBearer` + `get_current_principal`/`require_user` on every user endpoint; form login with one 401 | AC-3.1-3.3, 1.9 |
+| 7 | Session clean-up: word detection on the request `db`, IWords `close()` bugs | AC-5.1 |
+| 8 | `RefreshToken` model + migration "add refresh_token table" (reviewed by hand) + update spec 001 | AC-1.11 (storage) |
+| 9 | Login returns a refresh token; `/refresh` with rotation and reuse detection | AC-1.1, 1.7, 1.8, 1.10-1.12 |
+| 10 | `/logout` revokes the refresh token; delete `revoked_tokens` | AC-1.5 |
+| 11 | `/login` routes `admin_` names to `admins`; `require_admin` on the six endpoints; `/register` rejects `admin_`; remove `comprueboadmin` | AC-3.4, 7.1, 7.2, 7.4 (API half) |
+| 12 | Close: traceability table filled, `docs/architecture.md`, cheat sheet, move/delete old tests from `test_fastapi.py` | all |
 
 Why this order: settings and the test client first, because every later test needs them; access tokens before refresh tokens, because refresh returns an access token; admin last, because it reuses everything before it.
 
-## 6. Open points for Marco
+## 6. Open points
 
 - **P1. Shared bcrypt salt.** `app/security.py` called `bcrypt.gensalt()` once at import ([bcrypt on PyPI, usage](https://pypi.org/project/bcrypt/): a new salt per hash). **Answered 2026-12-01:** fix it here → spec R8, G13, task 0.
-- **P2. Admin login.** **Answered 2026-12-01 (Marco):** one `/login`; admin usernames start with `admin_` → spec Q10, AC-7.4, section 2.4b, tasks 3b and 11.
+- **P2. Admin login.** **Answered 2026-12-01:** one `/login`; admin usernames start with `admin_` → spec Q10, AC-7.4, section 2.4b, tasks 3b and 11.
 - **P3. Whisper model load.** **Answered 2026-12-01:** move it into `lifespan` here → spec AC-6.2, G15, section 2.8, task 3.
