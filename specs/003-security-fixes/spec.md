@@ -1,0 +1,194 @@
+# 003 — Security fixes and session handling
+
+- **Status:** Approved 2026-12-01 (drafted by Claude, every question in section 7 answered by Marco). Next: `plan.md`
+- **Phase:** 3
+- **Issue / branch:** #3 · `003-security-fixes` (the PR closes #3)
+- **Last updated:** 2026-12-01
+- **Related:** `specs/constitution.md` (section 5 Secrets, Credentials, Tokens; section 3 testing), `specs/002-postgres-pgvector/spec.md` (gap G10), `docs/architecture.md` section 7 (engine and sessions)
+
+> New work, not retroactive: sections 3 and 6 describe the code **as it is now** (line numbers as of `2fcc8b3`),
+> and section 4 describes what it must do when this spec is implemented.
+
+---
+
+## 1. Context
+
+Constitution section 5 sets the security rules: tokens always expire and are always verified, there are no hard-coded tokens or bypasses, secrets come from the environment and never appear in logs, and credentials and tokens never travel in URLs. Spec 002 found code in `app/main.py` that breaks these rules (its gap G10) and moved the fixes here.
+
+Reading the code for this spec showed the problem is wider than G10: **every** endpoint receives the access token as a query parameter, and `/login`, `/register` and the IWords endpoints also receive passwords there. Query strings end up in server logs, proxy logs and browser history, which is why RFC 6750 says bearer tokens should not be passed in page URLs ([RFC 6750 section 5.3](https://www.rfc-editor.org/rfc/rfc6750#section-5.3)).
+
+The spec also covers **session handling** (database sessions, not real-time sessions). `app/main.py` opens sessions in three different ways, and two of them can leave a connection open when an error happens. Marco decided on 2026-11-22 to fix this together with the security work, because it touches the same functions (2026-12-01: one spec, not two).
+
+Finally, the API tests in `tests/test_fastapi.py` are all skipped today. They are the tests that would check these rules, so making them run is part of this spec.
+
+## 2. Scope
+
+### In scope
+- Token creation and verification: standard expiry claim, always verified, no bypass.
+- Access tokens (30 minutes) and refresh tokens (24 hours from login, rotated on every use, revocable), with a new `POST /refresh` endpoint and a new table for refresh tokens (one Alembic migration, reviewed by hand, constitution section 3).
+- Admin login with a role claim; admin-only endpoints (user management, IWords, server information).
+- Removing the startup seeding of an admin and a user.
+- The JWT signing key read from the environment.
+- Moving tokens and credentials out of query strings, for every endpoint.
+- Removing secrets (tokens, token payloads) from the output.
+- One rule for opening and closing database sessions, applied everywhere in `app/main.py`.
+- Making the auth and session tests in `tests/test_fastapi.py` run against the testcontainers database.
+
+### Out of scope
+| Item | Where it goes |
+|---|---|
+| Real-time sessions stored in the database, ownership checked by `username` instead of comparing tokens in memory (ADR 0002) | `005-ingestion` |
+| Upload limits (size, quota) from constitution section 5 | The spec that adds the limits (`005-ingestion` or later) |
+| Tests that need audio, Whisper or a GPU (`/upload`, `/broadcast`, `/hoststatus`) | `004-ci` |
+| Renaming endpoints and messages from Spanish to English (`/crearRTsession`, error texts) | Not planned; a future clean-up spec if wanted |
+| Running the suite on GitHub Actions | `004-ci` |
+
+## 3. Components (current state)
+
+### 3.1 Tokens
+- **Created by** `create_token()` (`app/main.py:102`): HS256, payload `{"username", "exp"}`, where `exp` is an **ISO date string**. RFC 7519 defines `exp` as a NumericDate (seconds since the epoch) ([RFC 7519 section 4.1.4](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.4)), so python-jose can't check it. That is why every `jwt.decode` call passes `verify_exp: False` (`:136`, `:165`, `:274`, `:372`), and `compruebo_token()` compares the dates by hand (`:149`). Lifetime: `TOKEN_EXP_SECS = 86400` (24 h).
+- **Checked by** `compruebo_token()` (`:129`): skipped entirely when the token is the string `"soyadmin"` (`:131`); rejects tokens in the in-memory `revoked_tokens` set (`:52`, filled by `/logout`); checks the user still exists.
+- **Signing key:** `SECRET_KEY` is generated at import time by running `openssl rand -hex 32` (`:30`). A new key on every start means every token dies on restart, and importing `app.main` fails where `openssl` isn't on PATH (which breaks test collection on Windows).
+
+### 3.2 Credentials and tokens in requests
+- Every protected endpoint declares `access_token` as a plain function parameter, which FastAPI reads from the query string.
+- `/login` takes `username` and `password` as query parameters (`:495`).
+- `/register` (`:473`), `/addIWordsCsv` (`:615`) and `/deleteIWordsCsv` (`:647`) take the **admin's username and password** as query parameters on every call; `comprueboadmin()` (`:591`) checks them. There is no admin token.
+
+### 3.3 Output
+- `create_token()` prints the expiry (`:106`); `compruebo_token()` prints the whole decoded payload (`:137`).
+
+### 3.4 Database sessions
+Three patterns today:
+- `Depends(get_db)` in `/register`, `/login`, `/addIWordsCsv`, `/deleteIWordsCsv` (`:473`, `:495`, `:615`, `:647`). Correct, but the IWords endpoints call `db.close()` and then use `db` again (`:637-639`, `:655-658`, `:682-684`).
+- `next(get_db())` by hand in `compruebo_token()` (`:142`) and `comprueboadmin()` (`:593`). They close the session themselves, but the generator's `finally` never runs.
+- `SessionLocal()` directly in `lifespan` (`:63`) and once **per segment** in the word-detection loops of `/broadcast` (`:265`) and `/upload` (`:363`), with no `try/finally`: an exception leaves the connection checked out. In `lifespan`, `db.close()` (`:70`) is inside the `if` and `db` is used afterwards.
+- Background: `docs/architecture.md` section 7 (one session per request, closed at the end).
+
+### 3.5 API tests
+- `tests/test_fastapi.py` (32 tests): all skipped. Its `TestClient` imports `app.main` at module level, so it needs `openssl` and the Whisper model at collection time. Its tests use the `user` fixture's data, which lives in the `db_session` transaction, so the API (which opens its own sessions) can't see it.
+
+## 4. Requirements and acceptance criteria
+
+### R1. Tokens always expire and are always verified
+**As** a user, **I want** my token to stop working when it expires or I log out, **so that** a stolen or old token can't be used forever.
+
+- **AC-1.1** WHEN a user or admin logs in, THE SYSTEM SHALL return an access token whose `exp` claim is a NumericDate 30 minutes after the login, and a refresh token that expires 24 hours after the login (Q2, Q3, Q8).
+- **AC-1.2** IF a request carries an expired token, THEN THE SYSTEM SHALL reject it with 401.
+- **AC-1.3** IF a request carries a token with an invalid signature or that is not a valid JWT, THEN THE SYSTEM SHALL reject it with 401.
+- **AC-1.4** IF a request carries the string `soyadmin` (or any other non-JWT value) as its token, THEN THE SYSTEM SHALL reject it with 401.
+- **AC-1.5** WHEN a client calls `/logout`, THE SYSTEM SHALL revoke its refresh token in the database, so it can't be used again, even after a restart ([RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)). The access token used for `/logout` SHALL be rejected with 401 until it expires (in-memory list; a restart can shorten that, which is accepted because it lives at most 30 minutes).
+- **AC-1.6** IF a request carries a valid token for a user that no longer exists, THEN THE SYSTEM SHALL reject it with 401.
+- **AC-1.7** WHEN a client sends a valid refresh token to `POST /refresh`, THE SYSTEM SHALL return a new access token (30 minutes) and a new refresh token with the **same** 24-hour expiry as the old one, and SHALL invalidate the old refresh token (rotation, [RFC 9700 section 4.14](https://www.rfc-editor.org/rfc/rfc9700#section-4.14); idle and absolute timeouts, [OWASP Session Management, Session Expiration](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-expiration)).
+- **AC-1.8** IF a refresh token is expired (24 hours after login, however often it was rotated), revoked, or unknown, THEN THE SYSTEM SHALL reject the refresh with 401, and the user SHALL log in again.
+- **AC-1.9** IF a login fails because the username doesn't exist or the password is wrong, THEN THE SYSTEM SHALL answer 401 with the same message in both cases (Q4).
+- **AC-1.10** IF a refresh token that was already rotated is used again, THEN THE SYSTEM SHALL reject it with 401 and revoke every refresh token issued from the same login (reuse detection, [RFC 9700 section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)).
+- **AC-1.11** WHEN a refresh token is stored, THE SYSTEM SHALL store only a hash of it, never the token itself, so a database leak doesn't expose usable tokens.
+- **AC-1.12** IF a refresh token is sent to any endpoint other than `/refresh` (or an access token to `/refresh`), THEN THE SYSTEM SHALL reject it with 401.
+
+### R2. The signing key comes from the environment
+**As** the developer, **I want** the signing key to come from an environment variable, **so that** tokens survive a restart, the key is never in git, and the app doesn't depend on `openssl`.
+
+- **AC-2.1** IF `SECRET_KEY` is not set, THEN THE SYSTEM SHALL refuse to start and raise an error that names it.
+- **AC-2.2** WHEN the app restarts with the same `SECRET_KEY`, THE SYSTEM SHALL accept a token issued before the restart that hasn't expired.
+- **AC-2.3** WHEN `app.main` is imported, THE SYSTEM SHALL NOT run external commands (no `openssl`).
+
+### R3. Credentials and tokens never travel in URLs
+**As** a user, **I want** my password and token to stay out of URLs, **so that** they don't end up in logs or browser history.
+
+- **AC-3.1** WHEN a protected endpoint is called, THE SYSTEM SHALL read the access token only from the `Authorization: Bearer <token>` header ([RFC 6750 section 2.1](https://www.rfc-editor.org/rfc/rfc6750#section-2.1)).
+- **AC-3.2** IF a protected endpoint is called with the token only in the query string, THEN THE SYSTEM SHALL reject it with 401.
+- **AC-3.3** WHEN `/login` is called, THE SYSTEM SHALL read the username and password from the request body, not the query string.
+- **AC-3.4** WHEN an admin logs in (credentials in the request body), THE SYSTEM SHALL return a token with the claim `"role": "admin"`; admin-only endpoints SHALL authenticate the admin with that token in the `Authorization` header, never with credentials in the query string (Q1).
+
+### R4. Secrets never appear in the output
+**As** the developer, **I want** tokens and their contents kept out of the logs, **so that** anyone who reads the logs can't impersonate a user.
+
+- **AC-4.1** WHEN a user logs in and then calls a protected endpoint, THE SYSTEM SHALL NOT write the token, its payload or the password to stdout or the logs.
+
+### R5. Every database session is closed
+**As** the developer, **I want** every database session to be closed when its work ends, even after an error, **so that** connections don't leak and the pool doesn't run out.
+
+- **AC-5.1** WHEN a request finishes, successfully or with an error, THE SYSTEM SHALL have returned every connection it used to the pool (`engine.pool.checkedout() == 0`).
+- **AC-5.2** WHEN the app starts, THE SYSTEM SHALL NOT create any user or admin (no seeding, Q6), SHALL still load the IWords cache, and SHALL leave no connection checked out after startup.
+
+### R7. Admin-only endpoints
+**As** the admin, **I want** user management, the IWords list and the server information restricted to admins, **so that** a normal user can't change them or see server internals (least privilege).
+
+- **AC-7.1** IF a request without an admin token calls `/register`, `/addIWordsCsv`, `/deleteIWordsCsv`, `/appstatus`, `/hoststatus` or `/appstatistics`, THEN THE SYSTEM SHALL reject it (401 without a valid token, 403 with a valid non-admin token) (Q5).
+- **AC-7.2** WHEN an admin token calls one of those endpoints, THE SYSTEM SHALL let the request through.
+- **AC-7.3** WHEN the create-admin script runs with a new username and a password, THE SYSTEM SHALL store the admin with a bcrypt hash of the password; IF the username already exists, THEN it SHALL refuse and change nothing (Q9).
+
+### R6. The API tests run against the test database
+**As** the developer, **I want** the auth tests to run against the throwaway PostgreSQL, **so that** R1-R5 are checked automatically.
+
+- **AC-6.1** WHEN the test suite runs with Docker available, THE SYSTEM SHALL collect `tests/test_fastapi.py` without needing `openssl`, and SHALL run its auth and session tests against the `pg_engine` database instead of skipping them.
+
+## 5. Traceability
+
+| Criterion | How it is checked (test or command) | Passes today? |
+|---|---|---|
+| AC-1.1 | New test: log in (user and admin), decode the access token without verifying: `exp` is an `int` 30 min ahead; a refresh token is returned | No: `exp` is an ISO string, no refresh token |
+| AC-1.2 | `test_expired_token` (rewritten: token with `exp` in the past, sent in the header) | No (skipped; manual check only) |
+| AC-1.3 | New test: token signed with another key → 401; random string → 401 | Not tested |
+| AC-1.4 | New test: `soyadmin` → 401 (replaces the uses of `soyadmin` in `test_close_session_wrongtoken` and the spec 004 tests) | No: bypass at `:131` |
+| AC-1.5 | `test_token_revocado` (rewritten): after `/logout`, the access token → 401 and `/refresh` with the refresh token → 401; the refresh token's row is marked revoked in the DB | No: no refresh tokens |
+| AC-1.6 | `test_wrong_user` (rewritten) | Unknown (skipped) |
+| AC-1.7 | New test: log in, `/refresh`: new access token works, new refresh token has the same expiry, old refresh token → 401 | No: no `/refresh` |
+| AC-1.8 | New tests: expired refresh token (expiry set in the past), revoked one, made-up one → 401 | No |
+| AC-1.9 | `test_login_wrong_username` and `test_login_wrong_password` (rewritten): both 401, same `detail` | No: 404 vs 401 |
+| AC-1.10 | New test: rotate once, reuse the old refresh token → 401, and the new one from the same login → 401 too | No |
+| AC-1.11 | New test: after login, the stored value in the refresh-token table is not equal to the token returned | No |
+| AC-1.12 | New tests: refresh token on a protected endpoint → 401; access token on `/refresh` → 401 | No |
+| AC-2.1 | New test, like spec 002's `test_missing_postgres_var` | No |
+| AC-2.2 | New test: issue a token, rebuild the app with the same key, token accepted | No: new key per start |
+| AC-2.3 | New test: monkeypatch `subprocess.run` to raise, import `app.main` | No: `:30` |
+| AC-3.1, AC-3.2 | New tests: header → 200; same token as query param only → 401 | No: query only |
+| AC-3.3 | `test_login*` (rewritten to send a form body) | No |
+| AC-3.4 | New test: admin login → token with `role: admin`; admin endpoint with it in the header → not 401 | No: no admin login |
+| AC-4.1 | New test with `capsys`/`caplog`: the token string and `username` payload don't appear | No: `:106`, `:137` |
+| AC-5.1 | New test: call endpoints (including one that fails), then `get_engine().pool.checkedout() == 0` | Unknown |
+| AC-5.2 | New test: run `lifespan` on the `pg_engine` DB with IWords rows: no new `user`/`admin` rows, cache filled, `checkedout() == 0` | No: seeding at `:65-76` |
+| AC-7.1 | New parametrized test over the six endpoints: no token → 401, user token → 403 (`/hoststatus` is rejected before it touches the GPU) | No: any user passes |
+| AC-7.2 | New parametrized test with an admin token (GPU endpoint `/hoststatus` excluded → `004-ci`) | No |
+| AC-7.3 | New test calling the script's function on the `pg_engine` DB: new admin stored with a hash that `verify_password` accepts; duplicate username refused | No: no script |
+| AC-6.1 | `python -m pytest -rs tests\test_fastapi.py`: auth/session tests pass, remaining skips name spec 004/005 | No: all skipped |
+
+> Fill "Passes today?" by running the check, not from memory, and write the date.
+
+## 6. Known gaps
+
+- **G1. `"soyadmin"` bypass** (`app/main.py:131`). Breaks constitution section 5 Tokens. → AC-1.4
+- **G2. Expiry not verified by the library** (`verify_exp: False` at `:136`, `:165`, `:274`, `:372`; `exp` stored as an ISO string at `:105`). → AC-1.1, AC-1.2
+- **G3. Secrets printed** (payload `:137`, expiry `:106`). Breaks section 5 Secrets. → AC-4.1
+- **G4. Signing key from `openssl` at import time** (`:30`). New key per restart; breaks collection without `openssl`. → R2
+- **G5. Tokens in query strings, on every protected endpoint.** Breaks section 5 Credentials. → AC-3.1, AC-3.2
+- **G6. Passwords in query strings**: `/login` (`:495`), and the admin's credentials on `/register` (`:473`), `/addIWordsCsv` (`:615`), `/deleteIWordsCsv` (`:647`). Breaks section 5 Credentials. → AC-3.3, AC-3.4
+- **G7. Three session patterns, two of them unsafe** (section 3.4), plus `db` used after `close()` in `lifespan` and the IWords endpoints. → R5
+- **G8. `revoked_tokens` lives in memory** (`:52`). Today it doesn't matter, because a restart changes the key and kills every token. Once the key is stable (R2), a token revoked by `/logout` becomes valid again after a restart. → Q2, Q8: long-lived refresh tokens are stored and revoked in the database (AC-1.5, AC-1.7-AC-1.11); only the 30-minute access token stays in the in-memory list, an accepted risk.
+- **G11. Seed admin and user created at startup** (`lifespan`, `:65-76`) from `ADMIN_*`/`USER_*` variables; crashes with an unclear error if `ADMIN_PASSWORD` is missing. → AC-5.2 (seeding removed, Q6). `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `USER_USERNAME`, `USER_PASSWORD` leave the code and `.env`.
+- **G12. `/appstatus`, `/hoststatus`, `/appstatistics` open to any user.** → R7
+- **G9. API tests can't run** (section 3.5). → R6
+- **G10. `/crearRTsession` decodes the token a second time** (`:165`) after `compruebo_token()` already did. Once verification returns the user, endpoints should use that instead of decoding again (same at `:274`, `:372`). Not a rule violation; a design note for `plan.md`.
+
+## 7. Open questions
+
+- **Q1. How do admins authenticate?** **Answered 2026-12-01: (a)** an admin login that returns a token with `"role": "admin"`; admin endpoints require that role (AC-3.4). Rejected: admin credentials on every call (the password would travel on every request).
+- **Q2. What happens to revoked tokens after a restart (G8)?** **Answered 2026-12-01:** short access tokens (30 minutes); first answer was "in-memory list only", revised the same day by Q8 (a2): refresh tokens live in the database, so logout survives a restart. Only the access token used for `/logout` stays in the in-memory list.
+- **Q3. Token lifetime.** **Answered 2026-12-01:** access token 30 minutes (idle timeout), refresh token 24 hours from login, never extended by rotation (absolute timeout).
+- **Q4. `/login` error messages.** **Answered 2026-12-01:** one 401 with the same message for an unknown user and a wrong password (AC-1.9), as OWASP recommends ([Authentication Cheat Sheet, "Authentication and Error Messages"](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages)).
+- **Q5. Who may call `/appstatus`, `/hoststatus` and `/appstatistics`?** **Answered 2026-12-01:** admin only, in this spec (R7).
+- **Q6. Seed users.** **Answered 2026-12-01:** delete the admin and user seeding from `lifespan` and the `ADMIN_*`/`USER_*` variables. `lifespan` keeps `get_engine()` (spec 002 AC-3.1: the app refuses to start without `POSTGRES_*`) and `load_iwords()` (the IWords cache), inside a `with SessionLocal()` (AC-5.2).
+- **Q7. JWT library.** **Answered 2026-12-01:** keep python-jose (constitution section 1 unchanged, no ADR).
+- **Q8. How does the client get a renewed token (AC-1.7)?**
+  - (a) An explicit `POST /refresh` endpoint: the client sends its valid token in the header and gets a new one.
+  - (b) Automatically: every authenticated response carries a new token in a header, and the client swaps it.
+  - Claude's suggestion: (a). Renewal lives in one endpoint, the tests stay simple, and the other endpoints don't change their responses. (b) touches every endpoint, and a client that forgets to swap the token gets logged out after 30 minutes anyway. *(Claude's judgment.)*
+  - (a) split into (a1) `/refresh` with the access token, no table, or (a2) the standard access + refresh token pair, refresh tokens stored in the database and rotated ([RFC 6749 section 1.5](https://www.rfc-editor.org/rfc/rfc6749#section-1.5), [RFC 9700 section 4.14](https://www.rfc-editor.org/rfc/rfc9700#section-4.14)).
+  - **Answered 2026-12-01: (a2).** It's the pattern used in real products, and it makes logout survive restarts. The client (not the endpoints) calls `/refresh` when the access token expires.
+- **Q9. Without seeding, how is the first admin created?** Without an admin nobody can call `/register`.
+  - (a) A small command-line script (e.g. `python -m app.create_admin`) that asks for the username and password and stores the bcrypt hash. Run once per database, inside the API container or from cmd.
+  - (b) By hand with `psql`, inserting a bcrypt hash generated separately.
+  - Not an Alembic data migration: the password (or its hash) would end up in git.
+  - Claude's suggestion: (a). It's repeatable, it uses `hash_password()` from `app/security.py`, and it can be tested.
+  - **Answered 2026-12-01: (a)**, a command-line script that creates an admin.
