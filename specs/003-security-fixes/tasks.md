@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/003-security-fixes/spec.md` · **Plan:** `specs/003-security-fixes/plan.md`
 - **Issue:** #3 · **Branch:** `003-security-fixes` (the pull request says `Closes #3`)
-- **Last updated:** 2026-12-01
+- **Last updated:** 2026-12-02
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green), every test has a docstring `Spec 003 AC-x.y: ...`, and each task names the gaps (G) and criteria (AC) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -rs tests\test_auth.py tests\test_db.py`.
@@ -37,9 +37,16 @@
 ### T3. Test client on the test database
 - **Closes:** G9, AC-6.1 · **Depends on:** T2.
 - **Steps:**
-  - In `conftest.py`, an `api_client` fixture: override `get_db` so the app uses the test's `db_session`; yield a `TestClient(app)` (without `with`); clear the overrides afterwards (plan section 2.7).
-  - `tests/test_auth.py`: a first test that creates a user with the `user` fixture and checks the API can see it (e.g. a login that doesn't fail with "user not found"; the response shape changes in T8, so assert loosely).
-  > Hint: [FastAPI, Testing Dependencies with Overrides](https://fastapi.tiangolo.com/advanced/testing-dependencies/). What must the override function `yield`, and why a generator?
+  - In `conftest.py`, an `api_client` fixture (plan section 2.7):
+    - Import `app.main` **inside** the fixture, not at the top of `conftest.py`: until T4, importing it loads Whisper (`app/main.py:42`), and `test_db.py` shouldn't pay for that.
+    - Override `get_db` so the app uses the test's `db_session`. The override does **not** close the session: the `db_session` fixture owns it and rolls it back.
+    - Yield a `TestClient(app)` **without** `with`, so `lifespan` doesn't run (today it seeds accounts with `SessionLocal()` on the dev database, not the test one).
+    - Clear the overrides afterwards, in a `finally`, so they don't leak into other tests (T9 needs the real `get_db`).
+  - `tests/test_auth.py`: a first test that creates a user with the `user` fixture (`articuno` / `12345`) and checks the API can see it:
+    - `/login` takes query parameters today (`app/main.py:495`): send them with `params=`.
+    - Assert on the status code, not the body (the body changes in T8).
+    - Red first: without the override, the test fails with 404 "User not found".
+  > Hint: [FastAPI, Testing Dependencies with Overrides](https://fastapi.tiangolo.com/advanced/testing-dependencies/) and [Testing Events: lifespan](https://fastapi.tiangolo.com/advanced/testing-events/). What must the override function `yield`, and why a generator? Which part of `get_db` should it not copy?
 - **Done when:** the test passes; `python -m pytest --collect-only tests\test_fastapi.py` collects without `openssl` errors.
 - **Commit:** `test(api): add an API client fixture on the test database`
 
