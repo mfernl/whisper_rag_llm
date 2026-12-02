@@ -163,8 +163,8 @@ def envCred(monkeypatch):
 # in db_session throws away whatever the API wrote.
 @pytest.fixture
 def api_client(db_session):
-    # Imported here, not at the top: until spec 003 T4, importing app.main loads Whisper,
-    # and the tests that don't use the API shouldn't pay for that.
+    # Imported here, not at the top: tests that don't use the API don't need the whole app
+    # (Whisper itself is only loaded by lifespan, which this client never runs).
     from app.main import app
     from app.database import get_db
 

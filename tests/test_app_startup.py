@@ -1,0 +1,115 @@
+import asyncio
+import importlib
+import sys
+import threading
+
+import pytest
+import whisper
+from sqlalchemy import func, null, select
+
+import app.main as main
+from app.database import SessionLocal
+from app.models import Admin, IWord, User
+
+
+class FakeModel:
+    """Stands in for the Whisper model: the worker only receives it, and these tests
+    send no audio, so it never has to transcribe anything."""
+
+
+@pytest.fixture
+def fake_loader(monkeypatch):
+    """Supports spec 003 AC-6.2: replaces load_whisper_model() with a fake that counts
+    its calls, so lifespan runs without downloading or loading Whisper."""
+    calls = []
+
+    def load():
+        calls.append(1)
+        return FakeModel()
+
+    monkeypatch.setattr(main, "load_whisper_model", load, raising=False)
+    return calls
+
+
+@pytest.fixture
+def iword_rows(pg_engine):
+    """Supports spec 003 AC-5.2: two IWords COMMITTED to the test database, because
+    lifespan opens its own session (SessionLocal) and can't see a rolled-back
+    transaction. Deleted again afterwards, so other tests still start empty."""
+    words = ["pikachu", "snorlax"]
+    with SessionLocal() as db:
+        # null() and not None: with None, SQLAlchemy applies the column's
+        # default=0 to lastDetectedBy, a foreign key to a user "0" that doesn't exist.
+        db.add_all([IWord(word=w, lastDetectedBy=null()) for w in words])
+        db.commit()
+    try:
+        yield words
+    finally:
+        with SessionLocal() as db:
+            db.query(IWord).filter(IWord.word.in_(words)).delete()
+            db.commit()
+
+
+def count_accounts():
+    with SessionLocal() as db:
+        users = db.scalar(select(func.count()).select_from(User))
+        admins = db.scalar(select(func.count()).select_from(Admin))
+    return users, admins
+
+
+def run_lifespan(inside=lambda: None):
+    """Runs the app's startup, calls inside() while the app is "running",
+    then runs the shutdown, the same way uvicorn does."""
+    async def run():
+        async with main.lifespan(main.app):
+            inside()
+    asyncio.run(run())
+
+
+class TestImport:
+
+    def test_import_loads_no_model_and_starts_no_thread(self, monkeypatch):
+        """Spec 003 AC-6.2: importing app.main neither loads Whisper nor starts the
+        worker thread. Both are replaced by functions that fail, and app.main is
+        imported again from scratch."""
+        def fail_load(*args, **kwargs):
+            raise AssertionError("app.main loaded the Whisper model at import")
+
+        def fail_thread(*args, **kwargs):
+            raise AssertionError("app.main created a thread at import")
+
+        monkeypatch.setattr(whisper, "load_model", fail_load)
+        monkeypatch.setattr(threading, "Thread", fail_thread)   # read by "from threading import Thread"
+        monkeypatch.delitem(sys.modules, "app.main", raising=False)   # put back afterwards
+
+        importlib.import_module("app.main")
+
+
+class TestLifespan:
+
+    def test_startup_creates_no_accounts(self, pg_engine, fake_loader, iword_rows):
+        """Spec 003 AC-5.2: startup creates no user or admin (no seeding), still fills
+        the IWords cache from the database, and leaves no connection checked out."""
+        before = count_accounts()
+
+        run_lifespan()
+
+        assert count_accounts() == before
+        assert sorted(main.IWORDS_CACHE) == sorted(iword_rows)
+        assert pg_engine.pool.checkedout() == 0
+
+    def test_startup_loads_model_once_and_shutdown_stops_worker(self, pg_engine, fake_loader):
+        """Spec 003 AC-6.2: startup loads the model once into app.state and starts the
+        worker with it; shutdown stops the worker."""
+        seen = {}
+
+        def inside():
+            seen["model"] = main.app.state.model
+            seen["worker_alive"] = main.app.state.worker.is_alive()
+
+        run_lifespan(inside)
+
+        assert len(fake_loader) == 1
+        assert isinstance(seen["model"], FakeModel)
+        assert seen["worker_alive"]
+        assert not main.app.state.worker.is_alive()

@@ -38,15 +38,10 @@ FILE_TRANSCRIPTIONS = 0
 TIME_SPENT_TRANSCRIPTING = timedelta()
 
 DEVICE = "cpu"
+WORKER_STOP_TIMEOUT_SECS = 10   # at shutdown, wait this long for a transcription in progress
 
-MODEL = whisper.load_model(LOAD_MODEL, device=DEVICE, download_root= "/user_home/.cache/whisper")
 IWORDS_CACHE = []
 IWORDS_LOCK = threading.Lock()
-
-ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")
-USER_USERNAME = os.getenv("USER_USERNAME")
-USER_PASSWORD = os.getenv("USER_PASSWORD")
 
 revoked_tokens = set()
 
@@ -56,27 +51,29 @@ sesiones = {}
 
 transcription_queue = Queue() #cola para manejar todas las peticiones
 
-@asynccontextmanager #al iniciar la aplicación se ejecuta hasta yield, y justo antes de cerrar se ejecuta el resto
+def load_whisper_model():
+    """Loads Whisper. Called once, at startup (spec 003 AC-6.2); tests replace it with a fake."""
+    return whisper.load_model(LOAD_MODEL, device=DEVICE, download_root="/user_home/.cache/whisper")
+
+
+# Startup runs up to "yield", shutdown runs after it (spec 003 plan section 2.8).
+# No accounts are created here: admins come from "python -m app.create_admin" (spec 003 Q6).
+@asynccontextmanager
 async def lifespan(app: FastAPI):
-    get_engine()
+    get_engine()      # spec 002 AC-3.1: without POSTGRES_* the app refuses to start
     get_secret_key()  # spec 003 AC-2.1: without SECRET_KEY the app refuses to start
-    db = SessionLocal()
-    load_iwords(db)
-    existingAdmin = db.query(Admin).filter_by(username = ADMIN_USERNAME).first()
-    if not existingAdmin:
-        new_admin = Admin(username = ADMIN_USERNAME, password = hash_password(ADMIN_PASSWORD))
-        db.add(new_admin)
-        db.commit()
-        db.close()
-    existingUser = db.query(User).filter_by(username = USER_USERNAME).first()
-    if not existingUser:
-        new_user = User(username = USER_USERNAME, password = hash_password(USER_PASSWORD))
-        db.add(new_user)
-        db.commit()
-        db.close()
-    yield
-    db.close()
-    print("Cierre de API completado.")
+    with SessionLocal() as db:   # outside a request: closed when the "with" ends (AC-5.2)
+        load_iwords(db)
+
+    app.state.model = load_whisper_model()
+    app.state.worker = Thread(target=transcription_worker, args=(app.state.model,), daemon=True)
+    app.state.worker.start()
+    try:
+        yield
+    finally:
+        transcription_queue.put(None)   # the worker exits when it reads None
+        app.state.worker.join(timeout=WORKER_STOP_TIMEOUT_SECS)
+        print("Cierre de API completado.")
 
 
 app = FastAPI(docs_url=None, redoc_url=None, lifespan=lifespan)
@@ -426,10 +423,6 @@ def es_segmento_valido(segment):
         segment["avg_logprob"] > -1.0 and
         0.4 <= segment["compression_ratio"] <= 2.4
     )
-
-#one model for everything
-thread = Thread(target=transcription_worker, args=([MODEL]), daemon=True)
-thread.start()
 
 
 async def generar_transcripcion(nombre,input_dir):

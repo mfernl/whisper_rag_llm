@@ -59,6 +59,7 @@
   - Delete the seeding and `ADMIN_*`/`USER_*` from `app/main.py`; remove them from the local `.env`.
 - **Done when:** new tests pass; `docker compose up` starts the API and `/upload` still transcribes a `.wav` (manual check).
 - **Commit:** `refactor(app): load Whisper at startup and stop seeding accounts`
+- **Done 2026-12-02** (except the manual `/upload` check and removing `ADMIN_*`/`USER_*` from the local `.env`). New `tests/test_app_startup.py`; with `test_auth.py` + `test_db.py`: 28 passed; `test_fastapi.py` collects 32 tests. Red first: the import test caught `whisper.load_model` at import, the seeding crashed on `hash_password(None)`. `load_whisper_model()` is a function so tests can swap it; the worker is joined with a 10 s timeout. Docker: `Application startup complete`. Found on the way: `IWord.lastDetectedBy` has `default=0` on a foreign key to `users.username` (`app/models.py:29`), so `IWord(word=...)` (`/addIwords`) fails unless a user `"0"` exists; the test fixture inserts `null()` instead.
 
 ## Block B: admins and the `admin_` prefix
 
