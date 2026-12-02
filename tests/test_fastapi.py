@@ -13,7 +13,6 @@ import logging
 import statistics
 import os
 from jiwer import wer
-from app.security import hash_password
 
 
 client = TestClient(app)

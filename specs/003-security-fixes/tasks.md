@@ -49,6 +49,7 @@
   > Hint: [FastAPI, Testing Dependencies with Overrides](https://fastapi.tiangolo.com/advanced/testing-dependencies/) and [Testing Events: lifespan](https://fastapi.tiangolo.com/advanced/testing-events/). What must the override function `yield`, and why a generator? Which part of `get_db` should it not copy?
 - **Done when:** the test passes; `python -m pytest --collect-only tests\test_fastapi.py` collects without `openssl` errors.
 - **Commit:** `test(api): add an API client fixture on the test database`
+- **Done 2026-12-02.** `test_auth.py` + `test_db.py`: 25 passed; `test_fastapi.py` collects 32 tests. Red first: without the override, `test_api_sees_fixture_user` gets 404 "User not found". Test modules don't see `conftest.py`'s imports (only its fixtures), so `test_fastapi.py` keeps its own `TestClient` import.
 
 ### T4. `lifespan`: no seeding, Whisper and the worker moved in
 - **Closes:** G11, G15, part of G7, AC-5.2, AC-6.2 · **Depends on:** T2.

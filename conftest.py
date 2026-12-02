@@ -37,7 +37,7 @@ from docker.errors import DockerException
 import warnings
 from app.models import User, RealTimeSession, BatchTranscription
 from app.security import hash_password
-
+from fastapi.testclient import TestClient
 
 
 # Starts the test database, migrates it and gives the tests an engine pointing at it.
@@ -156,3 +156,29 @@ def envCred(monkeypatch):
     monkeypatch.setenv('POSTGRES_USERNAME', 'test')
     monkeypatch.setenv('POSTGRES_PASSWORD', 'test')
     monkeypatch.setenv('POSTGRES_DB', 'test')
+
+
+# Gives a test an HTTP client whose endpoints use the test's db_session (spec 003 R6,
+# plan section 2.7), so the API sees the rows the fixtures created and the rollback
+# in db_session throws away whatever the API wrote.
+@pytest.fixture
+def api_client(db_session):
+    # Imported here, not at the top: until spec 003 T4, importing app.main loads Whisper,
+    # and the tests that don't use the API shouldn't pay for that.
+    from app.main import app
+    from app.database import get_db
+
+    # Same shape as get_db (a generator), but no close(): db_session owns the session.
+    def override_get_db():
+        yield db_session
+
+    # Key = the original function, value = its replacement (no parentheses on either side).
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        # No "with": lifespan doesn't run, so no seeding on the dev database
+        # and no Whisper load per test.
+        yield TestClient(app)
+    finally:
+        # app is shared by every test: don't leak the override into the next one.
+        app.dependency_overrides = {}
+

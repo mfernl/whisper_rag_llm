@@ -80,3 +80,15 @@ class TestPasswordHashing:
 
         assert old_hash.startswith(shared_salt.decode("utf-8"))   # the salt is inside the hash
         assert verify_password(psswd, old_hash)
+
+
+class TestApiClient:
+
+    def test_api_sees_fixture_user(self, user, api_client):
+        """Spec 003 AC-6.1: the API runs on the test database. The user fixture creates
+        "articuno" inside the test's transaction, and /login finds it (without the
+        get_db override, the app looks in another database and answers 404 "User not found").
+        Only the status code is checked: the response body changes in T8."""
+        response = api_client.post("/login", params={"username": "articuno", "password": "12345"})
+
+        assert response.status_code == 200
