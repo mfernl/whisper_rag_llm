@@ -65,6 +65,7 @@ Shared rules: `specs/constitution.md` (v3.4.0). Decisions: `docs/decisions/` (ne
 - `batch_transcription` stores the date-time the request was received (2026-11-16).
 - ADR 0002: new table `RealTimeTranscription` (N:1 `RealTimeSession`; `id`, `session_id` FK, received date-time, full Whisper output). `RealTimeSession` keeps only `session_id`, `username`, create/close dates. Each `/broadcast` writes its row immediately.
 - Open: expiry after a restart, `username` instead of the in-memory token check, ingestion at close or per request, JSONB vs JSON, timestamptz UTC, embedding `start_time`/`end_time` vs request times, bug `timedelta(RTSESSION_EXP)` = days in `/broadcast` (`app/main.py:227`).
+- Bug (found in spec 003 T4): `IWord.lastDetectedBy` has `default=0` on a foreign key to `users.username` (`app/models.py:29`), so `IWord(word=...)` in `/addIwords` fails unless a user `"0"` exists. Likely fix: `nullable=True`, no default (a word nobody has detected yet has no user); passing `None` is not enough, SQLAlchemy then applies the default (use `null()`). Needs a migration and a test.
 - When done, update spec 001 and `docs/architecture.md` section 2.
 
 **010-readme-cd** (not implemented):
