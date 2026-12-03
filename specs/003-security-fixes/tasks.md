@@ -64,7 +64,7 @@
 ## Block B: admins in the users table (ADR 0004)
 
 ### T5. Migration "merge admins into users"
-- **Closes:** G14, AC-7.4 (database half) · **Depends on:** T3.
+- **Closes:** G14, AC-7.4 (database half), AC-7.5 · **Depends on:** T3.
 - **Steps:**
   - Tests first in `tests/test_db.py`: a `User` stored without `is_admin` reads back `False`; a `User` with `is_admin=True` reads back `True`.
   - `models.py`: delete `Admin`; add `is_admin` to `User` with a `server_default` (plan section 2.4b).
@@ -75,6 +75,7 @@
   > Hint: autogenerate compares tables and columns, not rows. Which steps of the migration will it never write for you? And if the column is added `NOT NULL` without a server default, what happens to the users already in the table?
 - **Done when:** new tests pass; `test_check_alembic` and `test_alembic_downgrade` pass; `alembic current` on the dev DB = `alembic heads`; `findstr /n "Admin" app\*.py tests\*.py` finds no use of the model.
 - **Commit:** `feat(db): merge the admins table into users with an is_admin flag`
+- **Done 2026-12-03.** `test_db.py` + `test_auth.py` + `test_app_startup.py`: 32 passed. Red first not recorded for the `is_admin` tests (model and migration existed before they ran). Mutation check: with the clash check disabled, `test_migration_refuses_username_clash` fails with `UniqueViolation` instead of `RuntimeError`. Dev DB: `alembic current` = `heads` = `d62e087f970e`; the admin is a `users` row with `is_admin` true; `admins` is gone. Added AC-7.5 (the migration's copy and clash check), so the migration tests have a criterion.
 
 ### T6. `python -m app.create_admin`
 - **Closes:** AC-7.3 · **Depends on:** T1, T5.

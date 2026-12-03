@@ -19,7 +19,7 @@ from fastapi import FastAPI, Depends
 from sqlalchemy.orm import Session
 from app.database import get_db, SessionLocal, get_engine
 from app.config import get_secret_key
-from app.models import User, Admin, IWord, WordDetectionLog
+from app.models import User, IWord, WordDetectionLog
 from app.security import hash_password, verify_password
 import csv
 from contextlib import asynccontextmanager
@@ -586,7 +586,7 @@ async def comprueboadmin(adminUname: str, adminpswd: str):
             db_generator = get_db()
             db: Session = next(db_generator)
             try:
-                existing = db.query(Admin).filter_by(username = adminUname).first()
+                existing = db.query(User).filter_by(username = adminUname, is_admin = True).first()
 
                 if not existing:
                     raise HTTPException(

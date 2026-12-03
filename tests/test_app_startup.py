@@ -9,7 +9,7 @@ from sqlalchemy import func, null, select
 
 import app.main as main
 from app.database import SessionLocal
-from app.models import Admin, IWord, User
+from app.models import IWord, User
 
 
 class FakeModel:
@@ -53,7 +53,7 @@ def iword_rows(pg_engine):
 def count_accounts():
     with SessionLocal() as db:
         users = db.scalar(select(func.count()).select_from(User))
-        admins = db.scalar(select(func.count()).select_from(Admin))
+        admins = db.scalar(select(func.count()).select_from(User).where(User.is_admin))
     return users, admins
 
 

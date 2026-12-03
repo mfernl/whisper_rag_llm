@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Boolean, false
 from datetime import datetime
 from sqlalchemy.orm import relationship, declarative_base
 from sqlalchemy_json import mutable_json_type
@@ -8,17 +8,12 @@ from pgvector.sqlalchemy import Vector
 
 Base = declarative_base()
 
-class Admin(Base):
-    __tablename__ = 'admins'
-    id = Column(Integer,primary_key=True,index=True)
-    username = Column(String,unique=True,nullable=False)
-    password = Column(String,nullable=False)
-
 class User(Base):
     __tablename__ = 'users'
     id = Column(Integer,primary_key=True,index=True)
     username = Column(String,unique=True,nullable=False)
     password = Column(String,nullable=False)
+    is_admin = Column(Boolean, nullable=False, server_default=false())
 
 class IWord(Base):
     __tablename__ = 'iwords'

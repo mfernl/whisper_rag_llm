@@ -122,6 +122,7 @@ Three patterns today:
 - **AC-7.2** WHEN an admin token calls one of those endpoints, THE SYSTEM SHALL let the request through.
 - **AC-7.3** WHEN the create-admin script runs with a new username and a password, THE SYSTEM SHALL store a user with `is_admin` true and a bcrypt hash of the password; IF the username already exists, THEN it SHALL refuse and change nothing (Q9, Q10).
 - **AC-7.4** WHEN a user is stored without a value for `is_admin`, THE SYSTEM SHALL store `false` (database default); WHEN `/register` creates a user, THE SYSTEM SHALL store `is_admin` false, even if the request sends `is_admin=true` (no mass assignment, ADR 0004). Only the create-admin script creates admins (Q10).
+- **AC-7.5** WHEN the migration that merges `admins` into `users` runs, THE SYSTEM SHALL copy every admin into `users` with `is_admin` true and the same password hash, and drop `admins`; IF a username exists in both tables, THEN the migration SHALL fail with an error naming the usernames and change nothing (ADR 0004).
 
 ### R8. Every password gets its own salt
 **As** a user, **I want** my password hash to be unique even if someone else picks the same password, **so that** a leaked hash table doesn't reveal which accounts share a password.
@@ -164,6 +165,7 @@ Three patterns today:
 | AC-7.2 | New parametrized test with an admin token (GPU endpoint `/hoststatus` excluded → `004-ci`) | No |
 | AC-7.3 | New test calling the script's function on the `pg_engine` DB: new user stored with `is_admin` true and a hash that `verify_password` accepts; existing username refused, nothing changed | No: no script |
 | AC-7.4 | New tests: insert a `User` without `is_admin` → stored `False`; `/register` with an extra `is_admin=true` → stored user has `is_admin` false | No: no `is_admin` column |
+| AC-7.5 | `test_migration_copies_admins`, `test_migration_refuses_username_clash` in `tests/test_db.py`: downgrade to `e6edc15da35a`, insert rows, upgrade | Yes (2026-12-03, T5) |
 | AC-8.1 | New test: `hash_password("same")` twice → different hashes, both verify; a hash made with a fixed salt still verifies | No: one salt at import (`app/security.py`) |
 | AC-6.1 | `python -m pytest -rs tests\test_fastapi.py`: auth/session tests pass, remaining skips name spec 004/005 | No: all skipped |
 

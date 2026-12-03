@@ -2,7 +2,7 @@
 
 - **Status:** Implemented (retroactive spec)
 - **Phase:** 1
-- **Last updated:** 2026-11-27
+- **Last updated:** 2026-12-03 (spec 003 T5: `Admin` removed, `User.is_admin`, ADR 0004)
 - **Related:** `specs/constitution.md`, `specs/000-vision.md`, `docs/architecture.md`
 
 > Retroactive spec: it records what Phase 1 already built and links each criterion to its test.
@@ -26,7 +26,7 @@ This phase only defines the tables and their rules. Writing to them from the end
 ### Out of scope
 | Item | Where it goes |
 |---|---|
-| `Admin`, `User` | Not specified yet: they come from Transcript_whisper. `User` is only referenced here, as the owner of sessions and batches. |
+| `User` | Not specified yet: it comes from Transcript_whisper. `User` is only referenced here, as the owner of sessions and batches. Since spec 003 (ADR 0004) admins are `User` rows with `is_admin` true; the `Admin` model and `admins` table are gone. |
 | `IWord`, `WordDetectionLog` | Not specified yet (important-word detection, inherited feature). |
 | PostgreSQL, pgvector, Alembic | `002-postgres-pgvector` |
 | Start and close date+time of a real-time session | `005-ingestion` (decision of 2026-11-16) |
