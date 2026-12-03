@@ -27,6 +27,6 @@ Reasons:
 
 ## Consequences
 - **The separation between roles is no longer structural.** With two tables, a bug in `/register` could only create a user. Now it could create an admin if it ever let the client set `is_admin`: this is mass assignment ([OWASP, Mass Assignment Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html)). Mitigation: `/register` has no `is_admin` input, and a test sends `is_admin=true` and checks the stored user is not an admin (spec 003 AC-7.4).
-- **Admin checks read `is_admin` from the database**, so removing the flag takes effect on the next request, not when the token expires (spec 003 plan section 2.5).
+- **Admin checks read `is_admin` from the database**, so removing the flag takes effect on the next request, not when the token expires (spec 003 plan section 2.5). Because of this, access tokens carry no `role` claim (spec 003 Q13, decided 2026-12-03).
 - Every query that means "normal users only" must filter `is_admin = false`. Today no endpoint needs this.
 - The `admin_` prefix work in progress for T5 (CHECK constraints and their tests) is discarded.

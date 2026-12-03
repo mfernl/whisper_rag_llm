@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/003-security-fixes/spec.md` · **Plan:** `specs/003-security-fixes/plan.md`
 - **Issue:** #3 · **Branch:** `003-security-fixes` (the pull request says `Closes #3`)
-- **Last updated:** 2026-12-03 (ADR 0004: T5, T6, T10, T13 rewritten for one users table with `is_admin`)
+- **Last updated:** 2026-12-03 (ADR 0004: T5, T6, T10, T13 rewritten for one users table with `is_admin`. Spec Q13: no `role` claim, T7 and T13)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green), every test has a docstring `Spec 003 AC-x.y: ...`, and each task names the gaps (G) and criteria (AC) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -rs tests\test_auth.py tests\test_db.py`.
@@ -93,7 +93,7 @@
 - **Closes:** G1, G2, G3, AC-1.1 (access half), AC-1.2, AC-1.3, AC-1.4, AC-1.6, AC-2.2, AC-4.1 · **Depends on:** T3.
 - **Steps:**
   - Tests first (one per criterion; plan section 2.2).
-  - New `app/auth.py`: `create_access_token(username, role)` with `sub`, `role`, `iat`, `exp` (a `datetime`, 30 min); `decode_access_token()` that lets python-jose check `exp` and turns any `JWTError` into 401.
+  - New `app/auth.py`: `create_access_token(username)` with `sub`, `iat`, `exp` (a `datetime`, 30 min; no `role`, spec Q13); `decode_access_token()` that lets python-jose check `exp` and turns any `JWTError` into 401.
   - `compruebo_token()` uses it; delete `"soyadmin"`, every `verify_exp: False`, and the `print`s at `:106` and `:137`.
   > Hint: what does `jwt.decode` raise for an expired token, and what is it a subclass of? Check python-jose's docs or source before writing the `except`.
 - **Done when:** new tests pass; `findstr /n "soyadmin verify_exp" app\*.py` finds nothing.
@@ -148,15 +148,15 @@
 - **Done when:** the test passes; `findstr /n "revoked_tokens" app\*.py` finds nothing.
 - **Commit:** `feat(auth): revoke the refresh token on logout`
 
-## Block E: admin role
+## Block E: admin endpoints
 
 ### T13. Admins log in through `/login`; admin-only endpoints
 - **Closes:** the rest of G6, G12, AC-3.4, AC-7.1, AC-7.2, AC-7.4 (API half) · **Depends on:** T6, T11.
 - **Steps:**
-  - Tests first: login of an `is_admin` user → `role: admin` token (and a refresh token); parametrized test over the six endpoints (no token → 401, user token → 403, admin token → allowed, `/hoststatus` excluded from the "allowed" case); an admin whose `is_admin` is set to false gets 403 with the token issued before; `/register` with an extra `is_admin=true` → stored user is not an admin.
-  - `/login`: `role` from `is_admin`. `require_admin` (reads `is_admin` from the database, plan section 2.5) on the six endpoints. Remove `adminuname`/`adminpswd` and `comprueboadmin()`.
+  - Tests first: login of an `is_admin` user → access token without a `role` claim (and a refresh token); parametrized test over the six endpoints (no token → 401, user token → 403, admin token → allowed, `/hoststatus` excluded from the "allowed" case); an admin whose `is_admin` is set to false gets 403 with the token issued before; `/register` with an extra `is_admin=true` → stored user is not an admin.
+  - `require_admin` (reads `is_admin` from the database, plan section 2.5) on the six endpoints. Remove `adminuname`/`adminpswd` and `comprueboadmin()`.
 - **Done when:** new tests pass; `findstr /n "adminpswd comprueboadmin" app\main.py` finds nothing.
-- **Commit:** `feat(auth): add the admin role to tokens and protect admin endpoints`
+- **Commit:** `feat(auth): protect admin endpoints with is_admin`
 
 ## Block F: close the spec
 

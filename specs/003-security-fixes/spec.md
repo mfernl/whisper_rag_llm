@@ -3,7 +3,7 @@
 - **Status:** Approved 2026-12-01 (every question in section 7 answered). Next: implementation (`tasks.md`)
 - **Phase:** 3
 - **Issue / branch:** #3 · `003-security-fixes` (the PR closes #3)
-- **Last updated:** 2026-12-03 (ADR 0004: one users table with `is_admin`; Q10, AC-3.4, AC-7.3, AC-7.4, G14 rewritten)
+- **Last updated:** 2026-12-03 (ADR 0004: one users table with `is_admin`; Q10, AC-3.4, AC-7.3, AC-7.4, G14 rewritten. Q13: no `role` claim in tokens)
 - **Related:** `docs/decisions/0004-one-users-table-with-is-admin.md`, `specs/constitution.md` (section 5 Secrets, Credentials, Tokens; section 3 testing), `specs/002-postgres-pgvector/spec.md` (gap G10), `docs/architecture.md` section 7 (engine and sessions)
 
 > New work, not retroactive: sections 3 and 6 describe the code **as it is now** (line numbers as of `2fcc8b3`),
@@ -26,7 +26,7 @@ Finally, the API tests in `tests/test_fastapi.py` are all skipped today. They ar
 ### In scope
 - Token creation and verification: standard expiry claim, always verified, no bypass.
 - Access tokens (30 minutes) and refresh tokens (24 hours from login, rotated on every use, revocable), with a new `POST /refresh` endpoint and a new table for refresh tokens (one Alembic migration, reviewed by hand, constitution section 3).
-- Admin login with a role claim; admin-only endpoints (user management, IWords, server information).
+- Admin login through the same `/login`; admin-only endpoints (user management, IWords, server information).
 - Removing the startup seeding of an admin and a user.
 - One `users` table with an `is_admin` column; the `admins` table is removed (ADR 0004).
 - A new bcrypt salt for every password hash.
@@ -102,7 +102,7 @@ Three patterns today:
 - **AC-3.1** WHEN a protected endpoint is called, THE SYSTEM SHALL read the access token only from the `Authorization: Bearer <token>` header ([RFC 6750 section 2.1](https://www.rfc-editor.org/rfc/rfc6750#section-2.1)).
 - **AC-3.2** IF a protected endpoint is called with the token only in the query string, THEN THE SYSTEM SHALL reject it with 401.
 - **AC-3.3** WHEN `/login` is called, THE SYSTEM SHALL read the username and password from the request body, not the query string.
-- **AC-3.4** WHEN a user with `is_admin` true logs in through `/login` (credentials in the request body), THE SYSTEM SHALL return a token with the claim `"role": "admin"`; admin-only endpoints SHALL authenticate the admin with that token in the `Authorization` header, never with credentials in the query string (Q1, Q10).
+- **AC-3.4** WHEN a user with `is_admin` true logs in through `/login` (credentials in the request body), THE SYSTEM SHALL return an access token like any user's (no role claim, Q13); admin-only endpoints SHALL authenticate the admin with that token in the `Authorization` header and allow the request because `is_admin` is true in the database, never with credentials in the query string (Q1, Q10).
 
 ### R4. Secrets never appear in the output
 **As** the developer, **I want** tokens and their contents kept out of the logs, **so that** anyone who reads the logs can't impersonate a user.
@@ -156,7 +156,7 @@ Three patterns today:
 | AC-2.3 | `test_import_runs_no_commands`: `subprocess.run` replaced by a failing function, `app.main` imported again | Yes (2026-12-01, T2). Before the fix it failed with `ran a command at import: (['openssl', 'rand', '-hex', '32'],)` |
 | AC-3.1, AC-3.2 | New tests: header → 200; same token as query param only → 401 | No: query only |
 | AC-3.3 | `test_login*` (rewritten to send a form body) | No |
-| AC-3.4 | New test: login of an `is_admin` user → token with `role: admin`; admin endpoint with it in the header → not 401 | No: no admin login |
+| AC-3.4 | New test: login of an `is_admin` user → token without a `role` claim; admin endpoint with it in the header → allowed | No: no admin login |
 | AC-4.1 | New test with `capsys`/`caplog`: the token string and `username` payload don't appear | No: `:106`, `:137` |
 | AC-5.1 | New test: call endpoints (including one that fails), then `get_engine().pool.checkedout() == 0` | Unknown |
 | AC-5.2 | New test: run `lifespan` on the `pg_engine` DB with IWords rows: no new `user`/`admin` rows, cache filled, `checkedout() == 0` | No: seeding at `:65-76` |
@@ -192,7 +192,7 @@ Three patterns today:
 
 ## 7. Open questions
 
-- **Q1. How do admins authenticate?** **Answered 2026-12-01: (a)** an admin login that returns a token with `"role": "admin"`; admin endpoints require that role (AC-3.4). Rejected: admin credentials on every call (the password would travel on every request).
+- **Q1. How do admins authenticate?** **Answered 2026-12-01: (a)** an admin login that returns a token with `"role": "admin"`; admin endpoints require that role (AC-3.4). **Revised 2026-12-03 (Q13):** the same login and token as users; admin endpoints check `is_admin` in the database. Rejected: admin credentials on every call (the password would travel on every request).
 - **Q2. What happens to revoked tokens after a restart (G8)?** **Answered 2026-12-01:** short access tokens (30 minutes); first answer was "in-memory list only", revised the same day by Q8 (a2): refresh tokens live in the database, so logout survives a restart. Access tokens are not revoked at all (in-memory list removed, decided 2026-12-01): they run out within 30 minutes.
 - **Q3. Token lifetime.** **Answered 2026-12-01:** access token 30 minutes (idle timeout), refresh token 24 hours from login, never extended by rotation (absolute timeout).
 - **Q4. `/login` error messages.** **Answered 2026-12-01:** one 401 with the same message for an unknown user and a wrong password (AC-1.9), as OWASP recommends ([Authentication Cheat Sheet, "Authentication and Error Messages"](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages)).
@@ -214,3 +214,4 @@ Three patterns today:
 - **Q10. One `/login` or a separate admin login?** **Answered 2026-12-01:** one `/login`. First design: admin usernames start with `admin_`, so the prefix says which table to check. **Revised 2026-12-03 (ADR 0004):** one `users` table with `is_admin`, so `/login` does one lookup and the prefix is dropped. Accepted risk: a bug that lets `/register` set `is_admin` would create an admin (mass assignment), covered by AC-7.4.
 - **Q11. Fix the shared bcrypt salt (G13) here?** **Answered 2026-12-01:** yes, R8.
 - **Q12. Move the Whisper model load into `lifespan` here, or in `004-ci`?** **Answered 2026-12-01:** here (AC-6.2), so the API tests don't load the model.
+- **Q13. Do access tokens carry a `role` claim?** **Answered 2026-12-03:** no. Admin endpoints read `is_admin` from the database (plan section 2.5), so the server never uses the claim, and no client in this project reads it (YAGNI, [Fowler, Yagni](https://martinfowler.com/bliki/Yagni.html)). It would also go stale for up to 30 minutes after the flag changes. If a client ever needs it, the `/login` response or a `GET /me` endpoint can return `is_admin`.

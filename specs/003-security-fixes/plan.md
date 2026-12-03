@@ -2,7 +2,7 @@
 
 - **Status:** Approved 2026-12-01 (open points in section 6 answered). Next: `tasks.md`
 - **Spec:** `specs/003-security-fixes/spec.md` (approved 2026-12-01). This file is the **how**; it can change without changing the spec.
-- **Last updated:** 2026-12-03 (ADR 0004: one users table with `is_admin`; sections 1, 2.3, 2.4, 2.4b, 2.5, 5 and P2 changed)
+- **Last updated:** 2026-12-03 (ADR 0004: one users table with `is_admin`; sections 1, 2.3, 2.4, 2.4b, 2.5, 5 and P2 changed. Spec Q13: no `role` claim, sections 2.2, 2.4, 2.5, 5)
 
 ---
 
@@ -34,7 +34,7 @@ Why a new `tests/test_auth.py` instead of reviving `test_fastapi.py`: the auth t
 - `.env` gets `SECRET_KEY` (generate once: `python -c "import secrets; print(secrets.token_hex(32))"`), and loses `ADMIN_*`/`USER_*` (Q6).
 
 ### 2.2 Access tokens (R1)
-- JWT, HS256, python-jose. Claims: `sub` (username), `role` (`"user"` or `"admin"`), `iat`, `exp`.
+- JWT, HS256, python-jose. Claims: `sub` (username), `iat`, `exp`. No `role` claim (spec Q13): permissions come from the database (section 2.5).
 - `exp` passed as a timezone-aware `datetime` (`datetime.now(timezone.utc) + timedelta(minutes=30)`); python-jose converts it to a NumericDate when encoding (AC-1.1). FastAPI's tutorial does the same with PyJWT ([FastAPI, OAuth2 with Password and JWT](https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/)).
 - Decoding uses the library's checks (no `options`), so `ExpiredSignatureError` / `JWTError` → 401 (AC-1.2, AC-1.3, AC-1.4). `"soyadmin"` simply fails to decode.
 - After decoding, the dependency loads the user from the database by `sub`; missing → 401 (AC-1.6).
@@ -62,7 +62,7 @@ Why a new `tests/test_auth.py` instead of reviving `test_fastapi.py`: the auth t
 
 ### 2.4 Requests and responses (R3)
 - `OAuth2PasswordBearer(tokenUrl="login")` reads `Authorization: Bearer <token>` (AC-3.1); a token in the query string is ignored, so the request gets 401 (AC-3.2) ([FastAPI, Simple OAuth2](https://fastapi.tiangolo.com/tutorial/security/simple-oauth2/)). It also gives Swagger UI its "Authorize" button.
-- `/login` reads `OAuth2PasswordRequestForm` (form body, needs `python-multipart`, already pinned) (AC-3.3). One lookup in `users` by username; the token's `role` is `"admin"` if `is_admin` is true, else `"user"` (AC-3.4, Q10, ADR 0004).
+- `/login` reads `OAuth2PasswordRequestForm` (form body, needs `python-multipart`, already pinned) (AC-3.3). One lookup in `users` by username; admins and users get the same kind of token (AC-3.4, Q10, Q13, ADR 0004).
 - Login response: `{"access_token", "refresh_token", "token_type": "bearer"}`. `/refresh` returns the same shape. `/logout` and `/refresh` take the refresh token in a JSON body.
 - Login failure: one `HTTPException(401, "Incorrect username or password")` for both cases (AC-1.9). Note: the unknown-user branch should still run `verify_password` against a dummy hash, or the response time tells the two cases apart (OWASP Authentication Cheat Sheet, same section as Q4).
 - `/register` and the IWords endpoints lose `adminuname`/`adminpswd`; `comprueboadmin()` is deleted. `/register` keeps no `is_admin` input, so the new user always gets the database default `false` (AC-7.4).
@@ -84,7 +84,7 @@ get_db ──► get_current_principal(token, db) ──► require_user   (user
                                            └──► require_admin  (6 admin endpoints, AC-7.1/7.2)
 ```
 - `get_current_principal`: decode → load the user by `sub` → return it, or 401.
-- `require_admin`: the loaded user's `is_admin` is false → 403. It reads the **database**, not only the token's `role` claim, so removing the flag takes effect on the next request (ADR 0004). The claim stays in the token for clients that want to show admin features.
+- `require_admin`: the loaded user's `is_admin` is false → 403. It reads the **database**, so removing the flag takes effect on the next request (ADR 0004). The token carries no role (spec Q13).
 - Endpoints take `current = Depends(require_user)` and use `current.username`, instead of decoding the token again (spec G10).
 
 ### 2.6 Database sessions (R5)
@@ -139,7 +139,7 @@ get_db ──► get_current_principal(token, db) ──► require_user   (user
 | 8 | `RefreshToken` model + migration "add refresh_token table" (reviewed by hand) + update spec 001 | AC-1.11 (storage) |
 | 9 | Login returns a refresh token; `/refresh` with rotation and reuse detection | AC-1.1, 1.7, 1.8, 1.10-1.12 |
 | 10 | `/logout` revokes the refresh token; delete `revoked_tokens` | AC-1.5 |
-| 11 | `/login` sets `role` from `is_admin`; `require_admin` on the six endpoints; `/register` can't set `is_admin`; remove `comprueboadmin` | AC-3.4, 7.1, 7.2, 7.4 (API half) |
+| 11 | Admins log in through `/login` like users; `require_admin` on the six endpoints; `/register` can't set `is_admin`; remove `comprueboadmin` | AC-3.4, 7.1, 7.2, 7.4 (API half) |
 | 12 | Close: traceability table filled, `docs/architecture.md`, cheat sheet, move/delete old tests from `test_fastapi.py` | all |
 
 Why this order: settings and the test client first, because every later test needs them; access tokens before refresh tokens, because refresh returns an access token; admin last, because it reuses everything before it.
