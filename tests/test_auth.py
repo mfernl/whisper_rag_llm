@@ -327,6 +327,17 @@ class TestLogin:
         assert body["token_type"] == "bearer"
         assert decode_access_token(body["access_token"])["sub"] == "articuno"
 
+    def test_swagger_logs_in_at_login(self, api_client):
+        """
+        Spec 003 AC-3.3: the OpenAPI schema tells Swagger's "Authorize" button to post to the
+        absolute path /login. A relative "login" was resolved from the page /docs/ to
+        /docs/login, which answers 405.
+        """
+        schema = api_client.get("/openapi.json").json()
+
+        flow = schema["components"]["securitySchemes"]["OAuth2PasswordBearer"]["flows"]["password"]
+        assert flow["tokenUrl"] == "/login"
+
     def test_login_query_params_rejected(self, user, api_client):
         """
         Spec 003 AC-3.3: correct credentials sent as query parameters are not read. The form

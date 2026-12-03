@@ -27,8 +27,9 @@ ALGORITHM = "HS256"
 
 # Reads "Authorization: Bearer <token>" (AC-3.1). With no header, or another scheme, it
 # answers 401 itself, so a token in the query string is never read (AC-3.2). tokenUrl tells
-# Swagger UI where its "Authorize" button logs in.
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login")
+# Swagger UI where its "Authorize" button logs in. It must be absolute ("/login"): our
+# Swagger page lives at /docs/, so a relative "login" would post to /docs/login (405).
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/login")
 
 
 def unauthorized() -> HTTPException:
