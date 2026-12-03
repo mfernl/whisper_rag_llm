@@ -42,27 +42,7 @@ def test_token_revocado(user):
     assert appstatus.status_code == 401
     assert appstatus.json() == {"detail": "El token ha sido revocado"}
 
-@pytest.mark.skip(reason="spec 003")
-def test_wrong_user():
-    badusertoken = create_access_token("vileplume")
 
-    appstatus = client.get("/appstatus", params={"access_token": badusertoken})
-
-    assert appstatus.status_code == 401
-    assert appstatus.json() == {"detail": "El usuario no es valido"}
-
-@pytest.mark.skip(reason="spec 003")
-def test_expired_token():
-    data_token = {"username": "articuno"}
-    expiracion = datetime.now(timezone.utc) + timedelta(seconds=-2) #sumarle a la hora actual el timedelta deseado
-    data_token["exp"] = expiracion.isoformat()
-    print(data_token["exp"])
-    token_jwt = jwt.encode(data_token, key=get_secret_key(), algorithm="HS256")
-
-    appstatus = client.get("/appstatus", params={"access_token": token_jwt})
-
-    assert appstatus.status_code == 401
-    assert appstatus.json() == {"detail": "El token ha expirado"}
 
 def mock_create_idRT(data):
     # Forzar un valor estático para id_RT
@@ -88,53 +68,10 @@ def test_duplicated_session(user):
         assert response2.status_code == 400
         assert response2.json() == {"detail": "Sesión duplicada"}
 
-@pytest.mark.skip(reason="spec 003")
-def test_login(user):
 
-    response = client.post("/login", params={"username": "articuno", "password": "12345"})
-    
-    # Verificar que el código de estado sea 200 
-    assert response.status_code == 200
-    
-    # Verificar que la respuesta contiene el token
-    token = response.json()
-    assert isinstance(token, str)  # Verifica que el token sea un string
 
-@pytest.mark.skip(reason="spec 003")
-def test_login_wrong_username():
-    
-    response = client.post("/login", params={"username": "moltres", "password": "12345"})
-    
-    assert response.status_code == 404
-    # Verificar que la respuesta es del error que buscamos
-    assert response.json() == {"detail": "User not found"}
 
-@pytest.mark.skip(reason="spec 003")
-def test_login_no_username():
-    
-    response = client.post("/login", params={"username": "", "password": "12345"})
-    
-    assert response.status_code == 404
-    # Verificar que la respuesta es del error que buscamos
-    assert response.json() == {"detail": "User not found"}
 
-@pytest.mark.skip(reason="spec 003")
-def test_login_wrong_password(user):
-    
-    response = client.post("/login", params={"username": "articuno", "password": "125"})
- 
-    assert response.status_code == 401
-    # Verificar que la respuesta es del error que buscamos
-    assert response.json() == {"detail": "Password error"}
-
-@pytest.mark.skip(reason="spec 003")
-def test_login_no_password(user):
-    
-    response = client.post("/login", params={"username": "articuno", "password": ""})
- 
-    assert response.status_code == 401
-    # Verificar que la respuesta es del error que buscamos
-    assert response.json() == {"detail": "Password error"}
 
 @pytest.mark.skip(reason="spec 003")
 def test_close_session(user):

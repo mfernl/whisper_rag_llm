@@ -1,4 +1,5 @@
-from fastapi import FastAPI, UploadFile, HTTPException
+from fastapi import FastAPI, UploadFile, HTTPException, Depends
+from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 import os
 from pydub import AudioSegment
@@ -14,7 +15,6 @@ import psutil
 import asyncio
 from queue import Queue
 from threading import Thread
-from fastapi import FastAPI, Depends
 from sqlalchemy.orm import Session
 from app.database import get_db, SessionLocal, get_engine
 from app.config import get_secret_key
@@ -23,8 +23,7 @@ from app.security import hash_password, verify_password
 import csv
 from contextlib import asynccontextmanager
 import threading
-from app.auth import create_access_token, get_current_principal
-from pydub import AudioSegment
+from app.auth import create_access_token, require_user
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
@@ -41,8 +40,6 @@ WORKER_STOP_TIMEOUT_SECS = 10   # at shutdown, wait this long for a transcriptio
 
 IWORDS_CACHE = []
 IWORDS_LOCK = threading.Lock()
-
-revoked_tokens = set()
 
 server_start_time = datetime.now()
 
@@ -110,15 +107,14 @@ TEMP_DIR = "./temp_audio"
 os.makedirs(TEMP_DIR, exist_ok=True)
 
 @app.get("/crearRTsession")
-async def crear_RTsession(access_token, db: Session = Depends(get_db)):
+async def crear_RTsession(user: User = Depends(require_user)):
 
-    user = get_current_principal(access_token, db)
     id_RT = await create_idRT({"user": user.username})
     expiracion = datetime.now(timezone.utc) + timedelta(seconds=RTSESSION_EXP) #sumarle a la hora actual el timedelta deseado
     exp_iso = expiracion.isoformat()
     if id_RT not in sesiones:
         sesiones[id_RT] = {
-            "user_token": access_token,
+            "username": user.username,   # the owner; checked by check_session_owner()
             "cierre_inactividad": exp_iso,
             "transcription": []
         }
@@ -130,26 +126,24 @@ async def crear_RTsession(access_token, db: Session = Depends(get_db)):
         )
     
 
-async def compruebo_cred_sesion(access_token, RTsession_id):
-#comprobar el token de sesión 
+def check_session_owner(RTsession_id: str, user: User) -> None:
+    """404 if the real-time session doesn't exist; 403 if it belongs to another user
+    (spec 003 AC-3.5). Compares usernames, not tokens: the endpoint no longer sees the raw
+    token, and a user who logs in again still owns their session."""
     if RTsession_id not in sesiones:
         raise HTTPException(
             status_code=404, detail="No se ha encontrado la sesión"
         )
-    #comprobar que el token de usuario sea el mismo
-    if access_token != sesiones[RTsession_id]["user_token"]:
+    if sesiones[RTsession_id]["username"] != user.username:
         raise HTTPException(
-            status_code=401, detail="No autorizado para operar en este canal"
+            status_code=403, detail="No autorizado para operar en este canal"
         )
 
 
 @app.get("/cerrarRTsession")
-async def cerrar_RTsession(access_token, RTsession_id, db: Session = Depends(get_db)):
+async def cerrar_RTsession(RTsession_id, user: User = Depends(require_user)):
 
-    get_current_principal(access_token, db)
-
-    #comprobar existencia de sesión así como concordancia del user_token
-    await compruebo_cred_sesion(access_token, RTsession_id)
+    check_session_owner(RTsession_id, user)
 
     full_transcription = ""
     for segment in sesiones[RTsession_id]["transcription"]:
@@ -160,13 +154,11 @@ async def cerrar_RTsession(access_token, RTsession_id, db: Session = Depends(get
 
 
 @app.put("/broadcast")
-async def transcript_chunk(access_token, RTsession_id, uploaded_file: UploadFile, iWordDetection: bool, db: Session = Depends(get_db)):
+async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user)):
 
-    user = get_current_principal(access_token, db)
     username = user.username   # used below by the word-detection loop, which has its own sessions (T9)
 
-    #comprobar existencia de sesión así como concordancia del user_token
-    await compruebo_cred_sesion(access_token, RTsession_id)
+    check_session_owner(RTsession_id, user)
 
     if not uploaded_file.filename.lower().endswith(".wav"):
         raise HTTPException(status_code=400, detail="Solo se permiten archivos .wav")
@@ -181,7 +173,7 @@ async def transcript_chunk(access_token, RTsession_id, uploaded_file: UploadFile
         print(f"nueva hora de cierre: {sesiones[RTsession_id]}")
     #segundo caso, se recibe una transmisión cuando la sesión ha estado inactiva por 1h => devolvemos mensaje de que ha cerrado y llamamos a cerrarRTsession
     if datetime.now(timezone.utc) > exp:
-        cerrada = await cerrar_RTsession(access_token, RTsession_id, db)
+        cerrada = await cerrar_RTsession(RTsession_id, user)   # a direct call: pass user, Depends doesn't run
         return {"Detail": "Sesión cerrada por inactividad", "Session_contents": cerrada}
     #chunk pequeño en teoria
     chunk = await uploaded_file.read()
@@ -255,9 +247,8 @@ async def save_temp_audio(audio_bytes,DIR):
 
 
 @app.put("/upload")
-async def upload_archivo(uploaded_file: UploadFile, access_token: str, iWordDetection: bool, db: Session = Depends(get_db)):
+async def upload_archivo(uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user)):
 
-    user = get_current_principal(access_token, db)
     username = user.username   # used below by the word-detection loop, which has its own sessions (T9)
 
     if not uploaded_file.filename.lower().endswith(".wav"):
@@ -437,51 +428,47 @@ async def register(adminuname: str,adminpswd: str,name: str, password: str, db: 
     return {"message": "Usuario creado", "id": new_user.id}
 
 
-@app.post("/login")
-async def login(username: str, password: str, db: Session = Depends(get_db)):
+# A valid bcrypt hash that matches no real password, built once at import. /login checks the
+# password against it when the username doesn't exist, so both failures cost one bcrypt
+# check and take about as long (spec 003 AC-1.9, plan section 2.4).
+DUMMY_HASH = hash_password("no user has this password")
 
-    global QUERIES_RECEIVED
+@app.post("/login")
+async def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    """Reads username and password from a form body (spec 003 AC-3.3), the OAuth2 password
+    flow that Swagger's "Authorize" button uses. Unknown user and wrong password get the
+    same 401 (AC-1.9)."""
+    global QUERIES_RECEIVED, CONNECTED_CLIENTS
     QUERIES_RECEIVED += 1
 
-    existing = db.query(User).filter_by(username = username).first()
+    user = db.query(User).filter_by(username=form_data.username).first()
 
-    if not existing:
-        raise HTTPException(
-            status_code=404,
-            detail="User not found"
-        )
-
-    pw = existing.password
-
-    if not verify_password(password,pw):
+    # verify_password always runs, against the dummy hash if there is no such user.
+    password_ok = verify_password(form_data.password, user.password if user else DUMMY_HASH)
+    if user is None or not password_ok:
         raise HTTPException(
             status_code=401,
-            detail="Password error"
+            detail="Incorrect username or password",
+            headers={"WWW-Authenticate": "Bearer"},
         )
-    
-    token = create_access_token(username)
-    global CONNECTED_CLIENTS
+
     CONNECTED_CLIENTS += 1
-    return token
+    return {"access_token": create_access_token(user.username), "token_type": "bearer"}
 
 @app.post("/logout")
-async def logout(access_token, db: Session = Depends(get_db)):
+async def logout(user: User = Depends(require_user)):
 
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
-
-    get_current_principal(access_token, db)
-    
-    revoked_tokens.add(access_token)
+    # T12 adds a real logout
     return {"message": "logout completado"}
 
 @app.get("/appstatus")
-async def requestAppStatus(access_token, db: Session = Depends(get_db)):
+async def requestAppStatus(user: User = Depends(require_user)):
 
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
 
-    get_current_principal(access_token, db)
     current_time = datetime.now()
     uptime = current_time - server_start_time
     print(uptime)
@@ -494,12 +481,11 @@ async def requestAppStatus(access_token, db: Session = Depends(get_db)):
     }
 
 @app.get("/hoststatus")
-async def requestHostStatus(access_token, db: Session = Depends(get_db)):
+async def requestHostStatus(user: User = Depends(require_user)):
 
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
 
-    get_current_principal(access_token, db)
     cpu = psutil.cpu_percent()
     ram = psutil.virtual_memory().percent
     total_mem = torch.cuda.get_device_properties(0).total_memory  # Total de la GPU
@@ -521,12 +507,10 @@ async def requestHostStatus(access_token, db: Session = Depends(get_db)):
     "Temperatura de la GPU": temperatura}
 
 @app.get("/appstatistics")
-async def requestAppStatistics(access_token, db: Session = Depends(get_db)):
+async def requestAppStatistics(user: User = Depends(require_user)):
 
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
-
-    get_current_principal(access_token, db)
 
     return {
         "Total queries recibidas": QUERIES_RECEIVED,

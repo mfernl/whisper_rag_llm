@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/003-security-fixes/spec.md` · **Plan:** `specs/003-security-fixes/plan.md`
 - **Issue:** #3 · **Branch:** `003-security-fixes` (the pull request says `Closes #3`)
-- **Last updated:** 2026-12-03 (ADR 0004: T5, T6, T10, T13 rewritten for one users table with `is_admin`. Spec Q13: no `role` claim, T7 and T13)
+- **Last updated:** 2026-12-03 (ADR 0004: T5, T6, T10, T13 rewritten for one users table with `is_admin`. Spec Q13: no `role` claim, T7 and T13. T8 done, AC-3.5 added)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green), every test has a docstring `Spec 003 AC-x.y: ...`, and each task names the gaps (G) and criteria (AC) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -rs tests\test_auth.py tests\test_db.py`.
@@ -101,7 +101,7 @@
 - **Done 2026-12-04.** `test_auth.py` + `test_db.py` + `test_app_startup.py`: 47 passed; `test_fastapi.py` collects 32 tests. Red first: `ModuleNotFoundError: app.auth`; before that, today's token gave `JWTClaimsError: Expiration Time claim (exp) must be an integer`. Moved forward from T8: `compruebo_token()` is deleted; `get_current_principal(token, db)` in `app/auth.py` decodes and loads the user, and every user endpoint gets `db` from `Depends(get_db)` (token still in the query string). That made a control test possible: a valid user's token is accepted (AC-1.6). The word-detection loops in `/broadcast` and `/upload` use the user from `get_current_principal` instead of decoding the token again (spec G10). `/logout` still fills `revoked_tokens`, which nothing reads anymore, until T12.
 
 ### T8. Bearer header, auth dependencies and form login
-- **Closes:** G5, part of G6, spec G10, AC-3.1, AC-3.2, AC-3.3, AC-1.9 · **Depends on:** T7.
+- **Closes:** G5, part of G6, spec G10, AC-3.1, AC-3.2, AC-3.3, AC-3.5, AC-1.9 · **Depends on:** T7.
 - **Steps:**
   - Tests first: header → OK, token only in the query → 401; login with a form body; unknown user and wrong password → same 401 and `detail`.
   - `app/auth.py`: `OAuth2PasswordBearer(tokenUrl="login")`; `get_current_principal` (exists since T7) becomes a dependency that takes the token from it and `db` from `Depends(get_db)`; `require_user` (plan section 2.5).
@@ -110,6 +110,7 @@
   - Rewrite and move the `test_login*`, `test_wrong_user`, `test_expired_token` tests from `test_fastapi.py` to `test_auth.py`.
 - **Done when:** new tests pass; in Swagger (`/docs`) the "Authorize" button logs in and a protected endpoint works.
 - **Commit:** `fix(auth): read tokens from the Authorization header`
+- **Done 2026-12-03** (Swagger "Authorize" check still manual). `test_auth.py` + `test_db.py` + `test_app_startup.py`: 64 passed; `test_fastapi.py` collects 25 tests (its old `test_login*`, `test_wrong_user`, `test_expired_token` were rewritten in `test_auth.py`). Red first: query-only token and `params=` login accepted; a wrong password fell through to `return None` (200 with `null`); an unknown user skipped `verify_password`. `/login` returns `{"access_token", "token_type": "bearer"}` now (the shape Swagger's password flow reads); T11 adds `refresh_token`. `DUMMY_HASH` is built once at import, so a login costs one bcrypt check, not two. Found on the way: with the token in the header, `/cerrarRTsession` and `/broadcast` could no longer compare tokens, so the session owner is now stored and checked by `username` (new AC-3.5: other user → 403, unknown id → 404; before, an unknown id was a 500). `revoked_tokens` deleted (nothing read it; T12 adds the real logout). Test fix: the two tests that import `app.main` again now also restore the package attribute `app.main`, or a later `import app.main` patches a copy the API doesn't use.
 
 ### T9. One session pattern everywhere
 - **Closes:** G7, AC-5.1 · **Depends on:** T8.

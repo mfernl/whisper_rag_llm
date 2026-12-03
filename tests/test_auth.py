@@ -40,6 +40,17 @@ def make_token(key, **claims):
 THIRTY_MINUTES = 30 * 60
 
 
+def login(api_client, username="articuno", password="12345"):
+    """Supports spec 003 AC-3.3: logs in the way OAuth2PasswordRequestForm expects, with the
+    credentials as a form body (data=), never as query parameters (params=)."""
+    return api_client.post("/login", data={"username": username, "password": password})
+
+
+def bearer(token):
+    """Supports spec 003 AC-3.1: the Authorization header of RFC 6750 section 2.1."""
+    return {"Authorization": f"Bearer {token}"}
+
+
 class TestSecretKey:
 
     def test_missing_secret_key(self, monkeypatch, no_cached_key):
@@ -75,7 +86,12 @@ class TestSecretKey:
             raise AssertionError(f"app.main ran a command at import: {args}")
 
         monkeypatch.setattr(subprocess, "run", fail)
+        import app as app_package
         monkeypatch.delitem(sys.modules, "app.main", raising=False)   # put back afterwards
+        # Importing again also points the package attribute app.main at the new copy;
+        # record it so monkeypatch puts the original back, or a later "import app.main"
+        # gets a copy the FastAPI app doesn't use.
+        monkeypatch.setattr(app_package, "main", app_package.main)
 
         importlib.import_module("app.main")
 
@@ -111,9 +127,9 @@ class TestApiClient:
     def test_api_sees_fixture_user(self, user, api_client):
         """Spec 003 AC-6.1: the API runs on the test database. The user fixture creates
         "articuno" inside the test's transaction, and /login finds it (without the
-        get_db override, the app looks in another database and answers 404 "User not found").
-        Only the status code is checked: the response body changes in T8."""
-        response = api_client.post("/login", params={"username": "articuno", "password": "12345"})
+        get_db override, the app looks in another database and the login fails).
+        Only the status code is checked: the response body changes again in T11."""
+        response = login(api_client)
 
         assert response.status_code == 200
 
@@ -125,11 +141,11 @@ class TestAccessTokens:
         exp (no role, Q13); exp is a NumericDate (an int) 30 minutes after the login.
         """
         before = time.time()
-        response = api_client.post("/login", params={"username": "articuno", "password": "12345"})
+        response = login(api_client)
         after = time.time()
 
         assert response.status_code == 200
-        token = response.json()   # the bare token today; a JSON object from T11 on
+        token = response.json()["access_token"]
         claims = jwt.decode(token, config.get_secret_key(), algorithms=["HS256"])
 
         assert set(claims) == {"sub", "iat", "exp"}
@@ -184,10 +200,10 @@ class TestAccessTokens:
     def test_soyadmin_rejected(self, api_client):
         """
         Spec 003 AC-1.4: the string "soyadmin" sent as the token to a protected endpoint is
-        rejected with 401. Checked through an endpoint, not decode_access_token(), because
-        the bypass lives in compruebo_token(): a decode-only test would pass with it still there.
+        rejected with 401. Checked through an endpoint, not decode_access_token(), because the
+        bypass used to live in the endpoint's token check: a decode-only test would miss it.
         """
-        response = api_client.get("/crearRTsession", params={"access_token": "soyadmin"})
+        response = api_client.get("/crearRTsession", headers=bearer("soyadmin"))
 
         assert response.status_code == 401
 
@@ -198,7 +214,7 @@ class TestAccessTokens:
         """
         token = create_access_token("ghost")   # signed with the app's key; no user "ghost"
 
-        response = api_client.get("/crearRTsession", params={"access_token": token})
+        response = api_client.get("/crearRTsession", headers=bearer(token))
 
         assert response.status_code == 401
 
@@ -213,7 +229,7 @@ class TestAccessTokens:
 
         token = create_access_token(user.username)
 
-        response = api_client.get("/crearRTsession", params={"access_token": token})
+        response = api_client.get("/crearRTsession", headers=bearer(token))
 
         assert response.status_code == 200
         sesiones.pop(response.json()["session_id"])   # don't leave the session for other tests
@@ -235,9 +251,213 @@ class TestAccessTokens:
         Spec 003 AC-4.1: logging in and calling a protected endpoint writes neither the token
         nor its payload to stdout. capsys captures everything printed during the test.
         """
-        token = api_client.post("/login", params={"username": "articuno", "password": "12345"}).json()
-        api_client.get("/crearRTsession", params={"access_token": token})
+        token = login(api_client).json()["access_token"]
+        api_client.get("/appstatus", headers=bearer(token))
 
         printed = capsys.readouterr().out
         assert token not in printed
         assert "articuno" not in printed   # the payload's sub; also covers the password-free login
+
+
+class TestBearerHeader:
+
+    def test_header_token_accepted(self, user, api_client):
+        """
+        Spec 003 AC-3.1: a protected endpoint accepts the token from the
+        "Authorization: Bearer <token>" header. Control case for the rejections below.
+        """
+        token = create_access_token(user.username)
+
+        response = api_client.get("/appstatus", headers=bearer(token))
+
+        assert response.status_code == 200
+
+    def test_query_token_rejected(self, user, api_client):
+        """
+        Spec 003 AC-3.2: the same valid token sent only as a query parameter is rejected with
+        401. The endpoint no longer reads the query string, so for it the request carries no
+        token at all.
+        """
+        token = create_access_token(user.username)
+
+        response = api_client.get("/appstatus", params={"access_token": token})
+
+        assert response.status_code == 401
+
+    @pytest.mark.parametrize("headers", [{}, {"Authorization": "Token abc"}, {"Authorization": "Bearer"}],
+                             ids=["no-header", "wrong-scheme", "no-token"])
+    def test_missing_or_malformed_header_rejected(self, api_client, headers):
+        """
+        Spec 003 AC-3.1: without a well-formed "Bearer <token>" header the request is rejected
+        with 401 (not 403 or 422), and the 401 carries "WWW-Authenticate: Bearer", as RFC 6750
+        section 3 asks.
+        """
+        response = api_client.get("/appstatus", headers=headers)
+
+        assert response.status_code == 401
+        assert response.headers["WWW-Authenticate"] == "Bearer"
+
+    def test_expired_token_rejected_by_endpoint(self, api_client):
+        """
+        Spec 003 AC-1.2 (through the API; moved from test_fastapi.py test_expired_token): an
+        expired token in the header is rejected with 401 by a protected endpoint. The token is
+        signed with the app's key, so the expiry is the only thing wrong with it.
+        """
+        now = int(time.time())
+        token = make_token(config.get_secret_key(), sub="articuno",
+                           iat=now - 2 * THIRTY_MINUTES, exp=now - THIRTY_MINUTES)
+
+        response = api_client.get("/appstatus", headers=bearer(token))
+
+        assert response.status_code == 401
+
+
+class TestLogin:
+
+    def test_login_form_body(self, user, api_client):
+        """
+        Spec 003 AC-3.3: /login reads the credentials from a form body and answers with
+        {"access_token": ..., "token_type": "bearer"}, the shape OAuth2 clients such as
+        Swagger's "Authorize" button expect (RFC 6749 section 5.1). The token names the user.
+        """
+        response = login(api_client)
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["token_type"] == "bearer"
+        assert decode_access_token(body["access_token"])["sub"] == "articuno"
+
+    def test_login_query_params_rejected(self, user, api_client):
+        """
+        Spec 003 AC-3.3: correct credentials sent as query parameters are not read. The form
+        fields are missing, so FastAPI answers 422 before the endpoint runs.
+        """
+        response = api_client.post("/login", params={"username": "articuno", "password": "12345"})
+
+        assert response.status_code == 422
+
+    @pytest.mark.parametrize("username, password", [("articuno", ""), ("", "12345")],
+                             ids=["no-password", "no-username"])
+    def test_login_empty_field_rejected(self, user, api_client, username, password):
+        """
+        Spec 003 AC-3.3 (rewrites test_login_no_username and test_login_no_password): an empty
+        form field counts as missing for FastAPI, so the request is refused with 422 and never
+        reaches the password check.
+        """
+        response = login(api_client, username, password)
+
+        assert response.status_code == 422
+
+    def test_login_failures_look_the_same(self, user, api_client):
+        """
+        Spec 003 AC-1.9 (rewrites test_login_wrong_username and test_login_wrong_password): an
+        unknown user and a wrong password get the same 401 and the same body, so a caller
+        can't tell which usernames exist (OWASP Authentication Cheat Sheet).
+        """
+        unknown_user = login(api_client, "moltres", "12345")
+        wrong_password = login(api_client, "articuno", "125")
+
+        assert unknown_user.status_code == wrong_password.status_code == 401
+        assert unknown_user.json() == wrong_password.json() == {"detail": "Incorrect username or password"}
+
+    def test_unknown_user_still_checks_a_password(self, api_client, monkeypatch):
+        """
+        Spec 003 AC-1.9 (plan section 2.4): for an unknown user, /login still runs
+        verify_password once, against a dummy hash, so the answer takes about as long as for
+        a wrong password and the timing doesn't reveal which usernames exist. verify_password
+        is replaced by a spy that counts its calls; it patches the name app.main uses, so
+        change the target if the login logic moves to another module.
+        """
+        import app.main
+
+        calls = []
+
+        def spy(password, hashed):
+            calls.append(password)
+            return False
+
+        monkeypatch.setattr(app.main, "verify_password", spy)
+
+        response = login(api_client, "moltres", "12345")
+
+        assert response.status_code == 401
+        assert calls == ["12345"]
+
+
+@pytest.fixture
+def other_user(db_session):
+    """Supports spec 003 AC-3.5: a second user, "zapdos", to try someone else's session."""
+    from app.models import User
+
+    zapdos = User(username="zapdos", password=hash_password("54321"))
+    db_session.add(zapdos)
+    db_session.commit()
+    return zapdos
+
+
+@pytest.fixture
+def rt_session_id(user, api_client):
+    """Supports spec 003 AC-3.5: a real-time session created through the API by "articuno".
+    Removed from the in-memory dict afterwards, in case the test didn't close it."""
+    from app.main import sesiones
+
+    response = api_client.get("/crearRTsession", headers=bearer(create_access_token(user.username)))
+    assert response.status_code == 200
+    session_id = response.json()["session_id"]
+    yield session_id
+    sesiones.pop(session_id, None)
+
+
+def fake_wav():
+    """Supports spec 003 AC-3.5: /broadcast needs a file; the owner check runs before the
+    file is read, so its content doesn't matter."""
+    return {"uploaded_file": ("chunk.wav", b"not really audio", "audio/wav")}
+
+
+class TestSessionOwner:
+
+    def test_owner_closes_own_session(self, user, api_client, rt_session_id):
+        """
+        Spec 003 AC-3.5 (control case): the user who created a real-time session can close it.
+        """
+        response = api_client.get("/cerrarRTsession", params={"RTsession_id": rt_session_id},
+                                  headers=bearer(create_access_token(user.username)))
+
+        assert response.status_code == 200
+        assert response.json()["session_id"] == rt_session_id
+
+    def test_other_user_cannot_close_session(self, other_user, api_client, rt_session_id):
+        """
+        Spec 003 AC-3.5: another logged-in user can't close the session: 403 (authenticated,
+        but not allowed, RFC 9110 section 15.5.4), and the session is still there.
+        """
+        from app.main import sesiones
+
+        response = api_client.get("/cerrarRTsession", params={"RTsession_id": rt_session_id},
+                                  headers=bearer(create_access_token(other_user.username)))
+
+        assert response.status_code == 403
+        assert rt_session_id in sesiones
+
+    def test_other_user_cannot_broadcast(self, other_user, api_client, rt_session_id):
+        """
+        Spec 003 AC-3.5: another logged-in user can't send audio to the session: 403.
+        """
+        response = api_client.put("/broadcast",
+                                  params={"RTsession_id": rt_session_id, "iWordDetection": False},
+                                  files=fake_wav(),
+                                  headers=bearer(create_access_token(other_user.username)))
+
+        assert response.status_code == 403
+
+    @pytest.mark.parametrize("method, path", [("get", "/cerrarRTsession"), ("put", "/broadcast")])
+    def test_unknown_session_not_found(self, user, api_client, method, path):
+        """
+        Spec 003 AC-3.5: a session id that doesn't exist gets 404, not a 500 from a KeyError.
+        """
+        response = api_client.request(method, path,
+                                      params={"RTsession_id": "0#nobody", "iWordDetection": False},
+                                      files=fake_wav() if method == "put" else None,
+                                      headers=bearer(create_access_token(user.username)))
+
+        assert response.status_code == 404

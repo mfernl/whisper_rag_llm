@@ -80,7 +80,12 @@ class TestImport:
 
         monkeypatch.setattr(whisper, "load_model", fail_load)
         monkeypatch.setattr(threading, "Thread", fail_thread)   # read by "from threading import Thread"
+        import app as app_package
         monkeypatch.delitem(sys.modules, "app.main", raising=False)   # put back afterwards
+        # Importing again also points the package attribute app.main at the new copy;
+        # record it so monkeypatch puts the original back, or a later "import app.main"
+        # gets a copy the FastAPI app doesn't use.
+        monkeypatch.setattr(app_package, "main", app_package.main)
 
         importlib.import_module("app.main")
 

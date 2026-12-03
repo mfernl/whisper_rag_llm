@@ -3,7 +3,7 @@
 - **Status:** Approved 2026-12-01 (every question in section 7 answered). Next: implementation (`tasks.md`)
 - **Phase:** 3
 - **Issue / branch:** #3 · `003-security-fixes` (the PR closes #3)
-- **Last updated:** 2026-12-03 (ADR 0004: one users table with `is_admin`; Q10, AC-3.4, AC-7.3, AC-7.4, G14 rewritten. Q13: no `role` claim in tokens)
+- **Last updated:** 2026-12-03 (ADR 0004: one users table with `is_admin`; Q10, AC-3.4, AC-7.3, AC-7.4, G14 rewritten. Q13: no `role` claim in tokens. T8: AC-3.5 added, real-time session owner checked by username)
 - **Related:** `docs/decisions/0004-one-users-table-with-is-admin.md`, `specs/constitution.md` (section 5 Secrets, Credentials, Tokens; section 3 testing), `specs/002-postgres-pgvector/spec.md` (gap G10), `docs/architecture.md` section 7 (engine and sessions)
 
 > New work, not retroactive: sections 3 and 6 describe the code **as it is now** (line numbers as of `2fcc8b3`),
@@ -40,7 +40,7 @@ Finally, the API tests in `tests/test_fastapi.py` are all skipped today. They ar
 ### Out of scope
 | Item | Where it goes |
 |---|---|
-| Real-time sessions stored in the database, ownership checked by `username` instead of comparing tokens in memory (ADR 0002) | `005-ingestion` |
+| Real-time sessions stored in the database (ADR 0002). *(The in-memory owner check by `username` moved into this spec in T8, AC-3.5: with the token in the header, endpoints no longer see the raw token to compare.)* | `005-ingestion` |
 | Upload limits (size, quota) from constitution section 5 | The spec that adds the limits (`005-ingestion` or later) |
 | Tests that need audio, Whisper or a GPU (`/upload`, `/broadcast`, `/hoststatus`) | `004-ci` |
 | Renaming endpoints and messages from Spanish to English (`/crearRTsession`, error texts) | Not planned; a future clean-up spec if wanted |
@@ -103,6 +103,7 @@ Three patterns today:
 - **AC-3.2** IF a protected endpoint is called with the token only in the query string, THEN THE SYSTEM SHALL reject it with 401.
 - **AC-3.3** WHEN `/login` is called, THE SYSTEM SHALL read the username and password from the request body, not the query string.
 - **AC-3.4** WHEN a user with `is_admin` true logs in through `/login` (credentials in the request body), THE SYSTEM SHALL return an access token like any user's (no role claim, Q13); admin-only endpoints SHALL authenticate the admin with that token in the `Authorization` header and allow the request because `is_admin` is true in the database, never with credentials in the query string (Q1, Q10).
+- **AC-3.5** IF a user calls `/cerrarRTsession` or `/broadcast` for a real-time session that another user created, THEN THE SYSTEM SHALL reject it with 403 and leave the session unchanged; IF the session doesn't exist, THEN THE SYSTEM SHALL answer 404. Ownership is checked by `username`, not by comparing tokens (added in T8, 2026-12-03).
 
 ### R4. Secrets never appear in the output
 **As** the developer, **I want** tokens and their contents kept out of the logs, **so that** anyone who reads the logs can't impersonate a user.
@@ -140,22 +141,23 @@ Three patterns today:
 | Criterion | How it is checked (test or command) | Passes today? |
 |---|---|---|
 | AC-1.1 | New test: log in (user and admin), decode the access token without verifying: `exp` is an `int` 30 min ahead; a refresh token is returned | No: `exp` is an ISO string, no refresh token |
-| AC-1.2 | `test_expired_token` (rewritten: token with `exp` in the past, sent in the header) | No (skipped; manual check only) |
+| AC-1.2 | `test_expired_token_rejected` (decode) and `test_expired_token_rejected_by_endpoint` (header) in `tests/test_auth.py` | Yes (2026-12-03, T8) |
 | AC-1.3 | New test: token signed with another key → 401; random string → 401 | Not tested |
 | AC-1.4 | New test: `soyadmin` → 401 (replaces the uses of `soyadmin` in `test_close_session_wrongtoken` and the spec 004 tests) | No: bypass at `:131` |
 | AC-1.5 | `test_token_revocado` (rewritten): after `/logout`, `/refresh` with the refresh token → 401 and its row is marked revoked in the DB; a new app instance (restart) still refuses it | No: no refresh tokens |
-| AC-1.6 | `test_wrong_user` (rewritten) | Unknown (skipped) |
+| AC-1.6 | `test_token_for_unknown_user_rejected`, control `test_token_for_existing_user_accepted` | Yes (2026-12-03, T8; header) |
 | AC-1.7 | New test: log in, `/refresh`: new access token works, new refresh token has the same expiry, old refresh token → 401 | No: no `/refresh` |
 | AC-1.8 | New tests: expired refresh token (expiry set in the past), revoked one, made-up one → 401 | No |
-| AC-1.9 | `test_login_wrong_username` and `test_login_wrong_password` (rewritten): both 401, same `detail` | No: 404 vs 401 |
+| AC-1.9 | `test_login_failures_look_the_same` (both 401, same body); `test_unknown_user_still_checks_a_password` (dummy hash) | Yes (2026-12-03, T8) |
 | AC-1.10 | New test: rotate once, reuse the old refresh token → 401, and the new one from the same login → 401 too | No |
 | AC-1.11 | New test: after login, the stored value in the refresh-token table is not equal to the token returned | No |
 | AC-1.12 | New tests: refresh token on a protected endpoint → 401; access token on `/refresh` → 401 | No |
 | AC-2.1 | `test_missing_secret_key`, `test_short_secret_key`, `test_secret_key_from_env` in `tests/test_auth.py`; `lifespan` calls `get_secret_key()`. Manual: `docker compose run --rm --no-deps -e SECRET_KEY= server_fastAPI uvicorn app.main:app` | Yes (2026-12-01, T2): tests pass; the container stops with `RuntimeError: [ERR]: JWT signing key (SECRET_KEY) not found` and `Application startup failed` |
 | AC-2.2 | New test: issue a token, rebuild the app with the same key, token accepted | No: new key per start |
 | AC-2.3 | `test_import_runs_no_commands`: `subprocess.run` replaced by a failing function, `app.main` imported again | Yes (2026-12-01, T2). Before the fix it failed with `ran a command at import: (['openssl', 'rand', '-hex', '32'],)` |
-| AC-3.1, AC-3.2 | New tests: header → 200; same token as query param only → 401 | No: query only |
-| AC-3.3 | `test_login*` (rewritten to send a form body) | No |
+| AC-3.1, AC-3.2 | `TestBearerHeader` in `tests/test_auth.py`: header → 200; same token as query param only → 401; no or malformed header → 401 with `WWW-Authenticate: Bearer` | Yes (2026-12-03, T8) |
+| AC-3.3 | `TestLogin`: form body → 200 with `access_token` and `token_type`; credentials in the query or empty fields → 422 | Yes (2026-12-03, T8) |
+| AC-3.5 | `TestSessionOwner`: owner closes → 200; another user closes or broadcasts → 403; unknown session id → 404 | Yes (2026-12-03, T8) |
 | AC-3.4 | New test: login of an `is_admin` user → token without a `role` claim; admin endpoint with it in the header → allowed | No: no admin login |
 | AC-4.1 | New test with `capsys`/`caplog`: the token string and `username` payload don't appear | No: `:106`, `:137` |
 | AC-5.1 | New test: call endpoints (including one that fails), then `get_engine().pool.checkedout() == 0` | Unknown |
