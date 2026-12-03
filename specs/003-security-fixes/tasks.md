@@ -85,6 +85,7 @@
   > Hint: why split "do the work" from "ask the user"? Think about which half the test can call.
 - **Done when:** tests pass; `docker compose exec server_fastAPI python -m app.create_admin` creates an admin in the dev DB.
 - **Commit:** `feat(auth): add a command to create admins`
+- **Done 2026-12-03.** `test_db.py` + `test_auth.py` + `test_app_startup.py`: 35 passed. Mutation check: without the existing-username check, both refusal tests fail with `UniqueViolation` instead of `ValueError`. Manual check: `docker compose exec server_fastAPI python -m app.create_admin` created an admin in the dev DB. `main()` also refuses an empty username or password and asks for the password twice. An existing normal user's name is refused too (one users table, ADR 0004).
 
 ## Block C: access tokens and headers
 
