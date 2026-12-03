@@ -10,7 +10,6 @@ import torch
 from datetime import datetime,timedelta, timezone
 import whisper
 import warnings
-from jose import jwt
 import psutil
 import asyncio
 from queue import Queue
@@ -24,12 +23,12 @@ from app.security import hash_password, verify_password
 import csv
 from contextlib import asynccontextmanager
 import threading
+from app.auth import create_access_token, get_current_principal
 from pydub import AudioSegment
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
 LOAD_MODEL = "tiny"
-TOKEN_EXP_SECS = 86400
 RTSESSION_EXP = 3600
 WHISPER_VERSION = "v20240930"
 CONNECTED_CLIENTS = 0
@@ -96,24 +95,11 @@ app.mount("/docs",StaticFiles(directory=path_swagger,html=True))
 def get_openapi():
     return app.openapi()
 
-def create_token(data: list):
-    data_token = data.copy()
-    expiracion = datetime.now(timezone.utc) + timedelta(seconds=TOKEN_EXP_SECS) #sumarle a la hora actual el timedelta deseado
-    data_token["exp"] = expiracion.isoformat()
-    print(data_token["exp"])
-    token_jwt = jwt.encode(data_token, key=get_secret_key(), algorithm="HS256")
-    return token_jwt
-
 async def create_idRT(data: list):
     data_token = data.copy()
     l = len(sesiones)
     id = str(random.randint(1,1000000000000)) + "#" + data_token["user"]
     return id
-
-class ExpiredTokenError(Exception):
-    pass
-class InvalidTokenError(Exception):
-    pass
 
 #carpeta donde almacenar el audio RT
 RT_DIR = "./temp_audio_RT"
@@ -123,44 +109,11 @@ os.makedirs(RT_DIR, exist_ok=True)
 TEMP_DIR = "./temp_audio"
 os.makedirs(TEMP_DIR, exist_ok=True)
 
-async def compruebo_token(access_token):
-    try:
-        if access_token != "soyadmin":
-            if access_token in revoked_tokens:
-                raise InvalidTokenError(
-                    "El token ha sido revocado"
-                )
-            user_data = jwt.decode(access_token, key=get_secret_key(), algorithms=["HS256"], options={"verify_exp": False})
-            print(f"JWT: {user_data}")
-            expiration_date_str = user_data.get("exp")
-            expiration_date = datetime.fromisoformat(expiration_date_str)
-
-            # Obtener db manualmente
-            db_generator = get_db()
-            db: Session = next(db_generator)
-            try:
-                existing = db.query(User).filter_by(username=user_data["username"]).first()
-                if not existing:
-                    raise InvalidTokenError("El usuario no es valido")
-
-                if datetime.now(timezone.utc) > expiration_date:
-                    raise ExpiredTokenError("El token ha expirado")
-            finally:
-                db.close()  # Siempre cerrar la sesión
-
-    except Exception as e:
-        raise HTTPException(
-            status_code=401, detail=str(e)
-        )
-    
-
 @app.get("/crearRTsession")
-async def crear_RTsession(access_token):
+async def crear_RTsession(access_token, db: Session = Depends(get_db)):
 
-    await compruebo_token(access_token)
-
-    user_data = jwt.decode(access_token, key=get_secret_key(), algorithms=["HS256"], options={"verify_exp": False})
-    id_RT = await create_idRT({"user": user_data["username"]})
+    user = get_current_principal(access_token, db)
+    id_RT = await create_idRT({"user": user.username})
     expiracion = datetime.now(timezone.utc) + timedelta(seconds=RTSESSION_EXP) #sumarle a la hora actual el timedelta deseado
     exp_iso = expiracion.isoformat()
     if id_RT not in sesiones:
@@ -191,9 +144,9 @@ async def compruebo_cred_sesion(access_token, RTsession_id):
 
 
 @app.get("/cerrarRTsession")
-async def cerrar_RTsession(access_token, RTsession_id):
-    
-    await compruebo_token(access_token)
+async def cerrar_RTsession(access_token, RTsession_id, db: Session = Depends(get_db)):
+
+    get_current_principal(access_token, db)
 
     #comprobar existencia de sesión así como concordancia del user_token
     await compruebo_cred_sesion(access_token, RTsession_id)
@@ -207,9 +160,10 @@ async def cerrar_RTsession(access_token, RTsession_id):
 
 
 @app.put("/broadcast")
-async def transcript_chunk(access_token, RTsession_id, uploaded_file: UploadFile, iWordDetection: bool):
+async def transcript_chunk(access_token, RTsession_id, uploaded_file: UploadFile, iWordDetection: bool, db: Session = Depends(get_db)):
 
-    await compruebo_token(access_token)
+    user = get_current_principal(access_token, db)
+    username = user.username   # used below by the word-detection loop, which has its own sessions (T9)
 
     #comprobar existencia de sesión así como concordancia del user_token
     await compruebo_cred_sesion(access_token, RTsession_id)
@@ -227,7 +181,7 @@ async def transcript_chunk(access_token, RTsession_id, uploaded_file: UploadFile
         print(f"nueva hora de cierre: {sesiones[RTsession_id]}")
     #segundo caso, se recibe una transmisión cuando la sesión ha estado inactiva por 1h => devolvemos mensaje de que ha cerrado y llamamos a cerrarRTsession
     if datetime.now(timezone.utc) > exp:
-        cerrada = await cerrar_RTsession(access_token,RTsession_id)
+        cerrada = await cerrar_RTsession(access_token, RTsession_id, db)
         return {"Detail": "Sesión cerrada por inactividad", "Session_contents": cerrada}
     #chunk pequeño en teoria
     chunk = await uploaded_file.read()
@@ -268,8 +222,7 @@ async def transcript_chunk(access_token, RTsession_id, uploaded_file: UploadFile
 
                     palabra_db = db.query(IWord).filter_by(word=palabra).first()
                     if palabra_db:
-                        user_data = jwt.decode(access_token, key=get_secret_key(), algorithms=["HS256"], options={"verify_exp": False})
-                        user_db = db.query(User).filter_by(username=user_data["username"]).first()
+                        user_db = db.query(User).filter_by(username=username).first()
                         if user_db:
                             # registrar log
                             log = WordDetectionLog(
@@ -302,9 +255,10 @@ async def save_temp_audio(audio_bytes,DIR):
 
 
 @app.put("/upload")
-async def upload_archivo(uploaded_file: UploadFile, access_token: str, iWordDetection: bool):
+async def upload_archivo(uploaded_file: UploadFile, access_token: str, iWordDetection: bool, db: Session = Depends(get_db)):
 
-    await compruebo_token(access_token)
+    user = get_current_principal(access_token, db)
+    username = user.username   # used below by the word-detection loop, which has its own sessions (T9)
 
     if not uploaded_file.filename.lower().endswith(".wav"):
         raise HTTPException(status_code=400, detail="Solo se permiten archivos .wav")
@@ -366,8 +320,7 @@ async def upload_archivo(uploaded_file: UploadFile, access_token: str, iWordDete
 
                     palabra_db = db.query(IWord).filter_by(word=palabra).first()
                     if palabra_db:
-                        user_data = jwt.decode(access_token, key=get_secret_key(), algorithms=["HS256"], options={"verify_exp": False})
-                        user_db = db.query(User).filter_by(username=user_data["username"]).first()
+                        user_db = db.query(User).filter_by(username=username).first()
                         if user_db:
                             # registrar log
                             log = WordDetectionLog(
@@ -506,29 +459,29 @@ async def login(username: str, password: str, db: Session = Depends(get_db)):
             detail="Password error"
         )
     
-    token = create_token({"username": username})
+    token = create_access_token(username)
     global CONNECTED_CLIENTS
     CONNECTED_CLIENTS += 1
     return token
 
 @app.post("/logout")
-async def logout(access_token):
+async def logout(access_token, db: Session = Depends(get_db)):
 
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
 
-    await compruebo_token(access_token)
+    get_current_principal(access_token, db)
     
     revoked_tokens.add(access_token)
     return {"message": "logout completado"}
 
 @app.get("/appstatus")
-async def requestAppStatus(access_token):
+async def requestAppStatus(access_token, db: Session = Depends(get_db)):
 
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
 
-    await compruebo_token(access_token)
+    get_current_principal(access_token, db)
     current_time = datetime.now()
     uptime = current_time - server_start_time
     print(uptime)
@@ -541,12 +494,12 @@ async def requestAppStatus(access_token):
     }
 
 @app.get("/hoststatus")
-async def requestHostStatus(access_token):
+async def requestHostStatus(access_token, db: Session = Depends(get_db)):
 
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
 
-    await compruebo_token(access_token)
+    get_current_principal(access_token, db)
     cpu = psutil.cpu_percent()
     ram = psutil.virtual_memory().percent
     total_mem = torch.cuda.get_device_properties(0).total_memory  # Total de la GPU
@@ -568,12 +521,12 @@ async def requestHostStatus(access_token):
     "Temperatura de la GPU": temperatura}
 
 @app.get("/appstatistics")
-async def requestAppStatistics(access_token):
+async def requestAppStatistics(access_token, db: Session = Depends(get_db)):
 
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
 
-    await compruebo_token(access_token)
+    get_current_principal(access_token, db)
 
     return {
         "Total queries recibidas": QUERIES_RECEIVED,

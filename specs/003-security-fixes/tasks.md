@@ -98,13 +98,14 @@
   > Hint: what does `jwt.decode` raise for an expired token, and what is it a subclass of? Check python-jose's docs or source before writing the `except`.
 - **Done when:** new tests pass; `findstr /n "soyadmin verify_exp" app\*.py` finds nothing.
 - **Commit:** `fix(auth): verify token expiry and remove the admin bypass`
+- **Done 2026-12-04.** `test_auth.py` + `test_db.py` + `test_app_startup.py`: 47 passed; `test_fastapi.py` collects 32 tests. Red first: `ModuleNotFoundError: app.auth`; before that, today's token gave `JWTClaimsError: Expiration Time claim (exp) must be an integer`. Moved forward from T8: `compruebo_token()` is deleted; `get_current_principal(token, db)` in `app/auth.py` decodes and loads the user, and every user endpoint gets `db` from `Depends(get_db)` (token still in the query string). That made a control test possible: a valid user's token is accepted (AC-1.6). The word-detection loops in `/broadcast` and `/upload` use the user from `get_current_principal` instead of decoding the token again (spec G10). `/logout` still fills `revoked_tokens`, which nothing reads anymore, until T12.
 
 ### T8. Bearer header, auth dependencies and form login
 - **Closes:** G5, part of G6, spec G10, AC-3.1, AC-3.2, AC-3.3, AC-1.9 · **Depends on:** T7.
 - **Steps:**
   - Tests first: header → OK, token only in the query → 401; login with a form body; unknown user and wrong password → same 401 and `detail`.
-  - `app/auth.py`: `OAuth2PasswordBearer(tokenUrl="login")`, `get_current_principal`, `require_user` (plan section 2.5). They use `Depends(get_db)`, not `next(get_db())`.
-  - Every user endpoint: replace `access_token` and `compruebo_token()` with `Depends(require_user)`; use the returned user instead of decoding again. Delete `compruebo_token()`.
+  - `app/auth.py`: `OAuth2PasswordBearer(tokenUrl="login")`; `get_current_principal` (exists since T7) becomes a dependency that takes the token from it and `db` from `Depends(get_db)`; `require_user` (plan section 2.5).
+  - Every user endpoint: replace the `access_token` parameter and the `get_current_principal(access_token, db)` call with `Depends(require_user)`. (`compruebo_token()` was deleted in T7.)
   - `/login`: `OAuth2PasswordRequestForm`, one generic 401 (with a dummy `verify_password` for unknown users, plan section 2.4).
   - Rewrite and move the `test_login*`, `test_wrong_user`, `test_expired_token` tests from `test_fastapi.py` to `test_auth.py`.
 - **Done when:** new tests pass; in Swagger (`/docs`) the "Authorize" button logs in and a protected endpoint works.

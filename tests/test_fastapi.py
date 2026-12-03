@@ -4,7 +4,8 @@ import asyncio
 import pytest
 from httpx import ASGITransport, AsyncClient
 import torch
-from app.main import create_token, create_idRT, sesiones
+from app.main import create_idRT, sesiones
+from app.auth import create_access_token
 from datetime import datetime, timedelta, timezone
 from app.config import get_secret_key
 from jose import jwt
@@ -43,7 +44,7 @@ def test_token_revocado(user):
 
 @pytest.mark.skip(reason="spec 003")
 def test_wrong_user():
-    badusertoken = create_token({"username": "vileplume"})
+    badusertoken = create_access_token("vileplume")
 
     appstatus = client.get("/appstatus", params={"access_token": badusertoken})
 
