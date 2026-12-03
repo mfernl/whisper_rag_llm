@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/003-security-fixes/spec.md` · **Plan:** `specs/003-security-fixes/plan.md`
 - **Issue:** #3 · **Branch:** `003-security-fixes` (the pull request says `Closes #3`)
-- **Last updated:** 2026-12-02
+- **Last updated:** 2026-12-03 (ADR 0004: T5, T6, T10, T13 rewritten for one users table with `is_admin`)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green), every test has a docstring `Spec 003 AC-x.y: ...`, and each task names the gaps (G) and criteria (AC) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -rs tests\test_auth.py tests\test_db.py`.
@@ -61,23 +61,25 @@
 - **Commit:** `refactor(app): load Whisper at startup and stop seeding accounts`
 - **Done 2026-12-02** (except removing `ADMIN_*`/`USER_*` from the local `.env`). Manual check: `/upload` (curl) transcribed a `.wav` with the model loaded by `lifespan`. New `tests/test_app_startup.py`; with `test_auth.py` + `test_db.py`: 28 passed; `test_fastapi.py` collects 32 tests. Red first: the import test caught `whisper.load_model` at import, the seeding crashed on `hash_password(None)`. `load_whisper_model()` is a function so tests can swap it; the worker is joined with a 10 s timeout. Docker: `Application startup complete`. Found on the way: `IWord.lastDetectedBy` has `default=0` on a foreign key to `users.username` (`app/models.py:29`), so `IWord(word=...)` (`/addIwords`) fails unless a user `"0"` exists; the test fixture inserts `null()` instead.
 
-## Block B: admins and the `admin_` prefix
+## Block B: admins in the users table (ADR 0004)
 
-### T5. Migration "add admin username prefix checks"
+### T5. Migration "merge admins into users"
 - **Closes:** G14, AC-7.4 (database half) · **Depends on:** T3.
 - **Steps:**
-  - Tests first in `tests/test_db.py`: a `User` named `admin_x` and an `Admin` named `x` both raise `IntegrityError` with SQLSTATE `23514`.
-  - Add the two CHECK constraints to `models.py` (`__table_args__`), then `alembic revision --autogenerate -m "add admin username prefix checks"`.
-  - Edit the migration by hand: the `UPDATE` that renames existing admins goes **before** the admins constraint (plan section 2.4b). Review it by hand (constitution section 3).
-  - `alembic upgrade head` on the dev DB; your admin is now `admin_<name>`.
-  > Hint: does autogenerate detect CHECK constraints? Check the Alembic docs on what autogenerate can and can't detect before trusting the generated file.
-- **Done when:** new tests pass; `test_check_alembic` passes; `alembic current` on the dev DB = `alembic heads`.
-- **Commit:** `feat(db): require the admin_ prefix for admin usernames only`
+  - Tests first in `tests/test_db.py`: a `User` stored without `is_admin` reads back `False`; a `User` with `is_admin=True` reads back `True`.
+  - `models.py`: delete `Admin`; add `is_admin` to `User` with a `server_default` (plan section 2.4b).
+  - Code that used `Admin`: `comprueboadmin()` (`app/main.py:584`) queries `User` with `is_admin` true until T13 deletes it; the import at `app/main.py:22`; `tests/test_app_startup.py` (counts admins: count `is_admin` users instead).
+  - `alembic revision --autogenerate -m "merge admins into users"`, then write the data steps by hand in the order of plan section 2.4b: add column, name clash check, copy admins, drop `admins`. Write `downgrade()` in reverse. Review it by hand (constitution section 3).
+  - Spec 001: `User` gets `is_admin` and `Admin` is gone (section 2 "not specified yet" row).
+  - `alembic upgrade head` on the dev DB; your admin is now a row of `users` with `is_admin` true.
+  > Hint: autogenerate compares tables and columns, not rows. Which steps of the migration will it never write for you? And if the column is added `NOT NULL` without a server default, what happens to the users already in the table?
+- **Done when:** new tests pass; `test_check_alembic` and `test_alembic_downgrade` pass; `alembic current` on the dev DB = `alembic heads`; `findstr /n "Admin" app\*.py tests\*.py` finds no use of the model.
+- **Commit:** `feat(db): merge the admins table into users with an is_admin flag`
 
 ### T6. `python -m app.create_admin`
 - **Closes:** AC-7.3 · **Depends on:** T1, T5.
 - **Steps:**
-  - Tests first: call the script's function (not the command line) with the test session: new `admin_` admin stored and verifiable; duplicate refused; no prefix refused; nothing changed in the refused cases.
+  - Tests first: call the script's function (not the command line) with the test session: new user stored with `is_admin` true and a verifiable hash; existing username (user or admin) refused; nothing changed in the refused case.
   - `app/create_admin.py`: a function that does the work and takes a session, plus a `main()` that asks for the username and password (`getpass`) and opens `with SessionLocal()`.
   > Hint: why split "do the work" from "ask the user"? Think about which half the test can call.
 - **Done when:** tests pass; `docker compose exec server_fastAPI python -m app.create_admin` creates an admin in the dev DB.
@@ -120,8 +122,8 @@
 ### T10. `RefreshToken` model and migration "add refresh_token table"
 - **Closes:** AC-1.11 (storage), prepares AC-1.5, AC-1.7-AC-1.10 · **Depends on:** T5.
 - **Steps:**
-  - Tests first in `tests/test_db.py`: a token row with both owners or with none → `23514`; deleting a user deletes their tokens (`ON DELETE CASCADE`).
-  - Model as in plan section 2.3 (columns, CHECK, FKs); autogenerate; review the migration by hand.
+  - Tests first in `tests/test_db.py`: a token row without `user_id` → `IntegrityError` SQLSTATE `23502` (not_null_violation); deleting a user deletes their tokens (`ON DELETE CASCADE`).
+  - Model as in plan section 2.3 (columns, FK); autogenerate; review the migration by hand.
   - Spec 001 gets the new table and criteria (constitution section 3: a task that changes another spec's behaviour updates it).
 - **Done when:** new tests pass; `test_check_alembic` and `test_alembic_downgrade` pass; `alembic current` on the dev DB = `alembic heads`.
 - **Commit:** `feat(db): add the refresh_token table`
@@ -149,8 +151,8 @@
 ### T13. Admins log in through `/login`; admin-only endpoints
 - **Closes:** the rest of G6, G12, AC-3.4, AC-7.1, AC-7.2, AC-7.4 (API half) · **Depends on:** T6, T11.
 - **Steps:**
-  - Tests first: admin login → `role: admin` token (and a refresh token owned by the admin); parametrized test over the six endpoints (no token → 401, user token → 403, admin token → allowed, `/hoststatus` excluded from the "allowed" case); `/register` with `admin_x` → 400.
-  - `/login`: `admin_` names go to `admins`. `require_admin` on the six endpoints. Remove `adminuname`/`adminpswd` and `comprueboadmin()`.
+  - Tests first: login of an `is_admin` user → `role: admin` token (and a refresh token); parametrized test over the six endpoints (no token → 401, user token → 403, admin token → allowed, `/hoststatus` excluded from the "allowed" case); an admin whose `is_admin` is set to false gets 403 with the token issued before; `/register` with an extra `is_admin=true` → stored user is not an admin.
+  - `/login`: `role` from `is_admin`. `require_admin` (reads `is_admin` from the database, plan section 2.5) on the six endpoints. Remove `adminuname`/`adminpswd` and `comprueboadmin()`.
 - **Done when:** new tests pass; `findstr /n "adminpswd comprueboadmin" app\main.py` finds nothing.
 - **Commit:** `feat(auth): add the admin role to tokens and protect admin endpoints`
 

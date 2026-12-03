@@ -2,6 +2,7 @@
 
 - **Status:** Approved 2026-12-01 (open points in section 6 answered). Next: `tasks.md`
 - **Spec:** `specs/003-security-fixes/spec.md` (approved 2026-12-01). This file is the **how**; it can change without changing the spec.
+- **Last updated:** 2026-12-03 (ADR 0004: one users table with `is_admin`; sections 1, 2.3, 2.4, 2.4b, 2.5, 5 and P2 changed)
 
 ---
 
@@ -13,10 +14,10 @@ app/
   auth.py          NEW  token logic and auth dependencies (R1, R3, R7)
   create_admin.py  NEW  python -m app.create_admin (AC-7.3)
   database.py      get_engine(), SessionLocal, get_db()  (unchanged)
-  models.py        + RefreshToken
+  models.py        - Admin, + User.is_admin, + RefreshToken
   security.py      hash_password (new salt per call, R8), verify_password, + hash_refresh_token
   main.py          endpoints only; no token code, no SessionLocal() in endpoints
-alembic/versions/  + "add admin username prefix checks"  + "add refresh_token table"
+alembic/versions/  + "merge admins into users"  + "add refresh_token table"
 tests/test_auth.py NEW  R1-R4, R7 tests (fast: no audio, no GPU)
 tests/test_fastapi.py   keeps the audio/GPU tests (skipped → 004/005)
 conftest.py        + SECRET_KEY in pg_engine, + api_client fixture
@@ -36,7 +37,7 @@ Why a new `tests/test_auth.py` instead of reviving `test_fastapi.py`: the auth t
 - JWT, HS256, python-jose. Claims: `sub` (username), `role` (`"user"` or `"admin"`), `iat`, `exp`.
 - `exp` passed as a timezone-aware `datetime` (`datetime.now(timezone.utc) + timedelta(minutes=30)`); python-jose converts it to a NumericDate when encoding (AC-1.1). FastAPI's tutorial does the same with PyJWT ([FastAPI, OAuth2 with Password and JWT](https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/)).
 - Decoding uses the library's checks (no `options`), so `ExpiredSignatureError` / `JWTError` → 401 (AC-1.2, AC-1.3, AC-1.4). `"soyadmin"` simply fails to decode.
-- After decoding, the dependency loads the user (or admin) from the database; missing → 401 (AC-1.6).
+- After decoding, the dependency loads the user from the database by `sub`; missing → 401 (AC-1.6).
 - No `print` of tokens, payloads or expiry (AC-4.1).
 
 ### 2.3 Refresh tokens (R1, Q8 a2)
@@ -49,27 +50,32 @@ Why a new `tests/test_auth.py` instead of reviving `test_fastapi.py`: the auth t
   | `id` | Integer PK | |
   | `token_hash` | String(64), unique, not null | lookup key |
   | `family_id` | String (UUID), indexed, not null | one per login; reuse detection revokes the whole family (AC-1.10) |
-  | `user_id` | FK `users.id`, nullable, `ON DELETE CASCADE` | owner if a user |
-  | `admin_id` | FK `admins.id`, nullable, `ON DELETE CASCADE` | owner if an admin |
+  | `user_id` | FK `users.id`, not null, `ON DELETE CASCADE` | owner (user or admin, ADR 0004) |
   | `expires_at` | `DateTime(timezone=True)`, not null | login + 24 h, copied unchanged on rotation (AC-1.7) |
   | `revoked_at` | `DateTime(timezone=True)`, nullable | set on rotation, logout or reuse detection |
   | `created_at` | `DateTime(timezone=True)`, not null | debugging |
 
-  `CHECK ((user_id IS NULL) != (admin_id IS NULL))`, the same pattern as `check_one_source` (spec 001), so every token has exactly one owner and real foreign keys.
+  One owner column is enough, because admins are rows of `users` (ADR 0004). *(Before ADR 0004: `user_id` and `admin_id`, both nullable, plus a CHECK that exactly one is set.)*
 - **Rotation (`POST /refresh`)**: find the row by hash. Unknown, expired → 401. Already revoked → **reuse**: revoke every row of its `family_id`, 401 (AC-1.10). Otherwise set `revoked_at`, insert a new row (same `family_id`, same `expires_at`), return a new pair. All in one transaction.
 - **Logout (`POST /logout`)**: body has the refresh token; set `revoked_at` on its row (AC-1.5). No in-memory list; `revoked_tokens` is deleted.
 - **Clean-up of old rows**: not in this spec (rows are tiny). Note for later.
 
 ### 2.4 Requests and responses (R3)
 - `OAuth2PasswordBearer(tokenUrl="login")` reads `Authorization: Bearer <token>` (AC-3.1); a token in the query string is ignored, so the request gets 401 (AC-3.2) ([FastAPI, Simple OAuth2](https://fastapi.tiangolo.com/tutorial/security/simple-oauth2/)). It also gives Swagger UI its "Authorize" button.
-- `/login` reads `OAuth2PasswordRequestForm` (form body, needs `python-multipart`, already pinned) (AC-3.3). A username starting with `admin_` is checked against `admins`, any other against `users` (AC-3.4, Q10).
+- `/login` reads `OAuth2PasswordRequestForm` (form body, needs `python-multipart`, already pinned) (AC-3.3). One lookup in `users` by username; the token's `role` is `"admin"` if `is_admin` is true, else `"user"` (AC-3.4, Q10, ADR 0004).
 - Login response: `{"access_token", "refresh_token", "token_type": "bearer"}`. `/refresh` returns the same shape. `/logout` and `/refresh` take the refresh token in a JSON body.
 - Login failure: one `HTTPException(401, "Incorrect username or password")` for both cases (AC-1.9). Note: the unknown-user branch should still run `verify_password` against a dummy hash, or the response time tells the two cases apart (OWASP Authentication Cheat Sheet, same section as Q4).
-- `/register` and the IWords endpoints lose `adminuname`/`adminpswd`; `comprueboadmin()` is deleted. `/register` rejects `admin_` names with 400 before touching the database (AC-7.4).
+- `/register` and the IWords endpoints lose `adminuname`/`adminpswd`; `comprueboadmin()` is deleted. `/register` keeps no `is_admin` input, so the new user always gets the database default `false` (AC-7.4).
 
-### 2.4b Admin prefix and salt (AC-7.4, R8)
-- Migration "add admin username prefix checks": first `UPDATE admins SET username = 'admin_' || username WHERE username NOT LIKE 'admin\_%'` (renames the existing dev admin), then two CHECK constraints: `users.username NOT LIKE 'admin\_%'` and `admins.username LIKE 'admin\_%'`. The `\_` escapes `_`, which is a one-character wildcard in `LIKE` ([PostgreSQL, Pattern Matching](https://www.postgresql.org/docs/current/functions-matching.html#FUNCTIONS-LIKE)). `downgrade()` drops the constraints (the rename stays: harmless).
-- The same constraints are declared in `models.py` (`__table_args__`), so `alembic check` stays clean (spec 002 AC-2.3).
+### 2.4b Merge admins into users, and the salt (AC-7.4, R8, ADR 0004)
+- `models.py`: delete `Admin`; add `is_admin = Column(Boolean, nullable=False, server_default=false())` to `User`. `server_default` (not `default`) puts the default in the database, so existing rows and inserts that don't name the column get `false` ([SQLAlchemy, Server-invoked DDL-Explicit Default Expressions](https://docs.sqlalchemy.org/en/20/core/defaults.html#server-invoked-ddl-explicit-default-expressions)).
+- Migration "merge admins into users". Autogenerate gives a starting point (add column, drop table) but not the data steps, so the order is written by hand:
+  1. `add_column('users', is_admin ...)` with the server default, so existing users become `false`.
+  2. **Name clash check**: if any `admins.username` is also in `users`, raise an error naming them. The migration runs in a transaction, so nothing is changed (`context.begin_transaction()` in `alembic/env.py`).
+  3. `INSERT INTO users (username, password, is_admin) SELECT username, password, true FROM admins` (the bcrypt hashes are copied unchanged; new ids come from the `users` sequence).
+  4. `drop_table('admins')`.
+- `downgrade()` in reverse: create `admins`, copy the `is_admin` rows back, delete them from `users`, drop the column. `test_alembic_downgrade` (spec 002 AC-2.2) runs it.
+- `alembic check` stays clean (spec 002 AC-2.3) because the model and the migration describe the same column and no `admins` table.
 - `hash_password()`: `bcrypt.gensalt()` inside the function. Old hashes keep verifying, because each bcrypt hash stores its own salt.
 
 ### 2.5 Auth dependencies (R1, R7)
@@ -77,8 +83,8 @@ Why a new `tests/test_auth.py` instead of reviving `test_fastapi.py`: the auth t
 get_db ──► get_current_principal(token, db) ──► require_user   (user endpoints)
                                            └──► require_admin  (6 admin endpoints, AC-7.1/7.2)
 ```
-- `get_current_principal`: decode → load user or admin by `role` + `sub` → return it, or 401.
-- `require_admin`: role is not admin → 403.
+- `get_current_principal`: decode → load the user by `sub` → return it, or 401.
+- `require_admin`: the loaded user's `is_admin` is false → 403. It reads the **database**, not only the token's `role` claim, so removing the flag takes effect on the next request (ADR 0004). The claim stays in the token for clients that want to show admin features.
 - Endpoints take `current = Depends(require_user)` and use `current.username`, instead of decoding the token again (spec G10).
 
 ### 2.6 Database sessions (R5)
@@ -125,15 +131,15 @@ get_db ──► get_current_principal(token, db) ──► require_user   (user
 | 1 | `get_secret_key()` + `SECRET_KEY` in `.env`, compose and `pg_engine`; remove `openssl` | AC-2.1, AC-2.3 |
 | 2 | `api_client` fixture with `dependency_overrides`; `tests/test_auth.py` skeleton | AC-6.1 |
 | 3 | `lifespan`: no seeding, `with SessionLocal()`; delete `ADMIN_*`/`USER_*`; Whisper model + worker thread moved in, stopped on shutdown | AC-5.2, AC-6.2 |
-| 3b | Migration "add admin username prefix checks" + constraints in `models.py` + spec 001 update | AC-7.4 (database half) |
-| 4 | `app/create_admin.py` (requires the `admin_` prefix) | AC-7.3 |
+| 3b | `User.is_admin`, `Admin` removed, migration "merge admins into users" + spec 001 update | AC-7.4 (database half) |
+| 4 | `app/create_admin.py` (creates a user with `is_admin` true) | AC-7.3 |
 | 5 | Access token: `create_access_token`, decode without `verify_exp: False`, remove `soyadmin` and prints | AC-1.1 (access part), 1.2-1.4, 1.6, 2.2, 4.1 |
 | 6 | `OAuth2PasswordBearer` + `get_current_principal`/`require_user` on every user endpoint; form login with one 401 | AC-3.1-3.3, 1.9 |
 | 7 | Session clean-up: word detection on the request `db`, IWords `close()` bugs | AC-5.1 |
 | 8 | `RefreshToken` model + migration "add refresh_token table" (reviewed by hand) + update spec 001 | AC-1.11 (storage) |
 | 9 | Login returns a refresh token; `/refresh` with rotation and reuse detection | AC-1.1, 1.7, 1.8, 1.10-1.12 |
 | 10 | `/logout` revokes the refresh token; delete `revoked_tokens` | AC-1.5 |
-| 11 | `/login` routes `admin_` names to `admins`; `require_admin` on the six endpoints; `/register` rejects `admin_`; remove `comprueboadmin` | AC-3.4, 7.1, 7.2, 7.4 (API half) |
+| 11 | `/login` sets `role` from `is_admin`; `require_admin` on the six endpoints; `/register` can't set `is_admin`; remove `comprueboadmin` | AC-3.4, 7.1, 7.2, 7.4 (API half) |
 | 12 | Close: traceability table filled, `docs/architecture.md`, cheat sheet, move/delete old tests from `test_fastapi.py` | all |
 
 Why this order: settings and the test client first, because every later test needs them; access tokens before refresh tokens, because refresh returns an access token; admin last, because it reuses everything before it.
@@ -141,5 +147,5 @@ Why this order: settings and the test client first, because every later test nee
 ## 6. Open points
 
 - **P1. Shared bcrypt salt.** `app/security.py` called `bcrypt.gensalt()` once at import ([bcrypt on PyPI, usage](https://pypi.org/project/bcrypt/): a new salt per hash). **Answered 2026-12-01:** fix it here → spec R8, G13, task 0.
-- **P2. Admin login.** **Answered 2026-12-01:** one `/login`; admin usernames start with `admin_` → spec Q10, AC-7.4, section 2.4b, tasks 3b and 11.
+- **P2. Admin login.** **Answered 2026-12-01:** one `/login`; admin usernames start with `admin_`. **Revised 2026-12-03 (ADR 0004):** one `users` table with `is_admin`, no prefix → spec Q10, AC-7.4, sections 2.3, 2.4b, 2.5, tasks 3b and 11.
 - **P3. Whisper model load.** **Answered 2026-12-01:** move it into `lifespan` here → spec AC-6.2, G15, section 2.8, task 3.

@@ -3,8 +3,8 @@
 - **Status:** Approved 2026-12-01 (every question in section 7 answered). Next: implementation (`tasks.md`)
 - **Phase:** 3
 - **Issue / branch:** #3 · `003-security-fixes` (the PR closes #3)
-- **Last updated:** 2026-12-01
-- **Related:** `specs/constitution.md` (section 5 Secrets, Credentials, Tokens; section 3 testing), `specs/002-postgres-pgvector/spec.md` (gap G10), `docs/architecture.md` section 7 (engine and sessions)
+- **Last updated:** 2026-12-03 (ADR 0004: one users table with `is_admin`; Q10, AC-3.4, AC-7.3, AC-7.4, G14 rewritten)
+- **Related:** `docs/decisions/0004-one-users-table-with-is-admin.md`, `specs/constitution.md` (section 5 Secrets, Credentials, Tokens; section 3 testing), `specs/002-postgres-pgvector/spec.md` (gap G10), `docs/architecture.md` section 7 (engine and sessions)
 
 > New work, not retroactive: sections 3 and 6 describe the code **as it is now** (line numbers as of `2fcc8b3`),
 > and section 4 describes what it must do when this spec is implemented.
@@ -28,7 +28,7 @@ Finally, the API tests in `tests/test_fastapi.py` are all skipped today. They ar
 - Access tokens (30 minutes) and refresh tokens (24 hours from login, rotated on every use, revocable), with a new `POST /refresh` endpoint and a new table for refresh tokens (one Alembic migration, reviewed by hand, constitution section 3).
 - Admin login with a role claim; admin-only endpoints (user management, IWords, server information).
 - Removing the startup seeding of an admin and a user.
-- The `admin_` username prefix for admins, enforced in the database.
+- One `users` table with an `is_admin` column; the `admins` table is removed (ADR 0004).
 - A new bcrypt salt for every password hash.
 - Loading the Whisper model and starting the transcription worker in `lifespan` instead of at import.
 - The JWT signing key read from the environment.
@@ -102,7 +102,7 @@ Three patterns today:
 - **AC-3.1** WHEN a protected endpoint is called, THE SYSTEM SHALL read the access token only from the `Authorization: Bearer <token>` header ([RFC 6750 section 2.1](https://www.rfc-editor.org/rfc/rfc6750#section-2.1)).
 - **AC-3.2** IF a protected endpoint is called with the token only in the query string, THEN THE SYSTEM SHALL reject it with 401.
 - **AC-3.3** WHEN `/login` is called, THE SYSTEM SHALL read the username and password from the request body, not the query string.
-- **AC-3.4** WHEN an admin logs in through `/login` (credentials in the request body, username starting with `admin_`), THE SYSTEM SHALL check the credentials against the admins table and return a token with the claim `"role": "admin"`; admin-only endpoints SHALL authenticate the admin with that token in the `Authorization` header, never with credentials in the query string (Q1, Q10).
+- **AC-3.4** WHEN a user with `is_admin` true logs in through `/login` (credentials in the request body), THE SYSTEM SHALL return a token with the claim `"role": "admin"`; admin-only endpoints SHALL authenticate the admin with that token in the `Authorization` header, never with credentials in the query string (Q1, Q10).
 
 ### R4. Secrets never appear in the output
 **As** the developer, **I want** tokens and their contents kept out of the logs, **so that** anyone who reads the logs can't impersonate a user.
@@ -120,8 +120,8 @@ Three patterns today:
 
 - **AC-7.1** IF a request without an admin token calls `/register`, `/addIWordsCsv`, `/deleteIWordsCsv`, `/appstatus`, `/hoststatus` or `/appstatistics`, THEN THE SYSTEM SHALL reject it (401 without a valid token, 403 with a valid non-admin token) (Q5).
 - **AC-7.2** WHEN an admin token calls one of those endpoints, THE SYSTEM SHALL let the request through.
-- **AC-7.3** WHEN the create-admin script runs with a new username starting with `admin_` and a password, THE SYSTEM SHALL store the admin with a bcrypt hash of the password; IF the username already exists or doesn't start with `admin_`, THEN it SHALL refuse and change nothing (Q9, Q10).
-- **AC-7.4** THE SYSTEM SHALL NOT store a user whose username starts with `admin_`, nor an admin whose username doesn't (enforced by database CHECK constraints); `/register` SHALL reject such a username with 400 (Q10).
+- **AC-7.3** WHEN the create-admin script runs with a new username and a password, THE SYSTEM SHALL store a user with `is_admin` true and a bcrypt hash of the password; IF the username already exists, THEN it SHALL refuse and change nothing (Q9, Q10).
+- **AC-7.4** WHEN a user is stored without a value for `is_admin`, THE SYSTEM SHALL store `false` (database default); WHEN `/register` creates a user, THE SYSTEM SHALL store `is_admin` false, even if the request sends `is_admin=true` (no mass assignment, ADR 0004). Only the create-admin script creates admins (Q10).
 
 ### R8. Every password gets its own salt
 **As** a user, **I want** my password hash to be unique even if someone else picks the same password, **so that** a leaked hash table doesn't reveal which accounts share a password.
@@ -155,15 +155,15 @@ Three patterns today:
 | AC-2.3 | `test_import_runs_no_commands`: `subprocess.run` replaced by a failing function, `app.main` imported again | Yes (2026-12-01, T2). Before the fix it failed with `ran a command at import: (['openssl', 'rand', '-hex', '32'],)` |
 | AC-3.1, AC-3.2 | New tests: header → 200; same token as query param only → 401 | No: query only |
 | AC-3.3 | `test_login*` (rewritten to send a form body) | No |
-| AC-3.4 | New test: admin login → token with `role: admin`; admin endpoint with it in the header → not 401 | No: no admin login |
+| AC-3.4 | New test: login of an `is_admin` user → token with `role: admin`; admin endpoint with it in the header → not 401 | No: no admin login |
 | AC-4.1 | New test with `capsys`/`caplog`: the token string and `username` payload don't appear | No: `:106`, `:137` |
 | AC-5.1 | New test: call endpoints (including one that fails), then `get_engine().pool.checkedout() == 0` | Unknown |
 | AC-5.2 | New test: run `lifespan` on the `pg_engine` DB with IWords rows: no new `user`/`admin` rows, cache filled, `checkedout() == 0` | No: seeding at `:65-76` |
 | AC-6.2 | New test: monkeypatch `whisper.load_model` to raise, import `app.main` → no error; run `lifespan` with a fake loader → called once, worker thread alive, and stopped after shutdown | No: model loaded at `:43`, thread started at `:431-432` |
 | AC-7.1 | New parametrized test over the six endpoints: no token → 401, user token → 403 (`/hoststatus` is rejected before it touches the GPU) | No: any user passes |
 | AC-7.2 | New parametrized test with an admin token (GPU endpoint `/hoststatus` excluded → `004-ci`) | No |
-| AC-7.3 | New test calling the script's function on the `pg_engine` DB: new `admin_` admin stored with a hash that `verify_password` accepts; duplicate or unprefixed username refused | No: no script |
-| AC-7.4 | New tests: insert a `User` named `admin_x` / an `Admin` named `x` → `IntegrityError` SQLSTATE `23514`; `/register` with `admin_x` → 400 | No: no constraints |
+| AC-7.3 | New test calling the script's function on the `pg_engine` DB: new user stored with `is_admin` true and a hash that `verify_password` accepts; existing username refused, nothing changed | No: no script |
+| AC-7.4 | New tests: insert a `User` without `is_admin` → stored `False`; `/register` with an extra `is_admin=true` → stored user has `is_admin` false | No: no `is_admin` column |
 | AC-8.1 | New test: `hash_password("same")` twice → different hashes, both verify; a hash made with a fixed salt still verifies | No: one salt at import (`app/security.py`) |
 | AC-6.1 | `python -m pytest -rs tests\test_fastapi.py`: auth/session tests pass, remaining skips name spec 004/005 | No: all skipped |
 
@@ -183,7 +183,7 @@ Three patterns today:
 - **G11. Seed admin and user created at startup** (`lifespan`, `:65-76`) from `ADMIN_*`/`USER_*` variables; crashes with an unclear error if `ADMIN_PASSWORD` is missing. → AC-5.2 (seeding removed, Q6). `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `USER_USERNAME`, `USER_PASSWORD` leave the code and `.env`.
 - **G12. `/appstatus`, `/hoststatus`, `/appstatistics` open to any user.** → R7
 - **G13. One bcrypt salt for every password.** `app/security.py` calls `bcrypt.gensalt()` once at import and reuses it, so equal passwords get equal hashes. Found while writing `plan.md`. → R8
-- **G14. Admins and users can have any username**, so `/login` can't tell them apart. → AC-7.4 (the `admin_` prefix, Q10). The existing dev admin has no prefix and must be renamed by the migration that adds the constraints.
+- **G14. Admins and users live in two tables with the same columns**, so `/login` can't tell which table to check, and the `refresh_token` table would need two owner columns. → ADR 0004: one `users` table with `is_admin`; the migration copies the existing admins into `users` and drops `admins` (AC-7.4, Q10). First answer (2026-12-01, replaced 2026-12-03): an `admin_` username prefix enforced by CHECK constraints.
 - **G15. Whisper is loaded at import** (`MODEL = whisper.load_model(...)`, `:43`) and the worker thread starts at import (`:431-432`), so every test run that imports `app.main` loads the model, and the thread is never stopped. → AC-6.2 (Q12)
 - **G9. API tests can't run** (section 3.5). → R6
 - **G10. `/crearRTsession` decodes the token a second time** (`:165`) after `compruebo_token()` already did. Once verification returns the user, endpoints should use that instead of decoding again (same at `:274`, `:372`). Not a rule violation; a design note for `plan.md`.
@@ -209,6 +209,6 @@ Three patterns today:
   - Not an Alembic data migration: the password (or its hash) would end up in git.
   - Suggested: (a). It's repeatable, it uses `hash_password()` from `app/security.py`, and it can be tested.
   - **Answered 2026-12-01: (a)**, a command-line script that creates an admin.
-- **Q10. One `/login` or a separate admin login?** **Answered 2026-12-01:** one `/login`. Admin usernames start with `admin_`, so the prefix says which table to check. Made safe by AC-7.4 (no user can have the prefix, enforced in the database). Alternative considered, not chosen: one accounts table with a `role` column (bigger refactor).
+- **Q10. One `/login` or a separate admin login?** **Answered 2026-12-01:** one `/login`. First design: admin usernames start with `admin_`, so the prefix says which table to check. **Revised 2026-12-03 (ADR 0004):** one `users` table with `is_admin`, so `/login` does one lookup and the prefix is dropped. Accepted risk: a bug that lets `/register` set `is_admin` would create an admin (mass assignment), covered by AC-7.4.
 - **Q11. Fix the shared bcrypt salt (G13) here?** **Answered 2026-12-01:** yes, R8.
 - **Q12. Move the Whisper model load into `lifespan` here, or in `004-ci`?** **Answered 2026-12-01:** here (AC-6.2), so the API tests don't load the model.

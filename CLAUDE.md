@@ -1,7 +1,7 @@
 # CLAUDE.md — whisper_rag_llm
 
 > Loaded at the start of every session: **how we work** and **where to pick up**. Keep it short; history lives in `specs/*/tasks.md` and git.
-> Last updated: 2026-12-02.
+> Last updated: 2026-12-03.
 
 ## 1. How Claude works in this project
 
@@ -37,7 +37,7 @@
 ## 3. Workflow (SDD, spec-anchored)
 
 Per spec: issue + branch `NNN-name` → `spec.md` (EARS criteria) → `plan.md` (new work only) → `tasks.md` → implement (test first, one commit per task) → update the spec → PR (+ green CI from spec 004 on) → merge with a merge commit.
-Shared rules: `specs/constitution.md` (v3.4.0). Decisions: `docs/decisions/` (next: 0004). Architecture: `docs/architecture.md`.
+Shared rules: `specs/constitution.md` (v3.4.0). Decisions: `docs/decisions/` (next: 0005). Architecture: `docs/architecture.md`.
 
 ## 4. Current state
 
@@ -51,7 +51,7 @@ Shared rules: `specs/constitution.md` (v3.4.0). Decisions: `docs/decisions/` (ne
 
 - [x] ADR 0003 keep SQLAlchemy (2026-12-01; supersedes `razonamiento.md`).
 - [ ] Decide what to do with `instrucciones.txt` (git-ignored, out of date).
-- [ ] **Spec 003 security fixes** — issue #3, one spec (security + session handling, decided 2026-12-01). `spec.md`, `plan.md` and `tasks.md` (T1-T14) done 2026-12-01. T1-T4 done (T4: remove `ADMIN_*`/`USER_*` from the local `.env`). **Next: T5** (migration: admin username prefix checks).
+- [ ] **Spec 003 security fixes** — issue #3, one spec (security + session handling, decided 2026-12-01). `spec.md`, `plan.md` and `tasks.md` (T1-T14) done 2026-12-01. T1-T4 done (T4: remove `ADMIN_*`/`USER_*` from the local `.env`). **ADR 0004 (2026-12-03): one `users` table with `is_admin`, `admins` dropped, no `admin_` prefix**; spec/plan/tasks updated. **Next: T5** (migration "merge admins into users"; discard the old prefix work in `app/models.py` and `tests/test_db.py`).
   - G10 (constitution section 5), lines as of `2fcc8b3`: `"soyadmin"` bypass `app/main.py:131`; `verify_exp: False` at `:136`, `:165`, `:274`, `:372`; JWT payload printed `:137`, token expiry printed `:106`; admin credentials as query params in `/register` `:473`.
   - `SECRET_KEY` from `subprocess.run(["openssl", ...])` at import time (`:30`): breaks test collection without `openssl`; read it from the environment.
   - Session handling: today `Depends(get_db)` (`:473`, `:495`, `:615`, `:647`), `next(get_db())` by hand (`:142`, `:593`, `finally` never runs), `SessionLocal()` with no `try/finally` (`:63`, `:265`, `:363`). Rule: `Depends(get_db)` in endpoints, `with SessionLocal() as db:` outside a request. Bug: `db.close()` (`:70`) inside the `if` in `lifespan`, `db` used afterwards. Background: `docs/architecture.md` section 7.
