@@ -3,7 +3,7 @@
 - **Status:** Approved 2026-12-01 (every question in section 7 answered). Next: implementation (`tasks.md`)
 - **Phase:** 3
 - **Issue / branch:** #3 · `003-security-fixes` (the PR closes #3)
-- **Last updated:** 2026-12-03 (ADR 0004: one users table with `is_admin`; Q10, AC-3.4, AC-7.3, AC-7.4, G14 rewritten. Q13: no `role` claim in tokens. T8: AC-3.5 added, real-time session owner checked by username)
+- **Last updated:** 2026-12-03 (ADR 0004: one users table with `is_admin`; Q10, AC-3.4, AC-7.3, AC-7.4, G14 rewritten. Q13: no `role` claim in tokens. T8: AC-3.5 added, real-time session owner checked by username. T9: AC-5.1 verified)
 - **Related:** `docs/decisions/0004-one-users-table-with-is-admin.md`, `specs/constitution.md` (section 5 Secrets, Credentials, Tokens; section 3 testing), `specs/002-postgres-pgvector/spec.md` (gap G10), `docs/architecture.md` section 7 (engine and sessions)
 
 > New work, not retroactive: sections 3 and 6 describe the code **as it is now** (line numbers as of `2fcc8b3`),
@@ -160,7 +160,7 @@ Three patterns today:
 | AC-3.5 | `TestSessionOwner`: owner closes → 200; another user closes or broadcasts → 403; unknown session id → 404 | Yes (2026-12-03, T8) |
 | AC-3.4 | New test: login of an `is_admin` user → token without a `role` claim; admin endpoint with it in the header → allowed | No: no admin login |
 | AC-4.1 | New test with `capsys`/`caplog`: the token string and `username` payload don't appear | No: `:106`, `:137` |
-| AC-5.1 | New test: call endpoints (including one that fails), then `get_engine().pool.checkedout() == 0` | Unknown |
+| AC-5.1 | `TestDbSessions` in `tests/test_auth.py`: requests that succeed and fail with the real `get_db`, then `pg_engine.pool.checkedout() == 0`; word detection in `/upload` and `/broadcast` writes through the request's session | Yes (2026-12-04, T9) |
 | AC-5.2 | New test: run `lifespan` on the `pg_engine` DB with IWords rows: no new `user`/`admin` rows, cache filled, `checkedout() == 0` | No: seeding at `:65-76` |
 | AC-6.2 | New test: monkeypatch `whisper.load_model` to raise, import `app.main` → no error; run `lifespan` with a fake loader → called once, worker thread alive, and stopped after shutdown | No: model loaded at `:43`, thread started at `:431-432` |
 | AC-7.1 | New parametrized test over the six endpoints: no token → 401, user token → 403 (`/hoststatus` is rejected before it touches the GPU) | No: any user passes |

@@ -154,9 +154,7 @@ async def cerrar_RTsession(RTsession_id, user: User = Depends(require_user)):
 
 
 @app.put("/broadcast")
-async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user)):
-
-    username = user.username   # used below by the word-detection loop, which has its own sessions (T9)
+async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
 
     check_session_owner(RTsession_id, user)
 
@@ -205,31 +203,26 @@ async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetecti
                 palabras_cache = IWORDS_CACHE
 
         for segment in out:
-            db = SessionLocal()
-
             for palabra in palabras_cache:
                 if palabra in segment["text"].lower():
                     if palabra not in palabras_detectadas:
                         palabras_detectadas.append(palabra)
 
                     palabra_db = db.query(IWord).filter_by(word=palabra).first()
-                    if palabra_db:
-                        user_db = db.query(User).filter_by(username=username).first()
-                        if user_db:
-                            # registrar log
-                            log = WordDetectionLog(
-                                word=palabra_db.word,
-                                detectedAt=datetime.now(),
-                                detectedBy=user_db.username,
-                                transcriptionType="broadcast:" + RTsession_id
-                            )
-                            db.add(log)
-                            palabra_db.lastDetectedAt = datetime.now()
-                            palabra_db.lastDetectedBy = user_db.username
-                            palabra_db.transcriptionType = "broadcast:" + RTsession_id
+                    if palabra_db:   # user: the request's user, loaded by require_user
+                        # registrar log
+                        log = WordDetectionLog(
+                            word=palabra_db.word,
+                            detectedAt=datetime.now(),
+                            detectedBy=user.username,
+                            transcriptionType="broadcast:" + RTsession_id
+                        )
+                        db.add(log)
+                        palabra_db.lastDetectedAt = datetime.now()
+                        palabra_db.lastDetectedBy = user.username
+                        palabra_db.transcriptionType = "broadcast:" + RTsession_id
 
-            db.commit()
-            db.close()
+        db.commit()   # one commit for the whole loop; get_db closes the session
         return {"session": RTsession_id,"transcripcion": out, "aviso_terminos_detectados": palabras_detectadas}
 
 
@@ -247,9 +240,7 @@ async def save_temp_audio(audio_bytes,DIR):
 
 
 @app.put("/upload")
-async def upload_archivo(uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user)):
-
-    username = user.username   # used below by the word-detection loop, which has its own sessions (T9)
+async def upload_archivo(uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
 
     if not uploaded_file.filename.lower().endswith(".wav"):
         raise HTTPException(status_code=400, detail="Solo se permiten archivos .wav")
@@ -302,29 +293,24 @@ async def upload_archivo(uploaded_file: UploadFile, iWordDetection: bool, user: 
                 palabras_cache = IWORDS_CACHE
 
         for segment in out:
-            db = SessionLocal()
-
             for palabra in palabras_cache:
                 if palabra in segment["text"].lower():
                     if palabra not in palabras_detectadas:
                         palabras_detectadas.append(palabra)
 
                     palabra_db = db.query(IWord).filter_by(word=palabra).first()
-                    if palabra_db:
-                        user_db = db.query(User).filter_by(username=username).first()
-                        if user_db:
-                            # registrar log
-                            log = WordDetectionLog(
-                                word=palabra_db.word,
-                                detectedAt=datetime.now(),
-                                detectedBy=user_db.username
-                            )
-                            db.add(log)
-                            palabra_db.lastDetectedAt = datetime.now()
-                            palabra_db.lastDetectedBy = user_db.username
+                    if palabra_db:   # user: the request's user, loaded by require_user
+                        # registrar log
+                        log = WordDetectionLog(
+                            word=palabra_db.word,
+                            detectedAt=datetime.now(),
+                            detectedBy=user.username
+                        )
+                        db.add(log)
+                        palabra_db.lastDetectedAt = datetime.now()
+                        palabra_db.lastDetectedBy = user.username
 
-            db.commit()
-            db.close()
+        db.commit()   # one commit for the whole loop; get_db closes the session
         return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "transcription": out, "aviso_terminos_detectados": palabras_detectadas}
 
     return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "transcription": out}
@@ -409,7 +395,7 @@ async def generar_transcripcion(nombre,input_dir):
 @app.post("/register")
 async def register(adminuname: str,adminpswd: str,name: str, password: str, db: Session = Depends(get_db)):
 
-    await comprueboadmin(adminuname,adminpswd)
+    await comprueboadmin(adminuname,adminpswd,db)
 
     existing = db.query(User).filter_by(username = name).first()
 
@@ -518,33 +504,29 @@ async def requestAppStatistics(user: User = Depends(require_user)):
         "Tiempo total transcribiendo": str(timedelta(seconds=int(TIME_SPENT_TRANSCRIPTING.total_seconds())))
     }
 
-async def comprueboadmin(adminUname: str, adminpswd: str):
-    # Obtener db manualmente
-            db_generator = get_db()
-            db: Session = next(db_generator)
-            try:
-                existing = db.query(User).filter_by(username = adminUname, is_admin = True).first()
+async def comprueboadmin(adminUname: str, adminpswd: str, db: Session):
+    # db is the caller's request session (Depends(get_db)), which closes it (spec 003 AC-5.1).
+    # Removed in T13, when require_admin replaces these query-parameter credentials.
+    existing = db.query(User).filter_by(username = adminUname, is_admin = True).first()
 
-                if not existing:
-                    raise HTTPException(
-                        status_code=404,
-                        detail="Admin not found"
-                    )
+    if not existing:
+        raise HTTPException(
+            status_code=404,
+            detail="Admin not found"
+        )
 
-                pw = existing.password
+    pw = existing.password
 
-                if not verify_password(adminpswd,pw):
-                    raise HTTPException(
-                        status_code=401,
-                        detail="Password error"
-                    )
-            finally:
-                db.close()  # Siempre cerrar la sesión
+    if not verify_password(adminpswd,pw):
+        raise HTTPException(
+            status_code=401,
+            detail="Password error"
+        )
 
 @app.post("/addIWordsCsv")
 async def addIWords(uploaded_file: UploadFile, adminUname: str, adminpswd: str, db: Session = Depends(get_db)):
 
-    await comprueboadmin(adminUname,adminpswd)
+    await comprueboadmin(adminUname,adminpswd,db)
 
     if not uploaded_file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="csv file required")
@@ -564,7 +546,6 @@ async def addIWords(uploaded_file: UploadFile, adminUname: str, adminpswd: str, 
                 db.add(new_iword)
                 added.append(iword)
     db.commit()
-    db.close()
 
     load_iwords(db)
 
@@ -576,13 +557,12 @@ async def addIWords(uploaded_file: UploadFile, adminUname: str, adminpswd: str, 
 @app.post("/deleteIWordsCsv")
 async def deleteIWords(deleteAll: int,uploaded_file: UploadFile, adminUname: str, adminpswd: str, db: Session = Depends(get_db)):
 
-    await comprueboadmin(adminUname,adminpswd)
+    await comprueboadmin(adminUname,adminpswd,db)
 
     if deleteAll == 1:
 
         db.query(IWord).delete()
         db.commit()
-        db.close()
         load_iwords(db)
 
         is_empty = db.query(IWord).count() == 0
@@ -609,7 +589,6 @@ async def deleteIWords(deleteAll: int,uploaded_file: UploadFile, adminUname: str
                     db.delete(existing)
                     deleted.append(iword)
         db.commit()
-        db.close()
 
         load_iwords(db)
         if deleted == []:

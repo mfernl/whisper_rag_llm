@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/003-security-fixes/spec.md` · **Plan:** `specs/003-security-fixes/plan.md`
 - **Issue:** #3 · **Branch:** `003-security-fixes` (the pull request says `Closes #3`)
-- **Last updated:** 2026-12-03 (ADR 0004: T5, T6, T10, T13 rewritten for one users table with `is_admin`. Spec Q13: no `role` claim, T7 and T13. T8 done, AC-3.5 added)
+- **Last updated:** 2026-12-03 (ADR 0004: T5, T6, T10, T13 rewritten for one users table with `is_admin`. Spec Q13: no `role` claim, T7 and T13. T8 done, AC-3.5 added). 2026-12-04: T9 done)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green), every test has a docstring `Spec 003 AC-x.y: ...`, and each task names the gaps (G) and criteria (AC) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -rs tests\test_auth.py tests\test_db.py`.
@@ -120,6 +120,7 @@
   - IWords endpoints: delete the `db.close()` calls that come before more use of `db`.
 - **Done when:** the test passes; `findstr /n "SessionLocal()" app\main.py` only matches inside `lifespan`.
 - **Commit:** `refactor(app): use one database session per request`
+- **Done 2026-12-04.** `test_auth.py` + `test_db.py` + `test_app_startup.py`: 68 passed; `test_fastapi.py` collects 25 tests. New `TestDbSessions`: word detection in `/upload` and `/broadcast` writes its log through the request's session (red first: no log row, because the endpoints opened their own `SessionLocal()` and couldn't see the test's uncommitted IWord), and `test_requests_return_connections_to_pool` runs successful and failing requests with the real `get_db`, then `checkedout() == 0`. That last test already passed before the fix: the old loops closed their sessions, except when an exception stopped the loop half-way. The loops use the user from `require_user` (same session, Depends caches `get_db` per request) instead of querying it again. `comprueboadmin()` takes the request's `db` instead of `next(get_db())` (deleted in T13). `grep -n "SessionLocal()" app/main.py` matches only `lifespan`.
 
 ## Block D: refresh tokens
 
