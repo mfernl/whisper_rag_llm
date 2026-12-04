@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/003-security-fixes/spec.md` · **Plan:** `specs/003-security-fixes/plan.md`
 - **Issue:** #3 · **Branch:** `003-security-fixes` (the pull request says `Closes #3`)
-- **Last updated:** 2026-12-03 (ADR 0004: T5, T6, T10, T13 rewritten for one users table with `is_admin`. Spec Q13: no `role` claim, T7 and T13. T8 done, AC-3.5 added). 2026-12-04: T9 done)
+- **Last updated:** 2026-12-03 (ADR 0004: T5, T6, T10, T13 rewritten for one users table with `is_admin`. Spec Q13: no `role` claim, T7 and T13. T8 done, AC-3.5 added). 2026-12-04: T9 and T10 done)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green), every test has a docstring `Spec 003 AC-x.y: ...`, and each task names the gaps (G) and criteria (AC) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -rs tests\test_auth.py tests\test_db.py`.
@@ -131,6 +131,7 @@
   - Model as in plan section 2.3 (columns, FK); autogenerate; review the migration by hand.
   - Spec 001 gets the new table and criteria (constitution section 3: a task that changes another spec's behaviour updates it).
 - **Done when:** new tests pass; `test_check_alembic` and `test_alembic_downgrade` pass; `alembic current` on the dev DB = `alembic heads`.
+- **Done 2026-12-04.** `test_db.py` + `test_auth.py` + `test_app_startup.py`: 70 passed. Migration `d822794a82e7`; dev DB `alembic current` = `d822794a82e7 (head)`. New tests `test_refresh_token_without_user` (SQLSTATE `23502`) and `test_deleting_user_deletes_refresh_tokens`; spec 001 gets entity 3.4 and R4 (AC-4.1, AC-4.2). Found on the way: the first migration had `user_id` as `String` against `users.id` `Integer` (`DatatypeMismatch`), and a `relationship()` to `User` made the ORM set `user_id` to NULL before the delete (`NotNullViolation`), so the model has no `relationship()` and PostgreSQL's `ON DELETE CASCADE` deletes the tokens. `created_at` defaults to `time_now()` (aware UTC); `default=` takes the function, not `datetime.now()`, which would be evaluated once at import.
 - **Commit:** `feat(db): add the refresh_token table`
 
 ### T11. Login returns a refresh token; `POST /refresh` rotates it
