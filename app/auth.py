@@ -8,7 +8,8 @@ Three steps, kept apart on purpose:
   so a token for a deleted user is refused (AC-1.6). Its session comes from Depends(get_db),
   so it is closed after the request and tests can override it.
 - Refresh tokens (plan section 2.3) are not JWTs: random strings stored as SHA-256 hashes in
-  refresh_token, one family per login (create_refresh_token, check_refresh_token).
+  refresh_token, one family per login (create_refresh_token, check_refresh_token, check_logout,
+  revoke_family).
 - require_user() is what endpoints depend on. It only answers "who are you" for now; it is
   the one place to add rules for every user endpoint later. require_admin() (T13) sits next
   to it and adds the is_admin check.
@@ -77,7 +78,6 @@ def get_current_principal(token: str = Depends(oauth2_scheme), db: Session = Dep
         raise unauthorized()
     return user
 
-
 async def require_user(current_user: User = Depends(get_current_principal)) -> User:
     """Dependency for user endpoints (plan section 2.5): receives the user that
     get_current_principal returned (FastAPI resolves token and db for it) and passes it on.
@@ -125,11 +125,30 @@ def check_refresh_token(rtoken: str, db: Session) -> RefreshToken:
         raise unauthorized()
 
     if refresh_token.revoked_at is not None:
-        db.query(RefreshToken).filter(
-            RefreshToken.family_id == refresh_token.family_id,
-            RefreshToken.revoked_at.is_(None),
-        ).update({RefreshToken.revoked_at: now}, synchronize_session=False)
-        db.commit()
+        revoke_family(db, refresh_token.family_id)
         raise unauthorized()
 
     return refresh_token
+
+def check_logout(rtoken: str, db: Session, user: User) -> RefreshToken:
+    """Returns the row of a refresh token the logged-in user owns, or the same 401 for an
+    unknown token and another user's token, so the answer doesn't reveal that a token
+    exists (AC-1.5). Expired and revoked tokens are accepted: the client wants that
+    session ended, and logging out of it again does no harm."""
+    refresh_token = db.query(RefreshToken).filter_by(token_hash=hash_rtoken(rtoken)).first()
+    if refresh_token is None or refresh_token.user_id != user.id:
+        raise unauthorized()
+    return refresh_token
+
+
+def revoke_family(db: Session, family_id: str) -> None:
+    """Revokes every still-active refresh token of one login and commits (RFC 9700
+    section 4.14.2). It commits by itself so the revocation is saved even when the caller
+    raises a 401 right after; callers must not need a second commit. Rows already revoked
+    keep their first revoked_at; other logins of the same user are untouched."""
+    now = datetime.now(timezone.utc)
+    db.query(RefreshToken).filter(
+        RefreshToken.family_id == family_id,
+        RefreshToken.revoked_at.is_(None),
+    ).update({RefreshToken.revoked_at: now}, synchronize_session=False)
+    db.commit()

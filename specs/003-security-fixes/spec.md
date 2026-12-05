@@ -80,7 +80,7 @@ Three patterns today:
 - **AC-1.2** IF a request carries an expired token, THEN THE SYSTEM SHALL reject it with 401.
 - **AC-1.3** IF a request carries a token with an invalid signature or that is not a valid JWT, THEN THE SYSTEM SHALL reject it with 401.
 - **AC-1.4** IF a request carries the string `soyadmin` (or any other non-JWT value) as its token, THEN THE SYSTEM SHALL reject it with 401.
-- **AC-1.5** WHEN a client calls `/logout`, THE SYSTEM SHALL revoke its refresh token in the database, so it can't be used again, even after a restart ([RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)). The access token is not revoked: it keeps working until its `exp` (at most 30 minutes), as in common practice; the client discards it.
+- **AC-1.5** WHEN a client calls `/logout`, THE SYSTEM SHALL revoke its refresh token in the database, so it can't be used again, even after a restart ([RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)). The access token is not revoked: it keeps working until its `exp` (at most 30 minutes), as in common practice; the client discards it. `/logout` takes the refresh token in a JSON body and also needs the access token; it revokes the whole family of that refresh token (the login), so a token a thief got by rotating first stops working too (AC-1.10). An unknown token or another user's token gets the same 401; an expired or already revoked one gets 200, because that session is already over (Q14).
 - **AC-1.6** IF a request carries a valid token for a user that no longer exists, THEN THE SYSTEM SHALL reject it with 401.
 - **AC-1.7** WHEN a client sends a valid refresh token to `POST /refresh`, THE SYSTEM SHALL return a new access token (30 minutes) and a new refresh token with the **same** 24-hour expiry as the old one, and SHALL invalidate the old refresh token (rotation, [RFC 9700 section 4.14](https://www.rfc-editor.org/rfc/rfc9700#section-4.14); idle and absolute timeouts, [OWASP Session Management, Session Expiration](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-expiration)).
 - **AC-1.8** IF a refresh token is expired (24 hours after login, however often it was rotated), revoked, or unknown, THEN THE SYSTEM SHALL reject the refresh with 401, and the user SHALL log in again.
@@ -140,18 +140,18 @@ Three patterns today:
 
 | Criterion | How it is checked (test or command) | Passes today? |
 |---|---|---|
-| AC-1.1 | New test: log in (user and admin), decode the access token without verifying: `exp` is an `int` 30 min ahead; a refresh token is returned | No: `exp` is an ISO string, no refresh token |
+| AC-1.1 | `test_access_token_exp_is_numeric_30_min`, `test_login_returns_refresh_token` (refresh token row expires 24 h after login); admin login in T13 | User: yes (2026-12-05, T8 + T11); admin: not yet (T13) |
 | AC-1.2 | `test_expired_token_rejected` (decode) and `test_expired_token_rejected_by_endpoint` (header) in `tests/test_auth.py` | Yes (2026-12-03, T8) |
 | AC-1.3 | New test: token signed with another key → 401; random string → 401 | Not tested |
 | AC-1.4 | New test: `soyadmin` → 401 (replaces the uses of `soyadmin` in `test_close_session_wrongtoken` and the spec 004 tests) | No: bypass at `:131` |
-| AC-1.5 | `test_token_revocado` (rewritten): after `/logout`, `/refresh` with the refresh token → 401 and its row is marked revoked in the DB; a new app instance (restart) still refuses it | No: no refresh tokens |
+| AC-1.5 | `TestLogout` in `tests/test_auth.py`: logout revokes the row and `/refresh` → 401 (a DB row survives a restart, so no separate restart test); access token still works; unknown or other user's token → 401, nothing changed; expired → 200; already revoked → 200 and the family is revoked; no access token → 401 | Yes (2026-12-05, T12) |
 | AC-1.6 | `test_token_for_unknown_user_rejected`, control `test_token_for_existing_user_accepted` | Yes (2026-12-03, T8; header) |
-| AC-1.7 | New test: log in, `/refresh`: new access token works, new refresh token has the same expiry, old refresh token → 401 | No: no `/refresh` |
-| AC-1.8 | New tests: expired refresh token (expiry set in the past), revoked one, made-up one → 401 | No |
+| AC-1.7 | `test_refresh_rotates`: new access token works, new refresh token has the same expiry and family, old one revoked | Yes (2026-12-05, T11) |
+| AC-1.8 | `test_bad_refresh_token_rejected` [expired, revoked, unknown] → 401 | Yes (2026-12-05, T11) |
 | AC-1.9 | `test_login_failures_look_the_same` (both 401, same body); `test_unknown_user_still_checks_a_password` (dummy hash) | Yes (2026-12-03, T8) |
-| AC-1.10 | New test: rotate once, reuse the old refresh token → 401, and the new one from the same login → 401 too | No |
-| AC-1.11 | New test: after login, the stored value in the refresh-token table is not equal to the token returned | No |
-| AC-1.12 | New tests: refresh token on a protected endpoint → 401; access token on `/refresh` → 401 | No |
+| AC-1.10 | `test_reuse_revokes_family`, `test_reuse_keeps_other_logins`; at logout `test_logout_already_revoked_revokes_family` | Yes (2026-12-05, T11, T12) |
+| AC-1.11 | `test_only_hash_is_stored` | Yes (2026-12-05, T11) |
+| AC-1.12 | `test_refresh_token_on_endpoint_rejected`, `test_access_token_on_refresh_rejected` | Yes (2026-12-05, T11) |
 | AC-2.1 | `test_missing_secret_key`, `test_short_secret_key`, `test_secret_key_from_env` in `tests/test_auth.py`; `lifespan` calls `get_secret_key()`. Manual: `docker compose run --rm --no-deps -e SECRET_KEY= server_fastAPI uvicorn app.main:app` | Yes (2026-12-01, T2): tests pass; the container stops with `RuntimeError: [ERR]: JWT signing key (SECRET_KEY) not found` and `Application startup failed` |
 | AC-2.2 | New test: issue a token, rebuild the app with the same key, token accepted | No: new key per start |
 | AC-2.3 | `test_import_runs_no_commands`: `subprocess.run` replaced by a failing function, `app.main` imported again | Yes (2026-12-01, T2). Before the fix it failed with `ran a command at import: (['openssl', 'rand', '-hex', '32'],)` |
@@ -217,3 +217,4 @@ Three patterns today:
 - **Q11. Fix the shared bcrypt salt (G13) here?** **Answered 2026-12-01:** yes, R8.
 - **Q12. Move the Whisper model load into `lifespan` here, or in `004-ci`?** **Answered 2026-12-01:** here (AC-6.2), so the API tests don't load the model.
 - **Q13. Do access tokens carry a `role` claim?** **Answered 2026-12-03:** no. Admin endpoints read `is_admin` from the database (plan section 2.5), so the server never uses the claim, and no client in this project reads it (YAGNI, [Fowler, Yagni](https://martinfowler.com/bliki/Yagni.html)). It would also go stale for up to 30 minutes after the flag changes. If a client ever needs it, the `/login` response or a `GET /me` endpoint can return `is_admin`.
+- **Q14. What does `/logout` do with a bad, expired or already revoked refresh token?** **Answered 2026-12-05:** an unknown token or another user's token → 401, the same answer, so it doesn't reveal that a token exists; an expired token → 200, the session is already over; an already revoked token → 200 and the whole family is revoked, because a revoked token showing up again may mean a thief rotated it first ([RFC 9700 section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)). `/logout` keeps `require_user` and checks the owner. This doesn't stop a thief, who can already call `/refresh` with the token (a refresh token is a bearer token, [RFC 6750 section 1.2](https://www.rfc-editor.org/rfc/rfc6750#section-1.2)); it keeps an endpoint that knows the caller from changing another user's data.

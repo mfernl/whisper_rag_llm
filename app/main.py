@@ -23,7 +23,8 @@ from app.security import hash_password, verify_password
 import csv
 from contextlib import asynccontextmanager
 import threading
-from app.auth import check_refresh_token, create_access_token, create_refresh_token, require_user
+from app.auth import (check_logout, check_refresh_token, create_access_token, create_refresh_token,
+                      require_user, revoke_family)
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
@@ -476,12 +477,20 @@ def refresh(refresh_token: str = Body(..., embed=True), db: Session = Depends(ge
     }
 
 @app.post("/logout")
-async def logout(user: User = Depends(require_user)):
-
+def logout(user: User = Depends(require_user), refresh_token: str = Body(..., embed=True),
+           db: Session = Depends(get_db)):
+    """Ends the user's login (spec 003 AC-1.5): revokes every refresh token of its family,
+    so the revocation lives in the database and survives a restart. This also covers a
+    thief who rotated the token first: the token the thief got is in the same family
+    (AC-1.10). Needs the access token too (require_user), and only the owner's refresh
+    token is accepted. The access token is not revoked; it runs out within 30 minutes.
+    A plain def, because its queries block."""
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
-    # T12 adds a real logout
-    return {"message": "logout completado"}
+
+    token = check_logout(refresh_token, db, user)
+    revoke_family(db, token.family_id)
+    return {"message": "logout completed"}
 
 @app.get("/appstatus")
 async def requestAppStatus(user: User = Depends(require_user)):

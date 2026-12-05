@@ -540,6 +540,121 @@ class TestRefreshTokens:
 
         assert response.status_code == 401
 
+
+def logout(api_client, refresh_token, access_token=None):
+    """Supports spec 003 AC-1.5: calls /logout with the refresh token in a JSON body, like
+    /refresh, and the access token in the Authorization header: /logout needs both, so only
+    a logged-in user can end a session (require_user)."""
+    headers = bearer(access_token) if access_token else {}
+    return api_client.post("/logout", json={"refresh_token": refresh_token}, headers=headers)
+
+
+def login_tokens(api_client, username="articuno", password="12345"):
+    """Supports spec 003 AC-1.5: logs in and returns (access_token, refresh_token)."""
+    response = login(api_client, username, password)
+    assert response.status_code == 200
+    body = response.json()
+    return body["access_token"], body["refresh_token"]
+
+
+class TestLogout:
+
+    def test_logout_revokes_refresh_token(self, user, api_client, db_session):
+        """
+        Spec 003 AC-1.5: /logout marks the refresh token as revoked in the database, so
+        /refresh refuses it afterwards. Being a database row, the revocation also survives
+        a restart (the old in-memory list didn't), so no separate restart test is needed.
+        """
+        access, ref = login_tokens(api_client)
+
+        response = logout(api_client, ref, access)
+
+        assert response.status_code == 200
+        assert response.json() == {"message": "logout completed"}
+        assert stored_row(db_session, ref).revoked_at is not None
+        assert refresh(api_client, ref).status_code == 401
+
+    def test_access_token_still_works_after_logout(self, user, api_client):
+        """
+        Spec 003 AC-1.5: logout doesn't revoke the access token; it keeps working until its
+        exp (at most 30 minutes). Accepted risk, tested so nobody changes it by accident.
+        """
+        access, ref = login_tokens(api_client)
+        logout(api_client, ref, access)
+
+        response = api_client.get("/appstatus", headers=bearer(access))
+
+        assert response.status_code == 200
+
+    def test_logout_unknown_refresh_token(self, user, api_client):
+        """
+        Spec 003 AC-1.5: a refresh token that doesn't exist gets 401 from /logout.
+        """
+        access, _ = login_tokens(api_client)
+
+        response = logout(api_client, "made-up-token", access)
+
+        assert response.status_code == 401
+
+    def test_logout_already_revoked_revokes_family(self, user, api_client, db_session):
+        """
+        Spec 003 AC-1.5, AC-1.10: logging out with a refresh token that is already revoked
+        (here, by a rotation, as when a thief refreshed first) counts as reuse: the whole
+        family is revoked, so the token the rotation issued stops working too. The client
+        still gets 200 (its session is gone), and the old row keeps its first revoked_at.
+        """
+        access, old = login_tokens(api_client)
+        new = refresh(api_client, old).json()["refresh_token"]   # the thief's token
+        first_revocation = stored_row(db_session, old).revoked_at
+
+        response = logout(api_client, old, access)
+
+        assert response.status_code == 200
+        assert stored_row(db_session, old).revoked_at == first_revocation
+        assert stored_row(db_session, new).revoked_at is not None
+        assert refresh(api_client, new).status_code == 401
+
+    def test_logout_expired_refresh_token(self, user, api_client, db_session):
+        """
+        Spec 003 AC-1.5: logging out with an expired refresh token answers 200: the client
+        wants that session ended, and it already is. /refresh keeps refusing the token.
+        """
+        access, ref = login_tokens(api_client)
+        stored_row(db_session, ref).expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db_session.commit()
+
+        response = logout(api_client, ref, access)
+
+        assert response.status_code == 200
+        assert refresh(api_client, ref).status_code == 401
+
+    def test_logout_needs_access_token(self, user, api_client, db_session):
+        """
+        Spec 003 AC-1.5: /logout without an access token gets 401 and the refresh token
+        stays valid.
+        """
+        _, ref = login_tokens(api_client)
+
+        response = logout(api_client, ref)
+
+        assert response.status_code == 401
+        assert stored_row(db_session, ref).revoked_at is None
+
+    def test_logout_other_users_token_rejected(self, user, other_user, api_client, db_session):
+        """
+        Spec 003 AC-1.5: a user can't revoke another user's refresh token: the answer is the
+        same 401 as for an unknown token, so it doesn't reveal that the token exists, and
+        the token stays valid.
+        """
+        _, articuno_ref = login_tokens(api_client)
+        zapdos_access, _ = login_tokens(api_client, "zapdos", "54321")
+
+        response = logout(api_client, articuno_ref, zapdos_access)
+
+        assert response.status_code == 401
+        assert stored_row(db_session, articuno_ref).revoked_at is None
+
+
 @pytest.fixture
 def other_user(db_session):
     """Supports spec 003 AC-3.5: a second user, "zapdos", to try someone else's session."""
