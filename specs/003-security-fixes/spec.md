@@ -45,6 +45,7 @@ Finally, the API tests in `tests/test_fastapi.py` are all skipped today. They ar
 | Tests that need audio, Whisper or a GPU (`/upload`, `/broadcast`, `/hoststatus`) | `004-ci` |
 | Renaming endpoints and messages from Spanish to English (`/crearRTsession`, error texts) | Not planned; a future clean-up spec if wanted |
 | Running the suite on GitHub Actions | `004-ci` |
+| Forcing a user out: revoke **all** their refresh tokens (every family, every device), for a stolen or disabled account. Not needed when an admin loses `is_admin`: tokens carry no role and `require_admin` reads the flag from the database on every request, so the admin rights end at once and the person stays a normal user (decided 2026-12-05). Deleting a user already removes their tokens (`ON DELETE CASCADE`). | A future spec with a disable-user feature (script or admin endpoint) |
 
 ## 3. Components (current state)
 
@@ -140,7 +141,7 @@ Three patterns today:
 
 | Criterion | How it is checked (test or command) | Passes today? |
 |---|---|---|
-| AC-1.1 | `test_access_token_exp_is_numeric_30_min`, `test_login_returns_refresh_token` (refresh token row expires 24 h after login); admin login in T13 | User: yes (2026-12-05, T8 + T11); admin: not yet (T13) |
+| AC-1.1 | `test_access_token_exp_is_numeric_30_min`, `test_login_returns_refresh_token` (refresh token row expires 24 h after login); admin: `test_admin_logs_in_through_login` | Yes (2026-12-05, T8, T11, T13) |
 | AC-1.2 | `test_expired_token_rejected` (decode) and `test_expired_token_rejected_by_endpoint` (header) in `tests/test_auth.py` | Yes (2026-12-03, T8) |
 | AC-1.3 | New test: token signed with another key → 401; random string → 401 | Not tested |
 | AC-1.4 | New test: `soyadmin` → 401 (replaces the uses of `soyadmin` in `test_close_session_wrongtoken` and the spec 004 tests) | No: bypass at `:131` |
@@ -158,15 +159,15 @@ Three patterns today:
 | AC-3.1, AC-3.2 | `TestBearerHeader` in `tests/test_auth.py`: header → 200; same token as query param only → 401; no or malformed header → 401 with `WWW-Authenticate: Bearer` | Yes (2026-12-03, T8) |
 | AC-3.3 | `TestLogin`: form body → 200 with `access_token` and `token_type`; credentials in the query or empty fields → 422 | Yes (2026-12-03, T8) |
 | AC-3.5 | `TestSessionOwner`: owner closes → 200; another user closes or broadcasts → 403; unknown session id → 404 | Yes (2026-12-03, T8) |
-| AC-3.4 | New test: login of an `is_admin` user → token without a `role` claim; admin endpoint with it in the header → allowed | No: no admin login |
+| AC-3.4 | `test_admin_logs_in_through_login` (claims are only `sub`, `iat`, `exp`; refresh token stored for the admin); `test_admin_endpoint_with_admin_token` (token in the header); `test_register_credentials_not_in_query` (422) | Yes (2026-12-05, T13) |
 | AC-4.1 | New test with `capsys`/`caplog`: the token string and `username` payload don't appear | No: `:106`, `:137` |
 | AC-5.1 | `TestDbSessions` in `tests/test_auth.py`: requests that succeed and fail with the real `get_db`, then `pg_engine.pool.checkedout() == 0`; word detection in `/upload` and `/broadcast` writes through the request's session | Yes (2026-12-04, T9) |
 | AC-5.2 | New test: run `lifespan` on the `pg_engine` DB with IWords rows: no new `user`/`admin` rows, cache filled, `checkedout() == 0` | No: seeding at `:65-76` |
 | AC-6.2 | New test: monkeypatch `whisper.load_model` to raise, import `app.main` → no error; run `lifespan` with a fake loader → called once, worker thread alive, and stopped after shutdown | No: model loaded at `:43`, thread started at `:431-432` |
-| AC-7.1 | New parametrized test over the six endpoints: no token → 401, user token → 403 (`/hoststatus` is rejected before it touches the GPU) | No: any user passes |
-| AC-7.2 | New parametrized test with an admin token (GPU endpoint `/hoststatus` excluded → `004-ci`) | No |
+| AC-7.1 | `test_admin_endpoint_without_token` (401) and `test_admin_endpoint_with_user_token` (403, `/hoststatus` included: the check runs before the GPU) over the six endpoints; `test_admin_flag_removed_takes_effect` (old token, flag removed → 403) | Yes (2026-12-05, T13) |
+| AC-7.2 | `test_admin_endpoint_with_admin_token` over five endpoints (GPU endpoint `/hoststatus` excluded → `004-ci`) | Yes (2026-12-05, T13) |
 | AC-7.3 | New test calling the script's function on the `pg_engine` DB: new user stored with `is_admin` true and a hash that `verify_password` accepts; existing username refused, nothing changed | No: no script |
-| AC-7.4 | New tests: insert a `User` without `is_admin` → stored `False`; `/register` with an extra `is_admin=true` → stored user has `is_admin` false | No: no `is_admin` column |
+| AC-7.4 | `test_user_is_not_admin`, `test_user_is_admin` in `tests/test_db.py` (stored `False` without a value); `test_register_ignores_is_admin` (`/register` body with `is_admin: true` → stored `False`) | Yes (2026-12-05, T6, T13) |
 | AC-7.5 | `test_migration_copies_admins`, `test_migration_refuses_username_clash` in `tests/test_db.py`: downgrade to `e6edc15da35a`, insert rows, upgrade | Yes (2026-12-03, T5) |
 | AC-8.1 | New test: `hash_password("same")` twice → different hashes, both verify; a hash made with a fixed salt still verifies | No: one salt at import (`app/security.py`) |
 | AC-6.1 | `python -m pytest -rs tests\test_fastapi.py`: auth/session tests pass, remaining skips name spec 004/005 | No: all skipped |
@@ -181,7 +182,7 @@ Three patterns today:
 - **G4. Signing key from `openssl` at import time** (`:30`). New key per restart; breaks collection without `openssl`. → R2
   **Resolved 2026-12-01 (T2):** `get_secret_key()` in `app/config.py` reads `SECRET_KEY` lazily; `lifespan` calls it; no command runs at import.
 - **G5. Tokens in query strings, on every protected endpoint.** Breaks section 5 Credentials. → AC-3.1, AC-3.2
-- **G6. Passwords in query strings**: `/login` (`:495`), and the admin's credentials on `/register` (`:473`), `/addIWordsCsv` (`:615`), `/deleteIWordsCsv` (`:647`). Breaks section 5 Credentials. → AC-3.3, AC-3.4
+- **G6. Passwords in query strings**: `/login` (`:495`), and the admin's credentials on `/register` (`:473`), `/addIWordsCsv` (`:615`), `/deleteIWordsCsv` (`:647`). Breaks section 5 Credentials. → AC-3.3, AC-3.4. Found in T13: `/register` also took the **new** user's password as a query parameter; it now reads `username` and `password` from a JSON body.
 - **G7. Three session patterns, two of them unsafe** (section 3.4), plus `db` used after `close()` in `lifespan` and the IWords endpoints. → R5
 - **G8. `revoked_tokens` lives in memory** (`:52`). Today it doesn't matter, because a restart changes the key and kills every token. Once the key is stable (R2), a token revoked by `/logout` becomes valid again after a restart. → Q2, Q8: long-lived refresh tokens are stored and revoked in the database (AC-1.5, AC-1.7-AC-1.11). The in-memory `revoked_tokens` list is removed: access tokens are not revoked and run out within 30 minutes (accepted risk).
 - **G11. Seed admin and user created at startup** (`lifespan`, `:65-76`) from `ADMIN_*`/`USER_*` variables; crashes with an unclear error if `ADMIN_PASSWORD` is missing. → AC-5.2 (seeding removed, Q6). `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `USER_USERNAME`, `USER_PASSWORD` leave the code and `.env`.

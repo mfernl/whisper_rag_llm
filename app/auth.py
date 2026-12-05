@@ -11,8 +11,8 @@ Three steps, kept apart on purpose:
   refresh_token, one family per login (create_refresh_token, check_refresh_token, check_logout,
   revoke_family).
 - require_user() is what endpoints depend on. It only answers "who are you" for now; it is
-  the one place to add rules for every user endpoint later. require_admin() (T13) sits next
-  to it and adds the is_admin check.
+  the one place to add rules for every user endpoint later. require_admin() sits next to
+  it and adds the is_admin check, read from the database on every request.
 """
 import hashlib
 import secrets
@@ -83,6 +83,16 @@ async def require_user(current_user: User = Depends(get_current_principal)) -> U
     get_current_principal returned (FastAPI resolves token and db for it) and passes it on.
     async: it does no blocking work, so FastAPI needn't run it in a thread (get_current_principal
     stays a plain def because its database query blocks)."""
+    return current_user
+
+
+async def require_admin(current_user: User = Depends(get_current_principal)) -> User:
+    """Dependency for the six admin endpoints (plan section 2.5, AC-7.1, AC-7.2): a valid
+    token of a non-admin gets 403 (no token or a bad one already got 401 from
+    get_current_principal). is_admin comes from the user row loaded for this request, not
+    from the token, so removing the flag takes effect on the next request (ADR 0004, Q13)."""
+    if not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Admin privileges required")
     return current_user
 
 def hash_rtoken(tk: str) -> str:

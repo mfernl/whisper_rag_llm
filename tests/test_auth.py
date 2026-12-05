@@ -72,6 +72,19 @@ def bearer(token):
     return {"Authorization": f"Bearer {token}"}
 
 
+# An endpoint any logged-in user may call (require_user), for tests that need a 200 from a
+# normal user's token. /appstatus can't be used since T13: it is admin only (R7).
+USER_ENDPOINT = "/crearRTsession"
+
+
+@pytest.fixture
+def rt_sessions_isolated(monkeypatch):
+    """Supports spec 003 AC-3.1: USER_ENDPOINT creates a real-time session in the global
+    sesiones dict; the test gets an empty dict, and monkeypatch puts the real one back."""
+    import app.main as main
+    monkeypatch.setattr(main, "sesiones", {})
+
+
 class TestSecretKey:
 
     def test_missing_secret_key(self, monkeypatch, no_cached_key):
@@ -267,13 +280,13 @@ class TestAccessTokens:
 
         assert decode_access_token(token)["sub"] == "articuno"
 
-    def test_no_token_or_payload_printed(self, user, api_client, capsys):
+    def test_no_token_or_payload_printed(self, user, api_client, capsys, rt_sessions_isolated):
         """
         Spec 003 AC-4.1: logging in and calling a protected endpoint writes neither the token
         nor its payload to stdout. capsys captures everything printed during the test.
         """
         token = login(api_client).json()["access_token"]
-        api_client.get("/appstatus", headers=bearer(token))
+        assert api_client.get(USER_ENDPOINT, headers=bearer(token)).status_code == 200
 
         printed = capsys.readouterr().out
         assert token not in printed
@@ -282,14 +295,14 @@ class TestAccessTokens:
 
 class TestBearerHeader:
 
-    def test_header_token_accepted(self, user, api_client):
+    def test_header_token_accepted(self, user, api_client, rt_sessions_isolated):
         """
         Spec 003 AC-3.1: a protected endpoint accepts the token from the
         "Authorization: Bearer <token>" header. Control case for the rejections below.
         """
         token = create_access_token(user.username)
 
-        response = api_client.get("/appstatus", headers=bearer(token))
+        response = api_client.get(USER_ENDPOINT, headers=bearer(token))
 
         assert response.status_code == 200
 
@@ -448,7 +461,7 @@ class TestRefreshTokens:
         assert db_session.query(RefreshToken).filter_by(token_hash=token).count() == 0
         assert stored_row(db_session, token) is not None
 
-    def test_refresh_rotates(self, user, api_client, db_session):
+    def test_refresh_rotates(self, user, api_client, db_session, rt_sessions_isolated):
         """
         Spec 003 AC-1.7: /refresh returns a new access token that works and a new refresh
         token with the same expiry as the old one (same login, same family); the old refresh
@@ -462,7 +475,7 @@ class TestRefreshTokens:
         assert response.status_code == 200
         body = response.json()
         assert set(body) == {"access_token", "refresh_token", "token_type"}
-        assert api_client.get("/appstatus", headers=bearer(body["access_token"])).status_code == 200
+        assert api_client.get(USER_ENDPOINT, headers=bearer(body["access_token"])).status_code == 200
 
         new_row = stored_row(db_session, body["refresh_token"])
         assert body["refresh_token"] != old
@@ -574,7 +587,7 @@ class TestLogout:
         assert stored_row(db_session, ref).revoked_at is not None
         assert refresh(api_client, ref).status_code == 401
 
-    def test_access_token_still_works_after_logout(self, user, api_client):
+    def test_access_token_still_works_after_logout(self, user, api_client, rt_sessions_isolated):
         """
         Spec 003 AC-1.5: logout doesn't revoke the access token; it keeps working until its
         exp (at most 30 minutes). Accepted risk, tested so nobody changes it by accident.
@@ -582,7 +595,7 @@ class TestLogout:
         access, ref = login_tokens(api_client)
         logout(api_client, ref, access)
 
-        response = api_client.get("/appstatus", headers=bearer(access))
+        response = api_client.get(USER_ENDPOINT, headers=bearer(access))
 
         assert response.status_code == 200
 
@@ -653,6 +666,142 @@ class TestLogout:
 
         assert response.status_code == 401
         assert stored_row(db_session, articuno_ref).revoked_at is None
+
+
+@pytest.fixture
+def admin(db_session):
+    """Supports spec 003 AC-3.4, AC-7.1, AC-7.2: an admin, "lugia", stored as the
+    create-admin script stores one (a users row with is_admin true, ADR 0004)."""
+    from app.models import User
+
+    lugia = User(username="lugia", password=hash_password("admin123"), is_admin=True)
+    db_session.add(lugia)
+    db_session.commit()
+    return lugia
+
+
+def admin_request(api_client, endpoint, headers):
+    """Supports spec 003 AC-7.1, AC-7.2: calls one of the six admin endpoints with a request
+    it accepts once the caller is allowed in, so a 200 means "allowed" and nothing else."""
+    csv_hola = {"uploaded_file": ("words.csv", b"hola", "text/csv")}
+    requests = {
+        "/register": lambda: api_client.post(
+            "/register", json={"username": "hooh", "password": "secret1"}, headers=headers),
+        "/addIWordsCsv": lambda: api_client.post(
+            "/addIWordsCsv", files=csv_hola, headers=headers),
+        "/deleteIWordsCsv": lambda: api_client.post(
+            "/deleteIWordsCsv", params={"deleteAll": 0}, files=csv_hola, headers=headers),
+        "/appstatus": lambda: api_client.get("/appstatus", headers=headers),
+        "/hoststatus": lambda: api_client.get("/hoststatus", headers=headers),
+        "/appstatistics": lambda: api_client.get("/appstatistics", headers=headers),
+    }
+    return requests[endpoint]()
+
+
+ADMIN_ENDPOINTS = ["/register", "/addIWordsCsv", "/deleteIWordsCsv",
+                   "/appstatus", "/hoststatus", "/appstatistics"]
+
+
+@pytest.fixture
+def iwords_cache_restored(monkeypatch):
+    """Supports spec 003 AC-7.2: the IWords endpoints reload the global IWORDS_CACHE from the
+    test's database; monkeypatch puts the old list back afterwards, so no other test sees it."""
+    import app.main as main
+    monkeypatch.setattr(main, "IWORDS_CACHE", list(main.IWORDS_CACHE))
+
+
+class TestAdminEndpoints:
+
+    def test_admin_logs_in_through_login(self, admin, api_client, db_session):
+        """
+        Spec 003 AC-3.4, AC-1.1 (admin half): an admin logs in through /login like any user
+        and gets an access token with only sub, iat and exp (no role claim, Q13) and a
+        refresh token stored for the admin.
+        """
+        response = login(api_client, "lugia", "admin123")
+
+        assert response.status_code == 200
+        body = response.json()
+        claims = jwt.decode(body["access_token"], config.get_secret_key(), algorithms=["HS256"])
+        assert set(claims) == {"sub", "iat", "exp"}
+        assert claims["sub"] == "lugia"
+        assert stored_row(db_session, body["refresh_token"]).user_id == admin.id
+
+    @pytest.mark.parametrize("endpoint", ADMIN_ENDPOINTS)
+    def test_admin_endpoint_without_token(self, endpoint, api_client):
+        """
+        Spec 003 AC-7.1: an admin endpoint called without a token gets 401.
+        """
+        response = admin_request(api_client, endpoint, headers={})
+
+        assert response.status_code == 401
+
+    @pytest.mark.parametrize("endpoint", ADMIN_ENDPOINTS)
+    def test_admin_endpoint_with_user_token(self, endpoint, user, api_client):
+        """
+        Spec 003 AC-7.1: an admin endpoint called with a valid token of a user who is not an
+        admin gets 403 (/hoststatus too: the check runs before it touches the GPU).
+        """
+        access, _ = login_tokens(api_client)
+
+        response = admin_request(api_client, endpoint, headers=bearer(access))
+
+        assert response.status_code == 403
+
+    @pytest.mark.parametrize("endpoint", [e for e in ADMIN_ENDPOINTS if e != "/hoststatus"])
+    def test_admin_endpoint_with_admin_token(self, endpoint, admin, iword_hola, api_client,
+                                             iwords_cache_restored):
+        """
+        Spec 003 AC-7.2, AC-3.4: an admin endpoint called with an admin's access token in the
+        Authorization header lets the request through. /hoststatus is left out: it reads
+        the GPU, which CI doesn't have (spec 004).
+        """
+        access, _ = login_tokens(api_client, "lugia", "admin123")
+
+        response = admin_request(api_client, endpoint, headers=bearer(access))
+
+        assert response.status_code == 200
+
+    def test_admin_flag_removed_takes_effect(self, admin, api_client, db_session):
+        """
+        Spec 003 AC-7.1, plan section 2.5: require_admin reads is_admin from the database on
+        every request, so an admin whose flag is removed gets 403 with the token issued
+        before, without waiting for it to expire.
+        """
+        access, _ = login_tokens(api_client, "lugia", "admin123")
+        admin.is_admin = False
+        db_session.commit()
+
+        response = api_client.get("/appstatistics", headers=bearer(access))
+
+        assert response.status_code == 403
+
+    def test_register_ignores_is_admin(self, admin, api_client, db_session):
+        """
+        Spec 003 AC-7.4: /register with an extra is_admin=true in the body stores a normal
+        user (no mass assignment, ADR 0004); only the create-admin script makes admins.
+        """
+        from app.models import User
+        access, _ = login_tokens(api_client, "lugia", "admin123")
+
+        response = api_client.post("/register", headers=bearer(access),
+                                   json={"username": "hooh", "password": "secret1", "is_admin": True})
+
+        assert response.status_code == 200
+        assert db_session.query(User).filter_by(username="hooh").one().is_admin is False
+
+    def test_register_credentials_not_in_query(self, admin, api_client):
+        """
+        Spec 003 AC-3.4, constitution section 5 (Credentials): /register reads the new
+        user's username and password from the JSON body; sent as query parameters they are
+        refused with 422 and no user is created.
+        """
+        access, _ = login_tokens(api_client, "lugia", "admin123")
+
+        response = api_client.post("/register", headers=bearer(access),
+                                   params={"name": "hooh", "password": "secret1"})
+
+        assert response.status_code == 422
 
 
 @pytest.fixture

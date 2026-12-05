@@ -1,6 +1,7 @@
 from fastapi import FastAPI, UploadFile, HTTPException, Depends, Body
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 import os
 from pydub import AudioSegment
 import random
@@ -24,7 +25,7 @@ import csv
 from contextlib import asynccontextmanager
 import threading
 from app.auth import (check_logout, check_refresh_token, create_access_token, create_refresh_token,
-                      require_user, revoke_family)
+                      require_admin, require_user, revoke_family)
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
@@ -366,37 +367,19 @@ async def generar_transcripcion(nombre,input_dir):
     result = await asyncio.to_thread(response_queue.get)
     return result
     
-    
 
-
-""" async def generar_transcripcion_RT(nombre,input_dir):
-
-    #with torch.cuda.stream(torch.cuda.Stream()):  Flujo separado
-    print(f"usando model: {LOAD_MODEL}")
-    path_archivo = os.path.join(input_dir,nombre)
-    result = MODEL_TURBO.transcribe(path_archivo,verbose=False,language="es")
-    content_w_timestamps = []
-    for segment in result["segments"]:
-        if es_segmento_valido(segment):     
-            #print(f"\n ################################################## \n {segment} \n ################################################## \n") 
-            content_w_timestamps.append({
-                "start": f"{segment['start']:.2f}",
-                "end": f"{segment['end']:.2f}",
-                "text": segment['text'].strip()
-            })
-        else:
-            content_w_timestamps.append({
-                "start": f"{segment['start']:.2f}",
-                "end": f"{segment['end']:.2f}",
-                "text": "..."
-            })
-    return content_w_timestamps """
-    
+class RegisterRequest(BaseModel):
+    """JSON body of /register. Credentials travel in the body, never in the query string
+    (constitution section 5). There is no is_admin field: Pydantic ignores fields the model
+    doesn't declare, so an is_admin=true sent by a client never reaches User (AC-7.4)."""
+    username: str
+    password: str
 
 @app.post("/register")
-async def register(adminuname: str,adminpswd: str,name: str, password: str, db: Session = Depends(get_db)):
-
-    await comprueboadmin(adminuname,adminpswd,db)
+def register(body: RegisterRequest, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Admin only (spec 003 AC-7.1, AC-7.2): creates a normal user. is_admin is left to the
+    database default, false (AC-7.4); only the create-admin script makes admins."""
+    name, password = body.username, body.password
 
     existing = db.query(User).filter_by(username = name).first()
 
@@ -493,7 +476,7 @@ def logout(user: User = Depends(require_user), refresh_token: str = Body(..., em
     return {"message": "logout completed"}
 
 @app.get("/appstatus")
-async def requestAppStatus(user: User = Depends(require_user)):
+async def requestAppStatus(admin: User = Depends(require_admin)):   # admin only (spec 003 R7)
 
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
@@ -510,7 +493,7 @@ async def requestAppStatus(user: User = Depends(require_user)):
     }
 
 @app.get("/hoststatus")
-async def requestHostStatus(user: User = Depends(require_user)):
+async def requestHostStatus(admin: User = Depends(require_admin)):   # admin only (spec 003 R7)
 
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
@@ -536,7 +519,7 @@ async def requestHostStatus(user: User = Depends(require_user)):
     "Temperatura de la GPU": temperatura}
 
 @app.get("/appstatistics")
-async def requestAppStatistics(user: User = Depends(require_user)):
+async def requestAppStatistics(admin: User = Depends(require_admin)):   # admin only (spec 003 R7)
 
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
@@ -547,29 +530,9 @@ async def requestAppStatistics(user: User = Depends(require_user)):
         "Tiempo total transcribiendo": str(timedelta(seconds=int(TIME_SPENT_TRANSCRIPTING.total_seconds())))
     }
 
-async def comprueboadmin(adminUname: str, adminpswd: str, db: Session):
-    # db is the caller's request session (Depends(get_db)), which closes it (spec 003 AC-5.1).
-    # Removed in T13, when require_admin replaces these query-parameter credentials.
-    existing = db.query(User).filter_by(username = adminUname, is_admin = True).first()
-
-    if not existing:
-        raise HTTPException(
-            status_code=404,
-            detail="Admin not found"
-        )
-
-    pw = existing.password
-
-    if not verify_password(adminpswd,pw):
-        raise HTTPException(
-            status_code=401,
-            detail="Password error"
-        )
-
 @app.post("/addIWordsCsv")
-async def addIWords(uploaded_file: UploadFile, adminUname: str, adminpswd: str, db: Session = Depends(get_db)):
-
-    await comprueboadmin(adminUname,adminpswd,db)
+async def addIWords(uploaded_file: UploadFile, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Admin only (spec 003 AC-7.1, AC-7.2)."""
 
     if not uploaded_file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="csv file required")
@@ -598,9 +561,8 @@ async def addIWords(uploaded_file: UploadFile, adminUname: str, adminpswd: str, 
         return{"add": "csv_file", "status": "success","added words": added}
 
 @app.post("/deleteIWordsCsv")
-async def deleteIWords(deleteAll: int,uploaded_file: UploadFile, adminUname: str, adminpswd: str, db: Session = Depends(get_db)):
-
-    await comprueboadmin(adminUname,adminpswd,db)
+async def deleteIWords(deleteAll: int,uploaded_file: UploadFile, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Admin only (spec 003 AC-7.1, AC-7.2)."""
 
     if deleteAll == 1:
 
