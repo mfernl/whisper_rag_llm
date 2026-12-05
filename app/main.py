@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, HTTPException, Depends
+from fastapi import FastAPI, UploadFile, HTTPException, Depends, Body
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 import os
@@ -23,7 +23,7 @@ from app.security import hash_password, verify_password
 import csv
 from contextlib import asynccontextmanager
 import threading
-from app.auth import create_access_token, require_user
+from app.auth import check_refresh_token, create_access_token, create_refresh_token, require_user
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
@@ -438,8 +438,42 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = 
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    string_rtoken, refresh_token = create_refresh_token(user.id)   # new family, 24 h (AC-1.1)
+    db.add(refresh_token)
+    db.commit()
+
     CONNECTED_CLIENTS += 1
-    return {"access_token": create_access_token(user.username), "token_type": "bearer"}
+    return {
+        "access_token": create_access_token(user.username),
+        "token_type": "bearer",
+        "refresh_token": string_rtoken,
+    }
+
+@app.post("/refresh")
+def refresh(refresh_token: str = Body(..., embed=True), db: Session = Depends(get_db)):
+    """Swaps a valid refresh token for a new access token and a new refresh token
+    (rotation, spec 003 AC-1.7). The token comes in a JSON body {"refresh_token": "..."}
+    (embed=True), not in the Authorization header: the client calls this when its access
+    token has expired, so no access token is needed. A plain def, because its queries
+    block (FastAPI runs it in a thread)."""
+    global QUERIES_RECEIVED
+    QUERIES_RECEIVED += 1
+
+    token = check_refresh_token(refresh_token, db)
+
+    # Revoke the old row and insert the new one in one commit: both happen or neither.
+    # token was loaded by the query, so it is already in the session (no db.add needed).
+    token.revoked_at = datetime.now(timezone.utc)
+    string_rtoken, new_rtoken = create_refresh_token(token.user_id, token.family_id, token.expires_at)
+    db.add(new_rtoken)
+    db.commit()
+
+    user = db.get(User, token.user_id)
+    return {
+        "access_token": create_access_token(user.username),
+        "token_type": "bearer",
+        "refresh_token": string_rtoken,
+    }
 
 @app.post("/logout")
 async def logout(user: User = Depends(require_user)):

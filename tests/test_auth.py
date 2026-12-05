@@ -3,17 +3,21 @@ import io
 import subprocess
 import sys
 
+import hashlib
+
 import bcrypt
 import pytest
 
 import time
 import wave
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from jose import jwt
 
 from app import config
 from app.auth import create_access_token, decode_access_token
+from app.models import RefreshToken
 from app.security import hash_password, verify_password
 
 
@@ -47,6 +51,21 @@ def login(api_client, username="articuno", password="12345"):
     credentials as a form body (data=), never as query parameters (params=)."""
     return api_client.post("/login", data={"username": username, "password": password})
 
+def refresh(api_client, token):
+    """Supports spec 003 AC-1.7: sends a refresh token to /refresh in a JSON body
+    (plan section 2.4), the way a client renews its access token."""
+    return api_client.post("/refresh", json={"refresh_token": token})
+
+
+def sha256(token):
+    """Supports spec 003 AC-1.11: the hash the app is expected to store for a refresh token."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def stored_row(db_session, token):
+    """Supports spec 003 AC-1.7-AC-1.11: the refresh_token row of a raw token, looked up the
+    way the app does it (by hash), or None."""
+    return db_session.query(RefreshToken).filter_by(token_hash=sha256(token)).first()
 
 def bearer(token):
     """Supports spec 003 AC-3.1: the Authorization header of RFC 6750 section 2.1."""
@@ -396,6 +415,130 @@ class TestLogin:
         assert response.status_code == 401
         assert calls == ["12345"]
 
+
+class TestRefreshTokens:
+
+    def test_login_returns_refresh_token(self, user, api_client, db_session):
+        """
+        Spec 003 AC-1.1 (refresh half): /login returns access_token, refresh_token and
+        token_type "bearer", and the refresh token's row expires 24 hours after the login.
+        """
+        before = datetime.now(timezone.utc)
+        response = login(api_client)
+        after = datetime.now(timezone.utc)
+
+        assert response.status_code == 200
+        body = response.json()
+        assert set(body) == {"access_token", "token_type", "refresh_token"}
+        assert body["token_type"] == "bearer"
+
+        row = stored_row(db_session, body["refresh_token"])
+        assert row is not None
+        assert row.user_id == user.id
+        assert row.revoked_at is None
+        assert before + timedelta(hours=24) <= row.expires_at <= after + timedelta(hours=24)
+
+    def test_only_hash_is_stored(self, user, api_client, db_session):
+        """
+        Spec 003 AC-1.11: the database stores the SHA-256 hash of the refresh token,
+        never the token itself, so a leaked table holds no usable tokens.
+        """
+        token = login(api_client).json()["refresh_token"]
+
+        assert db_session.query(RefreshToken).filter_by(token_hash=token).count() == 0
+        assert stored_row(db_session, token) is not None
+
+    def test_refresh_rotates(self, user, api_client, db_session):
+        """
+        Spec 003 AC-1.7: /refresh returns a new access token that works and a new refresh
+        token with the same expiry as the old one (same login, same family); the old refresh
+        token is revoked, so using it again is refused.
+        """
+        old = login(api_client).json()["refresh_token"]
+        old_row = stored_row(db_session, old)
+
+        response = refresh(api_client, old)
+
+        assert response.status_code == 200
+        body = response.json()
+        assert set(body) == {"access_token", "refresh_token", "token_type"}
+        assert api_client.get("/appstatus", headers=bearer(body["access_token"])).status_code == 200
+
+        new_row = stored_row(db_session, body["refresh_token"])
+        assert body["refresh_token"] != old
+        assert new_row.expires_at == old_row.expires_at
+        assert new_row.family_id == old_row.family_id
+        assert old_row.revoked_at is not None
+        assert new_row.revoked_at is None
+
+    @pytest.mark.parametrize("case", ["expired", "revoked", "unknown"])
+    def test_bad_refresh_token_rejected(self, case, user, api_client, db_session):
+        """
+        Spec 003 AC-1.8: an expired, revoked or unknown refresh token gets 401 from /refresh,
+        so the user has to log in again.
+        """
+        token = login(api_client).json()["refresh_token"]
+        row = stored_row(db_session, token)
+        if case == "expired":
+            row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        elif case == "revoked":
+            row.revoked_at = datetime.now(timezone.utc)
+        else:
+            token = "made-up-token"
+        db_session.commit()
+
+        response = refresh(api_client, token)
+
+        assert response.status_code == 401
+
+    def test_reuse_revokes_family(self, user, api_client, db_session):
+        """
+        Spec 003 AC-1.10: reusing a refresh token that was already rotated gets 401 and
+        revokes every token of the same login, so the token issued by the rotation stops
+        working too (RFC 9700 section 4.14.2).
+        """
+        first = login(api_client).json()["refresh_token"]
+        second = refresh(api_client, first).json()["refresh_token"]
+
+        assert refresh(api_client, first).status_code == 401     # reuse
+        assert stored_row(db_session, second).revoked_at is not None
+        assert refresh(api_client, second).status_code == 401
+
+    def test_reuse_keeps_other_logins(self, user, api_client, db_session):
+        """
+        Spec 003 AC-1.10: reuse detection revokes only the family of the reused token; a
+        second login of the same user (another device) keeps its refresh token.
+        """
+        first = login(api_client).json()["refresh_token"]
+        other_device = login(api_client).json()["refresh_token"]
+        refresh(api_client, first)
+
+        refresh(api_client, first)     # reuse
+
+        assert stored_row(db_session, other_device).revoked_at is None
+        assert refresh(api_client, other_device).status_code == 200
+
+    def test_refresh_token_on_endpoint_rejected(self, user, api_client):
+        """
+        Spec 003 AC-1.12: a refresh token sent as a Bearer token to a protected endpoint gets
+        401: it is an opaque string, not a JWT, so it can't pass as an access token.
+        """
+        token = login(api_client).json()["refresh_token"]
+
+        response = api_client.get("/appstatus", headers=bearer(token))
+
+        assert response.status_code == 401
+
+    def test_access_token_on_refresh_rejected(self, user, api_client):
+        """
+        Spec 003 AC-1.12: an access token sent to /refresh gets 401: its hash matches no
+        stored refresh token.
+        """
+        token = login(api_client).json()["access_token"]
+
+        response = refresh(api_client, token)
+
+        assert response.status_code == 401
 
 @pytest.fixture
 def other_user(db_session):

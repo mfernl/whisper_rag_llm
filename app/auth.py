@@ -7,10 +7,15 @@ Three steps, kept apart on purpose:
   "Authorization: Bearer" header (oauth2_scheme), decodes it and loads the user it names,
   so a token for a deleted user is refused (AC-1.6). Its session comes from Depends(get_db),
   so it is closed after the request and tests can override it.
+- Refresh tokens (plan section 2.3) are not JWTs: random strings stored as SHA-256 hashes in
+  refresh_token, one family per login (create_refresh_token, check_refresh_token).
 - require_user() is what endpoints depend on. It only answers "who are you" for now; it is
   the one place to add rules for every user endpoint later. require_admin() (T13) sits next
   to it and adds the is_admin check.
 """
+import hashlib
+import secrets
+import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, HTTPException
@@ -20,9 +25,10 @@ from sqlalchemy.orm import Session
 
 from app.config import get_secret_key
 from app.database import get_db
-from app.models import User
+from app.models import RefreshToken, User
 
 ACCESS_TOKEN_EXPIRE = timedelta(minutes=30)   # spec 003 Q3
+REFRESH_TOKEN_EXPIRE = timedelta(hours=24)    # spec 003 Q8, AC-1.1
 ALGORITHM = "HS256"
 
 # Reads "Authorization: Bearer <token>" (AC-3.1). With no header, or another scheme, it
@@ -78,3 +84,52 @@ async def require_user(current_user: User = Depends(get_current_principal)) -> U
     async: it does no blocking work, so FastAPI needn't run it in a thread (get_current_principal
     stays a plain def because its database query blocks)."""
     return current_user
+
+def hash_rtoken(tk: str) -> str:
+    """SHA-256 hex digest of a refresh token (64 characters, the size of token_hash).
+    Plain SHA-256 is enough: the token is 256 random bits, so a slow hash like bcrypt adds
+    nothing, and the same token always gives the same hash, so its row can be looked up by
+    it (AC-1.11, plan section 2.3)."""
+    return hashlib.sha256(tk.encode()).hexdigest()
+
+
+def create_refresh_token(uid: int, family: str | None = None,
+                         expires: datetime | None = None) -> tuple[str, RefreshToken]:
+    """Returns the raw token (the only time it exists outside the client) and an unsaved
+    row holding its hash; the caller adds the row and commits once. A login passes only
+    uid: new family, expires in 24 h. A rotation also passes the old row's family and
+    expiry, so the 24 h always count from the login (AC-1.7)."""
+    string_rtoken = secrets.token_urlsafe(32)   # 32 random bytes = 256 bits, URL-safe text
+    refresh_token = RefreshToken(
+        token_hash=hash_rtoken(string_rtoken),
+        family_id=family or str(uuid.uuid4()),
+        user_id=uid,
+        expires_at=expires or datetime.now(timezone.utc) + REFRESH_TOKEN_EXPIRE,
+    )
+    return string_rtoken, refresh_token
+
+
+def check_refresh_token(rtoken: str, db: Session) -> RefreshToken:
+    """Returns the row of a usable refresh token, or raises the same 401 for an unknown
+    (or access) token, an expired one and a revoked one (AC-1.8, AC-1.12). A revoked token
+    used again means it may have been stolen: every active token of its login is revoked
+    and committed before the 401, or the error would throw the revocation away (AC-1.10,
+    RFC 9700 section 4.14.2). Expired is checked first: a family shares one expires_at, so
+    an expired family has nothing left to revoke."""
+    refresh_token = db.query(RefreshToken).filter_by(token_hash=hash_rtoken(rtoken)).first()
+    if refresh_token is None:
+        raise unauthorized()
+
+    now = datetime.now(timezone.utc)
+    if now > refresh_token.expires_at:
+        raise unauthorized()
+
+    if refresh_token.revoked_at is not None:
+        db.query(RefreshToken).filter(
+            RefreshToken.family_id == refresh_token.family_id,
+            RefreshToken.revoked_at.is_(None),
+        ).update({RefreshToken.revoked_at: now}, synchronize_session=False)
+        db.commit()
+        raise unauthorized()
+
+    return refresh_token

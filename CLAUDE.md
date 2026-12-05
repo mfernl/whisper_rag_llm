@@ -1,7 +1,7 @@
 # CLAUDE.md — whisper_rag_llm
 
 > Loaded at the start of every session: **how we work** and **where to pick up**. Keep it short; history lives in `specs/*/tasks.md` and git.
-> Last updated: 2026-12-04.
+> Last updated: 2026-12-05.
 
 ## 1. How Claude works in this project
 
@@ -51,7 +51,7 @@ Shared rules: `specs/constitution.md` (v3.4.0). Decisions: `docs/decisions/` (ne
 
 - [x] ADR 0003 keep SQLAlchemy (2026-12-01; supersedes `razonamiento.md`).
 - [ ] Decide what to do with `instrucciones.txt` (git-ignored, out of date).
-- [ ] **Spec 003 security fixes** — issue #3, one spec (security + session handling, decided 2026-12-01). `spec.md`, `plan.md` and `tasks.md` (T1-T14) done 2026-12-01. T1-T4 done (T4: remove `ADMIN_*`/`USER_*` from the local `.env`). **ADR 0004 (2026-12-03): one `users` table with `is_admin`, `admins` dropped, no `admin_` prefix**; spec/plan/tasks updated. T5 done 2026-12-03 (migration `d62e087f970e`, AC-7.5 added). T6 done 2026-12-03. T7 done 2026-12-03 (`app/auth.py`; `get_current_principal(token, db)` pulled forward from T8). T8 done 2026-12-03 (Bearer header, `require_user`, form login, AC-3.5 session owner by username; Swagger "Authorize" check still manual). T9 done 2026-12-04 (one session per request, AC-5.1). T10 done 2026-12-04 (`refresh_token` table, migration `d822794a82e7`, spec 001 R4). **Next: T11** (login returns a refresh token, `POST /refresh` rotates it).
+- [ ] **Spec 003 security fixes** — issue #3, one spec (security + session handling, decided 2026-12-01). `spec.md`, `plan.md` and `tasks.md` (T1-T14) done 2026-12-01. T1-T4 done (T4: remove `ADMIN_*`/`USER_*` from the local `.env`). **ADR 0004 (2026-12-03): one `users` table with `is_admin`, `admins` dropped, no `admin_` prefix**; spec/plan/tasks updated. T5 done 2026-12-03 (migration `d62e087f970e`, AC-7.5 added). T6 done 2026-12-03. T7 done 2026-12-03 (`app/auth.py`; `get_current_principal(token, db)` pulled forward from T8). T8 done 2026-12-03 (Bearer header, `require_user`, form login, AC-3.5 session owner by username; Swagger "Authorize" check still manual). T9 done 2026-12-04 (one session per request, AC-5.1). T10 done 2026-12-04 (`refresh_token` table, migration `d822794a82e7`, spec 001 R4). T11 done 2026-12-05 (`/login` returns a refresh token, `POST /refresh` rotates it, reuse revokes the family). **Next: T12** (`/logout` revokes the refresh token).
   - G10 (constitution section 5), lines as of `2fcc8b3`: `"soyadmin"` bypass `app/main.py:131`; `verify_exp: False` at `:136`, `:165`, `:274`, `:372`; JWT payload printed `:137`, token expiry printed `:106`; admin credentials as query params in `/register` `:473`.
   - `SECRET_KEY` from `subprocess.run(["openssl", ...])` at import time (`:30`): breaks test collection without `openssl`; read it from the environment.
   - Tests in `tests/test_fastapi.py` skipped "spec 003": API tests can't see the `user` fixture's data (use `dependency_overrides[get_db]` or a committing fixture with cleanup); tests without a DB fixture depend on order; no fixtures for `gyarados` and admin `Marco`. Leftovers: `@pytest.mark.asyncio` next to the skips, say *why* in skip reasons, re-check which spec owns the `soyadmin` tests and `test_word_error_rate` (GPU → 004?).
