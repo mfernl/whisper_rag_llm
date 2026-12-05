@@ -30,13 +30,14 @@ from testcontainers.community.postgres import PostgresContainer
 from alembic import command
 from alembic.config import Config
 from app import database
+from app import config as app_config   # "config" is the Alembic Config inside pg_engine
 from sqlalchemy.orm import sessionmaker
 from pathlib import Path
 from docker.errors import DockerException
 import warnings
 from app.models import User, RealTimeSession, BatchTranscription
 from app.security import hash_password
-
+from fastapi.testclient import TestClient
 
 
 # Starts the test database, migrates it and gives the tests an engine pointing at it.
@@ -84,6 +85,11 @@ def pg_engine():
             mp.setenv('POSTGRES_PORT', port)
 
             mp.setattr(database, "_engine", None) # Reset engine to create a new one using the test credentials
+
+            # JWT signing key for the API tests (spec 003 R2). Not a real secret: it only
+            # signs tokens inside this test run. Reset the cache so this value is the one used.
+            mp.setenv('SECRET_KEY', 'test-signing-key-' + '0' * 32)
+            mp.setattr(app_config, "_secret_key", None)
 
             engine = database.get_engine()
 
@@ -150,3 +156,29 @@ def envCred(monkeypatch):
     monkeypatch.setenv('POSTGRES_USERNAME', 'test')
     monkeypatch.setenv('POSTGRES_PASSWORD', 'test')
     monkeypatch.setenv('POSTGRES_DB', 'test')
+
+
+# Gives a test an HTTP client whose endpoints use the test's db_session (spec 003 R6,
+# plan section 2.7), so the API sees the rows the fixtures created and the rollback
+# in db_session throws away whatever the API wrote.
+@pytest.fixture
+def api_client(db_session):
+    # Imported here, not at the top: tests that don't use the API don't need the whole app
+    # (Whisper itself is only loaded by lifespan, which this client never runs).
+    from app.main import app
+    from app.database import get_db
+
+    # Same shape as get_db (a generator), but no close(): db_session owns the session.
+    def override_get_db():
+        yield db_session
+
+    # Key = the original function, value = its replacement (no parentheses on either side).
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        # No "with": lifespan doesn't run, so no seeding on the dev database
+        # and no Whisper load per test.
+        yield TestClient(app)
+    finally:
+        # app is shared by every test: don't leak the override into the next one.
+        app.dependency_overrides = {}
+

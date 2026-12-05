@@ -1,5 +1,7 @@
-from fastapi import FastAPI, UploadFile, HTTPException
+from fastapi import FastAPI, UploadFile, HTTPException, Depends, Body
+from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 import os
 from pydub import AudioSegment
 import random
@@ -10,27 +12,24 @@ import torch
 from datetime import datetime,timedelta, timezone
 import whisper
 import warnings
-from jose import jwt
 import psutil
 import asyncio
 from queue import Queue
 from threading import Thread
-from fastapi import FastAPI, Depends
 from sqlalchemy.orm import Session
 from app.database import get_db, SessionLocal, get_engine
-from app.models import User, Admin, IWord, WordDetectionLog
+from app.config import get_secret_key
+from app.models import User, IWord, WordDetectionLog
 from app.security import hash_password, verify_password
 import csv
 from contextlib import asynccontextmanager
 import threading
-from pydub import AudioSegment
+from app.auth import (check_logout, check_refresh_token, create_access_token, create_refresh_token,
+                      require_admin, require_user, revoke_family)
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
-clave = subprocess.run(["openssl", "rand", "-hex", "32"], capture_output=True)  #cada vez que se inicia el servidor se crea una clave
 LOAD_MODEL = "tiny"
-SECRET_KEY = clave.stdout.decode("utf-8").strip() #stdout es la salida del comando en shell, y strip se usa para quitar el \n final
-TOKEN_EXP_SECS = 86400
 RTSESSION_EXP = 3600
 WHISPER_VERSION = "v20240930"
 CONNECTED_CLIENTS = 0
@@ -39,17 +38,10 @@ FILE_TRANSCRIPTIONS = 0
 TIME_SPENT_TRANSCRIPTING = timedelta()
 
 DEVICE = "cpu"
+WORKER_STOP_TIMEOUT_SECS = 10   # at shutdown, wait this long for a transcription in progress
 
-MODEL = whisper.load_model(LOAD_MODEL, device=DEVICE, download_root= "/user_home/.cache/whisper")
 IWORDS_CACHE = []
 IWORDS_LOCK = threading.Lock()
-
-ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")
-USER_USERNAME = os.getenv("USER_USERNAME")
-USER_PASSWORD = os.getenv("USER_PASSWORD")
-
-revoked_tokens = set()
 
 server_start_time = datetime.now()
 
@@ -57,26 +49,29 @@ sesiones = {}
 
 transcription_queue = Queue() #cola para manejar todas las peticiones
 
-@asynccontextmanager #al iniciar la aplicación se ejecuta hasta yield, y justo antes de cerrar se ejecuta el resto
+def load_whisper_model():
+    """Loads Whisper. Called once, at startup (spec 003 AC-6.2); tests replace it with a fake."""
+    return whisper.load_model(LOAD_MODEL, device=DEVICE, download_root="/user_home/.cache/whisper")
+
+
+# Startup runs up to "yield", shutdown runs after it (spec 003 plan section 2.8).
+# No accounts are created here: admins come from "python -m app.create_admin" (spec 003 Q6).
+@asynccontextmanager
 async def lifespan(app: FastAPI):
-    get_engine()
-    db = SessionLocal()
-    load_iwords(db)
-    existingAdmin = db.query(Admin).filter_by(username = ADMIN_USERNAME).first()
-    if not existingAdmin:
-        new_admin = Admin(username = ADMIN_USERNAME, password = hash_password(ADMIN_PASSWORD))
-        db.add(new_admin)
-        db.commit()
-        db.close()
-    existingUser = db.query(User).filter_by(username = USER_USERNAME).first()
-    if not existingUser:
-        new_user = User(username = USER_USERNAME, password = hash_password(USER_PASSWORD))
-        db.add(new_user)
-        db.commit()
-        db.close()
-    yield
-    db.close()
-    print("Cierre de API completado.")
+    get_engine()      # spec 002 AC-3.1: without POSTGRES_* the app refuses to start
+    get_secret_key()  # spec 003 AC-2.1: without SECRET_KEY the app refuses to start
+    with SessionLocal() as db:   # outside a request: closed when the "with" ends (AC-5.2)
+        load_iwords(db)
+
+    app.state.model = load_whisper_model()
+    app.state.worker = Thread(target=transcription_worker, args=(app.state.model,), daemon=True)
+    app.state.worker.start()
+    try:
+        yield
+    finally:
+        transcription_queue.put(None)   # the worker exits when it reads None
+        app.state.worker.join(timeout=WORKER_STOP_TIMEOUT_SECS)
+        print("Cierre de API completado.")
 
 
 app = FastAPI(docs_url=None, redoc_url=None, lifespan=lifespan)
@@ -99,24 +94,11 @@ app.mount("/docs",StaticFiles(directory=path_swagger,html=True))
 def get_openapi():
     return app.openapi()
 
-def create_token(data: list):
-    data_token = data.copy()
-    expiracion = datetime.now(timezone.utc) + timedelta(seconds=TOKEN_EXP_SECS) #sumarle a la hora actual el timedelta deseado
-    data_token["exp"] = expiracion.isoformat()
-    print(data_token["exp"])
-    token_jwt = jwt.encode(data_token, key=SECRET_KEY, algorithm="HS256")
-    return token_jwt
-
 async def create_idRT(data: list):
     data_token = data.copy()
     l = len(sesiones)
     id = str(random.randint(1,1000000000000)) + "#" + data_token["user"]
     return id
-
-class ExpiredTokenError(Exception):
-    pass
-class InvalidTokenError(Exception):
-    pass
 
 #carpeta donde almacenar el audio RT
 RT_DIR = "./temp_audio_RT"
@@ -126,49 +108,15 @@ os.makedirs(RT_DIR, exist_ok=True)
 TEMP_DIR = "./temp_audio"
 os.makedirs(TEMP_DIR, exist_ok=True)
 
-async def compruebo_token(access_token):
-    try:
-        if access_token != "soyadmin":
-            if access_token in revoked_tokens:
-                raise InvalidTokenError(
-                    "El token ha sido revocado"
-                )
-            user_data = jwt.decode(access_token, key=SECRET_KEY, algorithms=["HS256"], options={"verify_exp": False})
-            print(f"JWT: {user_data}")
-            expiration_date_str = user_data.get("exp")
-            expiration_date = datetime.fromisoformat(expiration_date_str)
-
-            # Obtener db manualmente
-            db_generator = get_db()
-            db: Session = next(db_generator)
-            try:
-                existing = db.query(User).filter_by(username=user_data["username"]).first()
-                if not existing:
-                    raise InvalidTokenError("El usuario no es valido")
-
-                if datetime.now(timezone.utc) > expiration_date:
-                    raise ExpiredTokenError("El token ha expirado")
-            finally:
-                db.close()  # Siempre cerrar la sesión
-
-    except Exception as e:
-        raise HTTPException(
-            status_code=401, detail=str(e)
-        )
-    
-
 @app.get("/crearRTsession")
-async def crear_RTsession(access_token):
+async def crear_RTsession(user: User = Depends(require_user)):
 
-    await compruebo_token(access_token)
-
-    user_data = jwt.decode(access_token, key=SECRET_KEY, algorithms=["HS256"], options={"verify_exp": False})
-    id_RT = await create_idRT({"user": user_data["username"]})
+    id_RT = await create_idRT({"user": user.username})
     expiracion = datetime.now(timezone.utc) + timedelta(seconds=RTSESSION_EXP) #sumarle a la hora actual el timedelta deseado
     exp_iso = expiracion.isoformat()
     if id_RT not in sesiones:
         sesiones[id_RT] = {
-            "user_token": access_token,
+            "username": user.username,   # the owner; checked by check_session_owner()
             "cierre_inactividad": exp_iso,
             "transcription": []
         }
@@ -180,26 +128,24 @@ async def crear_RTsession(access_token):
         )
     
 
-async def compruebo_cred_sesion(access_token, RTsession_id):
-#comprobar el token de sesión 
+def check_session_owner(RTsession_id: str, user: User) -> None:
+    """404 if the real-time session doesn't exist; 403 if it belongs to another user
+    (spec 003 AC-3.5). Compares usernames, not tokens: the endpoint no longer sees the raw
+    token, and a user who logs in again still owns their session."""
     if RTsession_id not in sesiones:
         raise HTTPException(
             status_code=404, detail="No se ha encontrado la sesión"
         )
-    #comprobar que el token de usuario sea el mismo
-    if access_token != sesiones[RTsession_id]["user_token"]:
+    if sesiones[RTsession_id]["username"] != user.username:
         raise HTTPException(
-            status_code=401, detail="No autorizado para operar en este canal"
+            status_code=403, detail="No autorizado para operar en este canal"
         )
 
 
 @app.get("/cerrarRTsession")
-async def cerrar_RTsession(access_token, RTsession_id):
-    
-    await compruebo_token(access_token)
+async def cerrar_RTsession(RTsession_id, user: User = Depends(require_user)):
 
-    #comprobar existencia de sesión así como concordancia del user_token
-    await compruebo_cred_sesion(access_token, RTsession_id)
+    check_session_owner(RTsession_id, user)
 
     full_transcription = ""
     for segment in sesiones[RTsession_id]["transcription"]:
@@ -210,12 +156,9 @@ async def cerrar_RTsession(access_token, RTsession_id):
 
 
 @app.put("/broadcast")
-async def transcript_chunk(access_token, RTsession_id, uploaded_file: UploadFile, iWordDetection: bool):
+async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
 
-    await compruebo_token(access_token)
-
-    #comprobar existencia de sesión así como concordancia del user_token
-    await compruebo_cred_sesion(access_token, RTsession_id)
+    check_session_owner(RTsession_id, user)
 
     if not uploaded_file.filename.lower().endswith(".wav"):
         raise HTTPException(status_code=400, detail="Solo se permiten archivos .wav")
@@ -230,7 +173,7 @@ async def transcript_chunk(access_token, RTsession_id, uploaded_file: UploadFile
         print(f"nueva hora de cierre: {sesiones[RTsession_id]}")
     #segundo caso, se recibe una transmisión cuando la sesión ha estado inactiva por 1h => devolvemos mensaje de que ha cerrado y llamamos a cerrarRTsession
     if datetime.now(timezone.utc) > exp:
-        cerrada = await cerrar_RTsession(access_token,RTsession_id)
+        cerrada = await cerrar_RTsession(RTsession_id, user)   # a direct call: pass user, Depends doesn't run
         return {"Detail": "Sesión cerrada por inactividad", "Session_contents": cerrada}
     #chunk pequeño en teoria
     chunk = await uploaded_file.read()
@@ -262,32 +205,26 @@ async def transcript_chunk(access_token, RTsession_id, uploaded_file: UploadFile
                 palabras_cache = IWORDS_CACHE
 
         for segment in out:
-            db = SessionLocal()
-
             for palabra in palabras_cache:
                 if palabra in segment["text"].lower():
                     if palabra not in palabras_detectadas:
                         palabras_detectadas.append(palabra)
 
                     palabra_db = db.query(IWord).filter_by(word=palabra).first()
-                    if palabra_db:
-                        user_data = jwt.decode(access_token, key=SECRET_KEY, algorithms=["HS256"], options={"verify_exp": False})
-                        user_db = db.query(User).filter_by(username=user_data["username"]).first()
-                        if user_db:
-                            # registrar log
-                            log = WordDetectionLog(
-                                word=palabra_db.word,
-                                detectedAt=datetime.now(),
-                                detectedBy=user_db.username,
-                                transcriptionType="broadcast:" + RTsession_id
-                            )
-                            db.add(log)
-                            palabra_db.lastDetectedAt = datetime.now()
-                            palabra_db.lastDetectedBy = user_db.username
-                            palabra_db.transcriptionType = "broadcast:" + RTsession_id
+                    if palabra_db:   # user: the request's user, loaded by require_user
+                        # registrar log
+                        log = WordDetectionLog(
+                            word=palabra_db.word,
+                            detectedAt=datetime.now(),
+                            detectedBy=user.username,
+                            transcriptionType="broadcast:" + RTsession_id
+                        )
+                        db.add(log)
+                        palabra_db.lastDetectedAt = datetime.now()
+                        palabra_db.lastDetectedBy = user.username
+                        palabra_db.transcriptionType = "broadcast:" + RTsession_id
 
-            db.commit()
-            db.close()
+        db.commit()   # one commit for the whole loop; get_db closes the session
         return {"session": RTsession_id,"transcripcion": out, "aviso_terminos_detectados": palabras_detectadas}
 
 
@@ -305,9 +242,7 @@ async def save_temp_audio(audio_bytes,DIR):
 
 
 @app.put("/upload")
-async def upload_archivo(uploaded_file: UploadFile, access_token: str, iWordDetection: bool):
-
-    await compruebo_token(access_token)
+async def upload_archivo(uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
 
     if not uploaded_file.filename.lower().endswith(".wav"):
         raise HTTPException(status_code=400, detail="Solo se permiten archivos .wav")
@@ -360,30 +295,24 @@ async def upload_archivo(uploaded_file: UploadFile, access_token: str, iWordDete
                 palabras_cache = IWORDS_CACHE
 
         for segment in out:
-            db = SessionLocal()
-
             for palabra in palabras_cache:
                 if palabra in segment["text"].lower():
                     if palabra not in palabras_detectadas:
                         palabras_detectadas.append(palabra)
 
                     palabra_db = db.query(IWord).filter_by(word=palabra).first()
-                    if palabra_db:
-                        user_data = jwt.decode(access_token, key=SECRET_KEY, algorithms=["HS256"], options={"verify_exp": False})
-                        user_db = db.query(User).filter_by(username=user_data["username"]).first()
-                        if user_db:
-                            # registrar log
-                            log = WordDetectionLog(
-                                word=palabra_db.word,
-                                detectedAt=datetime.now(),
-                                detectedBy=user_db.username
-                            )
-                            db.add(log)
-                            palabra_db.lastDetectedAt = datetime.now()
-                            palabra_db.lastDetectedBy = user_db.username
+                    if palabra_db:   # user: the request's user, loaded by require_user
+                        # registrar log
+                        log = WordDetectionLog(
+                            word=palabra_db.word,
+                            detectedAt=datetime.now(),
+                            detectedBy=user.username
+                        )
+                        db.add(log)
+                        palabra_db.lastDetectedAt = datetime.now()
+                        palabra_db.lastDetectedBy = user.username
 
-            db.commit()
-            db.close()
+        db.commit()   # one commit for the whole loop; get_db closes the session
         return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "transcription": out, "aviso_terminos_detectados": palabras_detectadas}
 
     return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "transcription": out}
@@ -427,10 +356,6 @@ def es_segmento_valido(segment):
         0.4 <= segment["compression_ratio"] <= 2.4
     )
 
-#one model for everything
-thread = Thread(target=transcription_worker, args=([MODEL]), daemon=True)
-thread.start()
-
 
 async def generar_transcripcion(nombre,input_dir):
 
@@ -442,37 +367,19 @@ async def generar_transcripcion(nombre,input_dir):
     result = await asyncio.to_thread(response_queue.get)
     return result
     
-    
 
-
-""" async def generar_transcripcion_RT(nombre,input_dir):
-
-    #with torch.cuda.stream(torch.cuda.Stream()):  Flujo separado
-    print(f"usando model: {LOAD_MODEL}")
-    path_archivo = os.path.join(input_dir,nombre)
-    result = MODEL_TURBO.transcribe(path_archivo,verbose=False,language="es")
-    content_w_timestamps = []
-    for segment in result["segments"]:
-        if es_segmento_valido(segment):     
-            #print(f"\n ################################################## \n {segment} \n ################################################## \n") 
-            content_w_timestamps.append({
-                "start": f"{segment['start']:.2f}",
-                "end": f"{segment['end']:.2f}",
-                "text": segment['text'].strip()
-            })
-        else:
-            content_w_timestamps.append({
-                "start": f"{segment['start']:.2f}",
-                "end": f"{segment['end']:.2f}",
-                "text": "..."
-            })
-    return content_w_timestamps """
-    
+class RegisterRequest(BaseModel):
+    """JSON body of /register. Credentials travel in the body, never in the query string
+    (constitution section 5). There is no is_admin field: Pydantic ignores fields the model
+    doesn't declare, so an is_admin=true sent by a client never reaches User (AC-7.4)."""
+    username: str
+    password: str
 
 @app.post("/register")
-async def register(adminuname: str,adminpswd: str,name: str, password: str, db: Session = Depends(get_db)):
-
-    await comprueboadmin(adminuname,adminpswd)
+def register(body: RegisterRequest, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Admin only (spec 003 AC-7.1, AC-7.2): creates a normal user. is_admin is left to the
+    database default, false (AC-7.4); only the create-admin script makes admins."""
+    name, password = body.username, body.password
 
     existing = db.query(User).filter_by(username = name).first()
 
@@ -491,51 +398,89 @@ async def register(adminuname: str,adminpswd: str,name: str, password: str, db: 
     return {"message": "Usuario creado", "id": new_user.id}
 
 
-@app.post("/login")
-async def login(username: str, password: str, db: Session = Depends(get_db)):
+# A valid bcrypt hash that matches no real password, built once at import. /login checks the
+# password against it when the username doesn't exist, so both failures cost one bcrypt
+# check and take about as long (spec 003 AC-1.9, plan section 2.4).
+DUMMY_HASH = hash_password("no user has this password")
 
-    global QUERIES_RECEIVED
+@app.post("/login")
+async def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    """Reads username and password from a form body (spec 003 AC-3.3), the OAuth2 password
+    flow that Swagger's "Authorize" button uses. Unknown user and wrong password get the
+    same 401 (AC-1.9)."""
+    global QUERIES_RECEIVED, CONNECTED_CLIENTS
     QUERIES_RECEIVED += 1
 
-    existing = db.query(User).filter_by(username = username).first()
+    user = db.query(User).filter_by(username=form_data.username).first()
 
-    if not existing:
-        raise HTTPException(
-            status_code=404,
-            detail="User not found"
-        )
-
-    pw = existing.password
-
-    if not verify_password(password,pw):
+    # verify_password always runs, against the dummy hash if there is no such user.
+    password_ok = verify_password(form_data.password, user.password if user else DUMMY_HASH)
+    if user is None or not password_ok:
         raise HTTPException(
             status_code=401,
-            detail="Password error"
+            detail="Incorrect username or password",
+            headers={"WWW-Authenticate": "Bearer"},
         )
-    
-    token = create_token({"username": username})
-    global CONNECTED_CLIENTS
+
+    string_rtoken, refresh_token = create_refresh_token(user.id)   # new family, 24 h (AC-1.1)
+    db.add(refresh_token)
+    db.commit()
+
     CONNECTED_CLIENTS += 1
-    return token
+    return {
+        "access_token": create_access_token(user.username),
+        "token_type": "bearer",
+        "refresh_token": string_rtoken,
+    }
+
+@app.post("/refresh")
+def refresh(refresh_token: str = Body(..., embed=True), db: Session = Depends(get_db)):
+    """Swaps a valid refresh token for a new access token and a new refresh token
+    (rotation, spec 003 AC-1.7). The token comes in a JSON body {"refresh_token": "..."}
+    (embed=True), not in the Authorization header: the client calls this when its access
+    token has expired, so no access token is needed. A plain def, because its queries
+    block (FastAPI runs it in a thread)."""
+    global QUERIES_RECEIVED
+    QUERIES_RECEIVED += 1
+
+    token = check_refresh_token(refresh_token, db)
+
+    # Revoke the old row and insert the new one in one commit: both happen or neither.
+    # token was loaded by the query, so it is already in the session (no db.add needed).
+    token.revoked_at = datetime.now(timezone.utc)
+    string_rtoken, new_rtoken = create_refresh_token(token.user_id, token.family_id, token.expires_at)
+    db.add(new_rtoken)
+    db.commit()
+
+    user = db.get(User, token.user_id)
+    return {
+        "access_token": create_access_token(user.username),
+        "token_type": "bearer",
+        "refresh_token": string_rtoken,
+    }
 
 @app.post("/logout")
-async def logout(access_token):
-
+def logout(user: User = Depends(require_user), refresh_token: str = Body(..., embed=True),
+           db: Session = Depends(get_db)):
+    """Ends the user's login (spec 003 AC-1.5): revokes every refresh token of its family,
+    so the revocation lives in the database and survives a restart. This also covers a
+    thief who rotated the token first: the token the thief got is in the same family
+    (AC-1.10). Needs the access token too (require_user), and only the owner's refresh
+    token is accepted. The access token is not revoked; it runs out within 30 minutes.
+    A plain def, because its queries block."""
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
 
-    await compruebo_token(access_token)
-    
-    revoked_tokens.add(access_token)
-    return {"message": "logout completado"}
+    token = check_logout(refresh_token, db, user)
+    revoke_family(db, token.family_id)
+    return {"message": "logout completed"}
 
 @app.get("/appstatus")
-async def requestAppStatus(access_token):
+async def requestAppStatus(admin: User = Depends(require_admin)):   # admin only (spec 003 R7)
 
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
 
-    await compruebo_token(access_token)
     current_time = datetime.now()
     uptime = current_time - server_start_time
     print(uptime)
@@ -548,12 +493,11 @@ async def requestAppStatus(access_token):
     }
 
 @app.get("/hoststatus")
-async def requestHostStatus(access_token):
+async def requestHostStatus(admin: User = Depends(require_admin)):   # admin only (spec 003 R7)
 
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
 
-    await compruebo_token(access_token)
     cpu = psutil.cpu_percent()
     ram = psutil.virtual_memory().percent
     total_mem = torch.cuda.get_device_properties(0).total_memory  # Total de la GPU
@@ -575,12 +519,10 @@ async def requestHostStatus(access_token):
     "Temperatura de la GPU": temperatura}
 
 @app.get("/appstatistics")
-async def requestAppStatistics(access_token):
+async def requestAppStatistics(admin: User = Depends(require_admin)):   # admin only (spec 003 R7)
 
     global QUERIES_RECEIVED
     QUERIES_RECEIVED += 1
-
-    await compruebo_token(access_token)
 
     return {
         "Total queries recibidas": QUERIES_RECEIVED,
@@ -588,33 +530,9 @@ async def requestAppStatistics(access_token):
         "Tiempo total transcribiendo": str(timedelta(seconds=int(TIME_SPENT_TRANSCRIPTING.total_seconds())))
     }
 
-async def comprueboadmin(adminUname: str, adminpswd: str):
-    # Obtener db manualmente
-            db_generator = get_db()
-            db: Session = next(db_generator)
-            try:
-                existing = db.query(Admin).filter_by(username = adminUname).first()
-
-                if not existing:
-                    raise HTTPException(
-                        status_code=404,
-                        detail="Admin not found"
-                    )
-
-                pw = existing.password
-
-                if not verify_password(adminpswd,pw):
-                    raise HTTPException(
-                        status_code=401,
-                        detail="Password error"
-                    )
-            finally:
-                db.close()  # Siempre cerrar la sesión
-
 @app.post("/addIWordsCsv")
-async def addIWords(uploaded_file: UploadFile, adminUname: str, adminpswd: str, db: Session = Depends(get_db)):
-
-    await comprueboadmin(adminUname,adminpswd)
+async def addIWords(uploaded_file: UploadFile, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Admin only (spec 003 AC-7.1, AC-7.2)."""
 
     if not uploaded_file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="csv file required")
@@ -634,7 +552,6 @@ async def addIWords(uploaded_file: UploadFile, adminUname: str, adminpswd: str, 
                 db.add(new_iword)
                 added.append(iword)
     db.commit()
-    db.close()
 
     load_iwords(db)
 
@@ -644,15 +561,13 @@ async def addIWords(uploaded_file: UploadFile, adminUname: str, adminpswd: str, 
         return{"add": "csv_file", "status": "success","added words": added}
 
 @app.post("/deleteIWordsCsv")
-async def deleteIWords(deleteAll: int,uploaded_file: UploadFile, adminUname: str, adminpswd: str, db: Session = Depends(get_db)):
-
-    await comprueboadmin(adminUname,adminpswd)
+async def deleteIWords(deleteAll: int,uploaded_file: UploadFile, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Admin only (spec 003 AC-7.1, AC-7.2)."""
 
     if deleteAll == 1:
 
         db.query(IWord).delete()
         db.commit()
-        db.close()
         load_iwords(db)
 
         is_empty = db.query(IWord).count() == 0
@@ -679,7 +594,6 @@ async def deleteIWords(deleteAll: int,uploaded_file: UploadFile, adminUname: str
                     db.delete(existing)
                     deleted.append(iword)
         db.commit()
-        db.close()
 
         load_iwords(db)
         if deleted == []:

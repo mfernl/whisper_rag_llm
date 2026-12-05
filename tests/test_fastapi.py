@@ -4,16 +4,16 @@ import asyncio
 import pytest
 from httpx import ASGITransport, AsyncClient
 import torch
-from app.main import create_token, create_idRT, sesiones
+from app.main import create_idRT, sesiones
+from app.auth import create_access_token
 from datetime import datetime, timedelta, timezone
-from app.main import SECRET_KEY
+from app.config import get_secret_key
 from jose import jwt
 from unittest.mock import patch
 import logging
 import statistics
 import os
 from jiwer import wer
-from app.security import hash_password
 
 
 client = TestClient(app)
@@ -21,54 +21,20 @@ client = TestClient(app)
 logger = logging.getLogger(__name__)
 logging.basicConfig(filename='pruebas.log', encoding='utf-8', level=logging.DEBUG)
 
-@pytest.mark.skip(reason="spec 003")
 def test_get_openapi():
+    """
+    Spec 003 AC-6.1: test_fastapi.py is collected and runs without openssl, a GPU or
+    Whisper; /openapi.json answers 200 (the schema Swagger UI reads).
+    """
     response = client.get("/openapi.json")
 
     assert response.status_code == 200
-
-@pytest.mark.skip(reason="spec 003")
-def test_token_revocado(user):
-    login = client.post("/login", params={"username": "articuno", "password": "12345"})
-    token_rev = login.json()
-    assert login.status_code == 200
-
-    logout = client.post("/logout", params={"access_token": token_rev})
-
-    assert logout.json() == {"message": "logout completado"}
-
-    appstatus = client.get("/appstatus", params={"access_token": token_rev})
-
-    assert appstatus.status_code == 401
-    assert appstatus.json() == {"detail": "El token ha sido revocado"}
-
-@pytest.mark.skip(reason="spec 003")
-def test_wrong_user():
-    badusertoken = create_token({"username": "vileplume"})
-
-    appstatus = client.get("/appstatus", params={"access_token": badusertoken})
-
-    assert appstatus.status_code == 401
-    assert appstatus.json() == {"detail": "El usuario no es valido"}
-
-@pytest.mark.skip(reason="spec 003")
-def test_expired_token():
-    data_token = {"username": "articuno"}
-    expiracion = datetime.now(timezone.utc) + timedelta(seconds=-2) #sumarle a la hora actual el timedelta deseado
-    data_token["exp"] = expiracion.isoformat()
-    print(data_token["exp"])
-    token_jwt = jwt.encode(data_token, key=SECRET_KEY, algorithm="HS256")
-
-    appstatus = client.get("/appstatus", params={"access_token": token_jwt})
-
-    assert appstatus.status_code == 401
-    assert appstatus.json() == {"detail": "El token ha expirado"}
 
 def mock_create_idRT(data):
     # Forzar un valor estático para id_RT
     return "0#articuno"  
 
-@pytest.mark.skip(reason="spec 003")
+@pytest.mark.skip(reason="spec 005: real-time sessions move to the database (ADR 0002); rewrite then with the token in the Authorization header")
 def test_duplicated_session(user):
 
     # Login para obtener el token de acceso
@@ -88,101 +54,12 @@ def test_duplicated_session(user):
         assert response2.status_code == 400
         assert response2.json() == {"detail": "Sesión duplicada"}
 
-@pytest.mark.skip(reason="spec 003")
-def test_login(user):
 
-    response = client.post("/login", params={"username": "articuno", "password": "12345"})
-    
-    # Verificar que el código de estado sea 200 
-    assert response.status_code == 200
-    
-    # Verificar que la respuesta contiene el token
-    token = response.json()
-    assert isinstance(token, str)  # Verifica que el token sea un string
 
-@pytest.mark.skip(reason="spec 003")
-def test_login_wrong_username():
-    
-    response = client.post("/login", params={"username": "moltres", "password": "12345"})
-    
-    assert response.status_code == 404
-    # Verificar que la respuesta es del error que buscamos
-    assert response.json() == {"detail": "User not found"}
 
-@pytest.mark.skip(reason="spec 003")
-def test_login_no_username():
-    
-    response = client.post("/login", params={"username": "", "password": "12345"})
-    
-    assert response.status_code == 404
-    # Verificar que la respuesta es del error que buscamos
-    assert response.json() == {"detail": "User not found"}
 
-@pytest.mark.skip(reason="spec 003")
-def test_login_wrong_password(user):
-    
-    response = client.post("/login", params={"username": "articuno", "password": "125"})
- 
-    assert response.status_code == 401
-    # Verificar que la respuesta es del error que buscamos
-    assert response.json() == {"detail": "Password error"}
 
-@pytest.mark.skip(reason="spec 003")
-def test_login_no_password(user):
-    
-    response = client.post("/login", params={"username": "articuno", "password": ""})
- 
-    assert response.status_code == 401
-    # Verificar que la respuesta es del error que buscamos
-    assert response.json() == {"detail": "Password error"}
-
-@pytest.mark.skip(reason="spec 003")
-def test_close_session(user):
-    log = client.post("/login", params={"username": "articuno", "password": "12345"})
-    assert log.status_code == 200
-    print(f"Este es el token del login: {log.json()}")
-    access_token = log.json()
-    response = client.get("/crearRTsession", params={"access_token": access_token})
-    print(f"Esta es la respuesta de crear sesion: {response}")
-    assert response.status_code == 200
-    session = response.json()["session_id"]
-    print(f"Esta es la sesión: {session}")
-    close = client.get("/cerrarRTsession", params={"access_token": access_token, "RTsession_id": session})
-    assert close.status_code == 200
-    close_data = close.json()
-    assert close_data["session_id"] == session
-    assert close_data["full_transcription"] == ""
-
-@pytest.mark.skip(reason="spec 003")
-def test_close_session_wrongtoken(user):
-    log = client.post("/login", params={"username": "articuno", "password": "12345"})
-    assert log.status_code == 200
-    print(f"Este es el token del login: {log.json()}")
-    access_token = log.json()
-    response = client.get("/crearRTsession", params={"access_token": access_token})
-    print(f"Esta es la respuesta de crear sesion: {response}")
-    assert response.status_code == 200
-    session = response.json()["session_id"]
-    print(f"Esta es la sesión: {session}")
-    close = client.get("/cerrarRTsession", params={"access_token": "soyadmin", "RTsession_id": session})
-    assert close.status_code == 401
-    assert close.json() == {"detail": "No autorizado para operar en este canal"}
-
-@pytest.mark.skip(reason="spec 003")
-def test_close_session_sessionNotFound(user):
-    log = client.post("/login", params={"username": "articuno", "password": "12345"})
-    assert log.status_code == 200
-    print(f"Este es el token del login: {log.json()}")
-    access_token = log.json()
-    response = client.get("/crearRTsession", params={"access_token": access_token})
-    print(f"Esta es la respuesta de crear sesion: {response}")
-    assert response.status_code == 200
-
-    close = client.get("/cerrarRTsession", params={"access_token": access_token, "RTsession_id": "soyerror"})
-    assert close.status_code == 404
-    assert close.json() == {"detail": "No se ha encontrado la sesión"}
-
-@pytest.mark.skip(reason="spec 005")
+@pytest.mark.skip(reason="spec 004: needs Whisper and the audio files in ../test_audio or ../audio_chopeado; rewrite with the token in the Authorization header (spec 003 removed query tokens and soyadmin)")
 def test_transmision():
     token = client.post("/login", params={"username": "articuno", "password": "12345"})
     assert token.status_code == 200
@@ -204,7 +81,7 @@ def test_transmision():
     print(f"esta es la json_data {json_data}")
     assert json_data["transcripcion"][0]["start"] == "0.00"
 
-@pytest.mark.skip(reason="spec 004")
+@pytest.mark.skip(reason="spec 004: needs Whisper and the audio files in ../test_audio or ../audio_chopeado; rewrite with the token in the Authorization header (spec 003 removed query tokens and soyadmin)")
 def test_upload_notWavFile():
     file_path = "../test_audio/vanilla.mp3"  # Ruta del archivo real
     
@@ -219,7 +96,7 @@ def test_upload_notWavFile():
     assert response.status_code == 400
     assert response.json() == {"detail": "Solo se permiten archivos .wav"}
 
-@pytest.mark.skip(reason="spec 004")
+@pytest.mark.skip(reason="spec 004: needs Whisper and the audio files in ../test_audio or ../audio_chopeado; rewrite with the token in the Authorization header (spec 003 removed query tokens and soyadmin)")
 def test_broadcastnotWavFile():
     file_path = "../test_audio/vanilla.mp3"   # Ruta del archivo real
     
@@ -238,7 +115,7 @@ def test_broadcastnotWavFile():
     assert response.status_code == 400
     assert response.json() == {"detail": "Solo se permiten archivos .wav"}
 
-@pytest.mark.skip(reason="spec 004")
+@pytest.mark.skip(reason="spec 004: needs Whisper and the audio files in ../test_audio or ../audio_chopeado; rewrite with the token in the Authorization header (spec 003 removed query tokens and soyadmin)")
 async def test_transmision_w_session_closed():
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://127.0.0.1:8000"
@@ -247,7 +124,7 @@ async def test_transmision_w_session_closed():
         token = await ac.post("/login", params={"username": "gyarados", "password": "12345"})
         assert token.status_code == 200
 
-        user_data = jwt.decode(token.json(), key=SECRET_KEY, algorithms=["HS256"], options={"verify_exp": False})
+        user_data = jwt.decode(token.json(), key=get_secret_key(), algorithms=["HS256"], options={"verify_exp": False})
         id_RT = await create_idRT({"user": user_data["username"]})
         expiracion = datetime.now(timezone.utc) + timedelta(seconds=-2) #timedelta negativo para asegurar la caducidad inmediata
         exp_iso = expiracion.isoformat()
@@ -280,7 +157,7 @@ async def test_transmision_w_session_closed():
     
 
 
-@pytest.mark.skip(reason="spec 004")
+@pytest.mark.skip(reason="spec 004: needs Whisper and the audio files in ../test_audio or ../audio_chopeado; rewrite with the token in the Authorization header (spec 003 removed query tokens and soyadmin)")
 def test_subir_archivo_real():
     file_path = "../test_audio/vanilla.wav"  # Ruta del archivo real
     
@@ -298,7 +175,7 @@ def test_subir_archivo_real():
     assert json_data["filename"] == "../test_audio/vanilla.wav"
     assert json_data["status"] == "success"
 
-@pytest.mark.skip(reason="spec 004")
+@pytest.mark.skip(reason="spec 004: needs Whisper and the audio files in ../test_audio or ../audio_chopeado; rewrite with the token in the Authorization header (spec 003 removed query tokens and soyadmin)")
 def test_subir_archivos_RT():
     rutaArchivos = "../audio_chopeado/" 
     token = client.post("/login", params={"username": "articuno", "password": "12345"})
@@ -323,7 +200,7 @@ def test_subir_archivos_RT():
         print(f"esta es la json_data {json_data}")
         assert json_data["session"] == rtId
         
-@pytest.mark.skip(reason="spec 004")
+@pytest.mark.skip(reason="spec 004: rewrite with an admin token in the header to check the response body; access control is already tested in test_auth.py::TestAdminEndpoints (spec 003)")
 def test_appstatus():
     response = client.get("/appstatus", params = {"access_token": "soyadmin"})
 
@@ -333,7 +210,7 @@ def test_appstatus():
     assert isinstance(json_data["whisper_version"], str) 
     assert isinstance(json_data["connected_clients"], int) 
     
-@pytest.mark.skip(reason="spec 004")
+@pytest.mark.skip(reason="spec 004: reads GPU memory with torch.cuda and nvidia-smi; rewrite with an admin token in the header")
 def test_hoststatus():
     response = client.get("/hoststatus", params = {"access_token": "soyadmin"})
 
@@ -341,7 +218,7 @@ def test_hoststatus():
     json_data = response.json()
     assert isinstance(json_data["Memoria Reservada (GB)"], float) 
 
-@pytest.mark.skip(reason="spec 004")
+@pytest.mark.skip(reason="spec 004: rewrite with an admin token in the header to check the response body; access control is already tested in test_auth.py::TestAdminEndpoints (spec 003)")
 def test_appstatistics():
     response = client.get("/appstatistics", params = {"access_token": "soyadmin"})
 
@@ -353,7 +230,7 @@ def test_appstatistics():
 
 
 
-@pytest.mark.skip(reason="spec 004")
+@pytest.mark.skip(reason="spec 004: needs Whisper, the test audio and a CUDA GPU (torch.cuda); load test or benchmark, decide there whether it runs in CI; rewrite with a header token (spec 003 removed query tokens and soyadmin)")
 async def test_subir_archivo_async():
     result = []
     for i in range(5):
@@ -410,7 +287,7 @@ async def test_subir_archivo_async():
 
 
 
-@pytest.mark.skip(reason="spec 004")
+@pytest.mark.skip(reason="spec 004: needs Whisper, the test audio and a CUDA GPU (torch.cuda); load test or benchmark, decide there whether it runs in CI; rewrite with a header token (spec 003 removed query tokens and soyadmin)")
 async def test_subir_archivos_varias_sesiones_RT():
     result = []
     for i in range(5):
@@ -459,8 +336,7 @@ async def test_subir_archivos_varias_sesiones_RT():
         for i in result:
             print(i)
 
-@pytest.mark.skip(reason="spec 004")
-#@pytest.mark.asyncio
+@pytest.mark.skip(reason="spec 004: needs Whisper, the test audio and a CUDA GPU (torch.cuda); load test or benchmark, decide there whether it runs in CI; rewrite with a header token (spec 003 removed query tokens and soyadmin)")
 async def test_battlefield():
     rutaRT = "../audio_chopeado/"
     usuarios = 2
@@ -545,7 +421,7 @@ async def test_battlefield():
                 assert resp.status_code == 200
                 print(f"Upload: {resp.json()['status']}")
         
-@pytest.mark.skip(reason="spec 005")
+@pytest.mark.skip(reason="spec 004: needs Whisper and the audio files in ../test_audio or ../audio_chopeado; rewrite with the token in the Authorization header (spec 003 removed query tokens and soyadmin)")
 async def test_word_error_rate():
 
     reference = "Probando, probando, probando. Estamos probando la precisión del sistema de transcripción.En un lugar de la mancha, de cuyo nombre no quiero acordarme, no ha mucho tiempo que vivía un hidalgo de los de lanza en astillero, adarga antigua, rocín flaco y galgo corredor.A wizard is never late, Frodo Baggins, nor is he early, he arrives precisely when he means to."
@@ -572,7 +448,7 @@ async def test_word_error_rate():
 
     return 0
 
-@pytest.mark.skip(reason="spec 005")
+@pytest.mark.skip(reason="spec 005: IWord(word=...) fails until the lastDetectedBy default is fixed; rewrite with an admin token in the header (spec 003 removed adminUname/adminpswd)")
 def test_admin_add_not_csv_iWords():
     csv = "../assets/controlador_gpu.py"
 
@@ -585,7 +461,7 @@ def test_admin_add_not_csv_iWords():
     assert response.status_code == 400
     assert response.json() == {"detail": "csv file required"}
 
-@pytest.mark.skip(reason="spec 005")
+@pytest.mark.skip(reason="spec 005: IWord(word=...) fails until the lastDetectedBy default is fixed; rewrite with an admin token in the header (spec 003 removed adminUname/adminpswd)")
 def test_admin_add_iWords():
     csv = "../assets/add.csv"
 
@@ -599,7 +475,7 @@ def test_admin_add_iWords():
     assert response.json()["add"] == "csv_file"
 
 
-@pytest.mark.skip(reason="spec 005")
+@pytest.mark.skip(reason="spec 004: needs Whisper, the test audio and a CUDA GPU (torch.cuda); load test or benchmark, decide there whether it runs in CI; rewrite with a header token (spec 003 removed query tokens and soyadmin)")
 async def test_subir_archivo_async_word_detection():
     usuarios = 10
     torch.cuda.empty_cache()
@@ -653,7 +529,7 @@ async def test_subir_archivo_async_word_detection():
             assert json_data["aviso_terminos_detectados"][0] == "astillero"
 
 
-@pytest.mark.skip(reason="spec 005")
+@pytest.mark.skip(reason="spec 005: IWord(word=...) fails until the lastDetectedBy default is fixed; rewrite with an admin token in the header (spec 003 removed adminUname/adminpswd)")
 def test_admin_delete_not_csv_iWords():
     csv = "../assets/controlador_gpu.py"
 
@@ -666,7 +542,7 @@ def test_admin_delete_not_csv_iWords():
     assert response.status_code == 400
     assert response.json() == {"detail": "csv file required"}
 
-@pytest.mark.skip(reason="spec 005")
+@pytest.mark.skip(reason="spec 005: IWord(word=...) fails until the lastDetectedBy default is fixed; rewrite with an admin token in the header (spec 003 removed adminUname/adminpswd)")
 def test_admin_delete_iWords():
     csv = "../assets/delete.csv"
 
@@ -678,7 +554,7 @@ def test_admin_delete_iWords():
     assert response.status_code == 200
     assert response.json()["delete"] == "csv_file"
 
-@pytest.mark.skip(reason="spec 005")
+@pytest.mark.skip(reason="spec 005: IWord(word=...) fails until the lastDetectedBy default is fixed; rewrite with an admin token in the header (spec 003 removed adminUname/adminpswd)")
 def test_admin_delete_all_iWords():
     csv = "../assets/delete.csv"
 

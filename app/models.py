@@ -1,5 +1,5 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
-from datetime import datetime
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Boolean, false
+from datetime import datetime, timezone
 from sqlalchemy.orm import relationship, declarative_base
 from sqlalchemy_json import mutable_json_type
 from sqlalchemy import CheckConstraint
@@ -8,17 +8,30 @@ from pgvector.sqlalchemy import Vector
 
 Base = declarative_base()
 
-class Admin(Base):
-    __tablename__ = 'admins'
-    id = Column(Integer,primary_key=True,index=True)
-    username = Column(String,unique=True,nullable=False)
-    password = Column(String,nullable=False)
+# Passed to Column(default=...) WITHOUT parentheses, so SQLAlchemy calls it on every insert.
+# Aware UTC, because the refresh_token columns are timestamptz (spec 003 plan section 2.3).
+def time_now():
+    return datetime.now(timezone.utc)
+
+# One row per issued refresh token (spec 003 plan section 2.3, ADR 0004: owners are users rows).
+# No relationship() to User: without passive_deletes, deleting a user through the ORM would set
+# user_id to NULL first and break NOT NULL; ON DELETE CASCADE in PostgreSQL deletes the tokens.
+class RefreshToken(Base):
+    __tablename__ = 'refresh_token'
+    id = Column(Integer, primary_key=True)
+    token_hash = Column(String(64), unique=True, nullable=False)
+    family_id = Column(String(36), index=True, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True))
+    created_at = Column(DateTime(timezone=True), nullable=False, default=time_now)
 
 class User(Base):
     __tablename__ = 'users'
     id = Column(Integer,primary_key=True,index=True)
     username = Column(String,unique=True,nullable=False)
     password = Column(String,nullable=False)
+    is_admin = Column(Boolean, nullable=False, server_default=false())
 
 class IWord(Base):
     __tablename__ = 'iwords'

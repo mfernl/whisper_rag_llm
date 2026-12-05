@@ -1,0 +1,30 @@
+import os
+
+# Read lazily, like get_engine() in app/database.py: nothing happens at import time,
+# so importing the app (or a test) never needs the key, and a missing key is reported
+# when the app starts (lifespan calls get_secret_key() first).
+_secret_key = None
+
+# HS256 needs a key at least as long as its hash output, 256 bits (RFC 7518 section 3.2).
+# 32 characters is that minimum for a random key; `secrets.token_hex(32)` gives 64.
+MIN_SECRET_KEY_LENGTH = 32
+
+
+def get_secret_key() -> str:
+    """Return the JWT signing key from the SECRET_KEY environment variable (spec 003 R2).
+
+    Read on the first call and cached afterwards, so every token in this process is
+    signed and verified with the same key, and tokens survive a restart as long as
+    SECRET_KEY doesn't change.
+    """
+    global _secret_key
+    if _secret_key is None:
+        key = os.getenv("SECRET_KEY")
+        if not key:
+            raise RuntimeError("[ERR]: JWT signing key (SECRET_KEY) not found in .env file")
+        if len(key) < MIN_SECRET_KEY_LENGTH:
+            raise RuntimeError(
+                f"[ERR]: JWT signing key (SECRET_KEY) must be at least {MIN_SECRET_KEY_LENGTH} characters"
+            )
+        _secret_key = key
+    return _secret_key

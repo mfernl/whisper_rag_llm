@@ -2,7 +2,7 @@
 
 - **Status:** Implemented (retroactive spec)
 - **Phase:** 1
-- **Last updated:** 2026-11-27
+- **Last updated:** 2026-12-04 (spec 003 T10: `RefreshToken` entity, R4)
 - **Related:** `specs/constitution.md`, `specs/000-vision.md`, `docs/architecture.md`
 
 > Retroactive spec: it records what Phase 1 already built and links each criterion to its test.
@@ -22,11 +22,12 @@ This phase only defines the tables and their rules. Writing to them from the end
 - `RealTimeSession` (table `rt_session`)
 - `BatchTranscription` (table `batch_transcription`)
 - `TranscriptionEmbeddings` (table `trcpt_embedding`) and its `check_one_source` constraint
+- `RefreshToken` (table `refresh_token`), added by spec 003 T10: storage only; issuing, rotating and revoking tokens is spec 003
 
 ### Out of scope
 | Item | Where it goes |
 |---|---|
-| `Admin`, `User` | Not specified yet: they come from Transcript_whisper. `User` is only referenced here, as the owner of sessions and batches. |
+| `User` | Not specified yet: it comes from Transcript_whisper. `User` is only referenced here, as the owner of sessions and batches. Since spec 003 (ADR 0004) admins are `User` rows with `is_admin` true; the `Admin` model and `admins` table are gone. |
 | `IWord`, `WordDetectionLog` | Not specified yet (important-word detection, inherited feature). |
 | PostgreSQL, pgvector, Alembic | `002-postgres-pgvector` |
 | Start and close date+time of a real-time session | `005-ingestion` (decision of 2026-11-16) |
@@ -64,6 +65,16 @@ This phase only defines the tables and their rules. Writing to them from the end
   - The embedding, `start_time`, `end_time` and `text` are required.
   - The embedding has 384 dimensions.
 
+### 3.4 Refresh token
+*(Added 2026-12-04, spec 003 T10. Design: spec 003 plan section 2.3.)*
+- **Represents:** one refresh token issued at login or rotation. Only its SHA-256 hash is stored, never the token (spec 003 AC-1.11).
+- **Identified by:** `id`; looked up by `token_hash` (unique).
+- **Belongs to:** the user given by `user_id` (FK to `users.id`). Admins are `users` rows too (ADR 0004).
+- **Rules:**
+  - `token_hash` (64 characters), `family_id` (UUID string, indexed), `user_id`, `expires_at` and `created_at` are required; `revoked_at` is empty until the token is revoked.
+  - The dates are `timestamptz`; `created_at` defaults to the insert time in UTC.
+  - Deleting a user deletes their refresh tokens (`ON DELETE CASCADE`).
+
 ## 4. Requirements and acceptance criteria
 
 ### R1. Sessions and batches are stored per user
@@ -87,6 +98,13 @@ This phase only defines the tables and their rules. Writing to them from the end
 
 - **AC-3.1** IF a real-time session or batch transcription is saved with a `username` that does not exist, THEN THE SYSTEM SHALL reject it.
 
+### R4. Every refresh token belongs to a user
+*(Added 2026-12-04, spec 003 T10.)*
+**As** a user, **I want** my refresh tokens to exist only while my account does, **so that** a deleted account can't keep a session alive.
+
+- **AC-4.1** IF a refresh token is saved without a `user_id`, THEN THE SYSTEM SHALL reject it.
+- **AC-4.2** WHEN a user is deleted, THE SYSTEM SHALL delete that user's refresh tokens.
+
 ## 5. Traceability
 
 | Criterion | Test (`tests/test_db.py`) | Passes today? |
@@ -100,6 +118,8 @@ This phase only defines the tables and their rules. Writing to them from the end
 | AC-2.4 | `test_only_session_accepted` | Passes on Postgres (G4 resolved, spec 002 T10) |
 | AC-2.5 | `test_embedding_wrongDimension` | Passes on Postgres (spec 002 T10) |
 | AC-3.1 | `test_rt_session_nonexistentUser` | Passes on Postgres (G2 resolved, spec 002 T8) |
+| AC-4.1 | `test_refresh_token_without_user` | Spec 003 T10 |
+| AC-4.2 | `test_deleting_user_deletes_refresh_tokens` | Spec 003 T10 |
 
 ## 6. Known gaps
 
