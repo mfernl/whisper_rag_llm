@@ -42,7 +42,8 @@ Shared rules: `specs/constitution.md` (v3.4.0). Decisions: `docs/decisions/` (ne
 ## 4. Current state
 
 - **Phase 1** (data model, `specs/001-data-model`) and **Phase 2** (Postgres + pgvector + Alembic, `specs/002-postgres-pgvector`): **closed**. PR #1 merged 2026-11-29 (`2fcc8b3`). `tests\test_db.py`: 18 passed.
-- **Branch now:** `003-security-fixes` (from `main`).
+- **Phase 3** (security fixes and session handling, `specs/003-security-fixes`): **closed**. PR #4 merged 2026-12-05 (`0821cb5`), closes issue #3. Full suite: 109 passed, 20 skipped (each skip names spec 004 or 005). Auth design: `docs/architecture.md` section 8.
+- **Branch now:** `main`. Next: open the spec 004 issue, then branch `004-ci` from `main`.
 - Roadmap (`specs/000-vision.md` section 7): 3 security fixes · 4 CI · 5 storage + ingestion · 6 `/ask` with citations · 7 LangGraph agent · 8 RAGAS · 9 worker + multi-service compose · 10 README + CD to Render.
 - Still TODO in constitution section 1: sentence-transformers version (Phase 5), LLM provider and model.
 - Open risk: torch + Whisper tiny + MiniLM in 512 MB (measure early in Phase 4).
@@ -51,8 +52,7 @@ Shared rules: `specs/constitution.md` (v3.4.0). Decisions: `docs/decisions/` (ne
 
 - [x] ADR 0003 keep SQLAlchemy (2026-12-01; supersedes `razonamiento.md`).
 - [ ] Decide what to do with `instrucciones.txt` (git-ignored, out of date).
-- [ ] **Spec 003 security fixes** (issue #3): **T1-T14 done 2026-12-05**, spec status Implemented; every check in spec section 5 passes (`test_auth.py` + `test_db.py` + `test_app_startup.py`: 109 passed; `test_fastapi.py`: 1 passed, 20 skipped with reasons). Swagger "Authorize" checked by hand 2026-12-05. Next: PR (`Closes #3`), merge with a merge commit, and close this item.
-- [ ] **Spec 004 CI**: GitHub Actions on push/PR, install `requirements-dev.txt`, exclude/rewrite GPU tests. The skipped tests in `tests/test_fastapi.py` name spec 004 (audio, Whisper, GPU; `test_word_error_rate` included) or 005 (IWords bug, real-time sessions in the DB) and must be rewritten with header tokens (spec 003 removed query tokens and `soyadmin`). Also replace `httpx==0.28.1` with `httpx2` (Starlette 1.10 `TestClient` warns that `httpx` is deprecated; `tests/test_fastapi.py:5` imports `httpx`; constitution section 1 amendment), decided 2026-12-04.
+- [ ] **Spec 004 CI** (next): GitHub Actions on push/PR, install `requirements-dev.txt`, exclude/rewrite GPU tests. The skipped tests in `tests/test_fastapi.py` name spec 004 (audio, Whisper, GPU; `test_word_error_rate` included) or 005 (IWords bug, real-time sessions in the DB) and must be rewritten with header tokens (spec 003 removed query tokens and `soyadmin`). Also replace `httpx==0.28.1` with `httpx2` (Starlette 1.10 `TestClient` warns that `httpx` is deprecated; `tests/test_fastapi.py:5` imports `httpx`; constitution section 1 amendment), decided 2026-12-04.
 - [ ] **Spec 005 ingestion** and the rest of the roadmap.
 
 ## 6. Decisions already made for future specs
