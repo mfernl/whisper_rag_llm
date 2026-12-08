@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/004-ci/spec.md` · **Plan:** `specs/004-ci/plan.md`
 - **Issue:** #5 · **Branch:** `004-ci` (the pull request says `Closes #5`)
-- **Last updated:** 2026-12-08 (first draft, from plan section 5; T1 and T2 done)
+- **Last updated:** 2026-12-08 (first draft, from plan section 5; T1, T2 and T3 done)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 004 AC-x.y: ...`, and each task names the gaps (G) and criteria (AC) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v` (from T2 on, `-rs` and `-m "not benchmark"` come from `pytest.ini`).
@@ -50,6 +50,7 @@ Before T1: commit `spec.md`, `plan.md` and this file as `docs(spec): add spec 00
   - Cheat sheet: how to set it in cmd.exe (`set WHISPER_CACHE_DIR=...`) and in `.env`.
 - **Done when:** new tests pass (red first against the hard-coded path); `docker compose up` still loads the model from the volume without downloading it again.
 - **Commit:** `feat(config): read the Whisper model folder from WHISPER_CACHE_DIR`
+- **Done 2026-12-08.** `TestWhisperCacheDir` in `tests/test_app_startup.py` (2 tests, no database) with a `load_model_calls` fixture that fakes `whisper.load_model` and records the model name and keyword arguments. Red first: with the hard-coded path, the env-folder test failed; the default-folder test passed, as expected. `DEFAULT_WHISPER_CACHE_DIR` constant in `app/config.py`; not cached, unlike `SECRET_KEY` (read once at startup). `docker compose up --build`: the API starts and loads the model from the volume, no download. Workflow unchanged (`WHISPER_CACHE_DIR` already set in T1). Full suite not run locally; CI runs it.
 
 ### T4. Fixtures: `REPO_ROOT`, `whisper_model`, `transcribing_client`
 - **Closes:** AC-3.1 (paths), G1, G2 (plan section 2.5) · **Depends on:** T3.

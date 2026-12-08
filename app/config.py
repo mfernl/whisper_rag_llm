@@ -28,3 +28,17 @@ def get_secret_key() -> str:
             )
         _secret_key = key
     return _secret_key
+
+
+# The folder the Docker image and the compose volume use for the model.
+DEFAULT_WHISPER_CACHE_DIR = "/user_home/.cache/whisper"
+
+
+def get_whisper_cache_dir() -> str:
+    """Return the folder where Whisper keeps its model (spec 004 AC-3.2).
+
+    WHISPER_CACHE_DIR if set (CI, Windows), else the image's folder. A default is fine
+    here, unlike SECRET_KEY: the folder is not a secret. Not cached: it is read once,
+    at startup, so there is nothing to keep consistent between calls.
+    """
+    return os.getenv("WHISPER_CACHE_DIR", DEFAULT_WHISPER_CACHE_DIR)

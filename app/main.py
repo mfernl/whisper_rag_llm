@@ -18,7 +18,7 @@ from queue import Queue
 from threading import Thread
 from sqlalchemy.orm import Session
 from app.database import get_db, SessionLocal, get_engine
-from app.config import get_secret_key
+from app.config import get_secret_key, get_whisper_cache_dir
 from app.models import User, IWord, WordDetectionLog
 from app.security import hash_password, verify_password
 import csv
@@ -51,7 +51,7 @@ transcription_queue = Queue() #cola para manejar todas las peticiones
 
 def load_whisper_model():
     """Loads Whisper. Called once, at startup (spec 003 AC-6.2); tests replace it with a fake."""
-    return whisper.load_model(LOAD_MODEL, device=DEVICE, download_root="/user_home/.cache/whisper")
+    return whisper.load_model(LOAD_MODEL, device=DEVICE, download_root=get_whisper_cache_dir())
 
 
 # Startup runs up to "yield", shutdown runs after it (spec 003 plan section 2.8).
