@@ -158,3 +158,10 @@ class TestWhisperCacheDir:
         assert load_model_calls == [
             ("tiny", {"device": main.DEVICE, "download_root": "/user_home/.cache/whisper"})
         ]
+
+    def test_model_is_tiny(self, load_model_calls):
+        """Spec 004 AC-3.2: the model is Whisper tiny. The CI cache key (whisper-tiny-v1)
+        and the 512 MB memory budget (R8) assume it; change them before changing this."""
+        main.load_whisper_model()
+
+        assert load_model_calls[0][0] == "tiny"
