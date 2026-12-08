@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/004-ci/spec.md` · **Plan:** `specs/004-ci/plan.md`
 - **Issue:** #5 · **Branch:** `004-ci` (the pull request says `Closes #5`)
-- **Last updated:** 2026-12-08 (first draft, from plan section 5; T1, T2 and T3 done)
+- **Last updated:** 2026-12-08 (first draft, from plan section 5; T1 to T4 done; T4 'Done when' no longer checks the teardown)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 004 AC-x.y: ...`, and each task names the gaps (G) and criteria (AC) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v` (from T2 on, `-rs` and `-m "not benchmark"` come from `pytest.ini`).
@@ -50,16 +50,17 @@ Before T1: commit `spec.md`, `plan.md` and this file as `docs(spec): add spec 00
   - Cheat sheet: how to set it in cmd.exe (`set WHISPER_CACHE_DIR=...`) and in `.env`.
 - **Done when:** new tests pass (red first against the hard-coded path); `docker compose up` still loads the model from the volume without downloading it again.
 - **Commit:** `feat(config): read the Whisper model folder from WHISPER_CACHE_DIR`
-- **Done 2026-12-08.** `TestWhisperCacheDir` in `tests/test_app_startup.py` (2 tests, no database) with a `load_model_calls` fixture that fakes `whisper.load_model` and records the model name and keyword arguments. Red first: with the hard-coded path, the env-folder test failed; the default-folder test passed, as expected. `DEFAULT_WHISPER_CACHE_DIR` constant in `app/config.py`; not cached, unlike `SECRET_KEY` (read once at startup). `docker compose up --build`: the API starts and loads the model from the volume, no download. Workflow unchanged (`WHISPER_CACHE_DIR` already set in T1). Full suite not run locally; CI runs it.
+- **Done 2026-12-08.** `TestWhisperCacheDir` in `tests/test_app_startup.py` (2 tests, no database) with a `load_model_calls` fixture that fakes `whisper.load_model` and records the model name and keyword arguments. Red first: with the hard-coded path, the env-folder test failed; the default-folder test passed, as expected. `DEFAULT_WHISPER_CACHE_DIR` constant in `app/config.py`; not cached, unlike `SECRET_KEY` (read once at startup). `docker compose up --build`: the API starts and loads the model from the volume, no download. Workflow unchanged (`WHISPER_CACHE_DIR` already set in T1). Full suite not run locally; CI runs it. Two follow-up commits: `test_model_is_tiny` (the CI cache key and the 512 MB budget assume tiny; red with `LOAD_MODEL = "base"`), and the folder tests compare the name with `main.LOAD_MODEL` again, so only that test fails when the model changes.
 
 ### T4. Fixtures: `REPO_ROOT`, `whisper_model`, `transcribing_client`
 - **Closes:** AC-3.1 (paths), G1, G2 (plan section 2.5) · **Depends on:** T3.
 - **Steps:**
   - `conftest.py`: `REPO_ROOT` (plan section 2.4); `whisper_model` (scope `session`); `transcribing_client` (patches `main.load_whisper_model`, overrides `get_db`, runs `lifespan` with `with TestClient(app)`, empties `main.sesiones` at teardown).
-  - A smoke test: `transcribing_client` starts, `app.state` (or wherever `lifespan` keeps them) has the model and the worker, and teardown stops the worker.
+  - A smoke test: `transcribing_client` starts, `app.state` has the session's model and a live worker. (Teardown stopping the worker is not checked here: the test can't see it, and `test_app_startup.py::TestLifespan` already proves that `lifespan` stops it.)
   - `tests/test_fastapi.py`: delete the module-level `client = TestClient(app)` and `logging.basicConfig(...)`; `test_get_openapi` uses `api_client`.
 - **Done when:** the smoke test passes locally and in CI (CI downloads the model once, then the cache hits); the full suite count is unchanged except for the new test.
 - **Commit:** `test: add fixtures for tests that transcribe audio`
+- **Done 2026-12-08.** `conftest.py`: `REPO_ROOT` (also used by `pg_engine` for `alembic.ini`), `whisper_model` (session; calls `main.load_whisper_model()`), `transcribing_client` (monkeypatches `load_whisper_model`, `IWORDS_CACHE` and `sesiones`; overrides `get_db`; `with TestClient(main.app)` runs `lifespan`). Smoke test `test_transcribing_client_starts_model_and_worker` (`state.model is whisper_model`, worker alive). Red: without the `load_whisper_model` patch, `lifespan` loads a second model and the `is` check fails (`dependency_overrides` can't replace it: `lifespan` calls it directly, not through `Depends`). Loaded once: a temporary print showed one load for two tests. `test_get_openapi` uses `api_client`; the module-level client and `logging.basicConfig` are gone. Full suite locally: 113 passed, 20 skipped (109 + 3 from T3 + 1). On Windows `WHISPER_CACHE_DIR` is optional: without it, the model goes to `C:\user_home\.cache\whisper`; the cheat sheet gives `setx` to set it for good.
 
 ## Block C: rewrite the "spec 004" tests
 

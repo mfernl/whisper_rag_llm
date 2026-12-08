@@ -24,6 +24,10 @@
 #
 #   Why get_engine() and not a URL of my own: get_engine() has no database written in it,
 #   it builds whatever URL the POSTGRES_* settings describe (dev .env or this container).
+#
+#   whisper_model (scope="session")  loads Whisper tiny ONCE per run (spec 004 T4)
+#   transcribing_client (per test)   like api_client, but lifespan runs: it gets
+#                                    whisper_model and starts the worker thread
 
 import pytest
 from testcontainers.community.postgres import PostgresContainer
@@ -38,6 +42,26 @@ import warnings
 from app.models import User, RealTimeSession, BatchTranscription
 from app.security import hash_password
 from fastapi.testclient import TestClient
+
+# The repo root (this file's folder). Tests build file paths from it, so they work
+# from any working directory, on Windows and on Linux (spec 004 AC-3.1).
+REPO_ROOT = Path(__file__).resolve().parent
+
+
+@pytest.fixture(scope="session")
+def whisper_model():
+    """Supports spec 004 R4: the real Whisper model, loaded once per pytest run.
+
+    Session scope because loading takes seconds and every test that transcribes needs
+    it. It calls the app's own load_whisper_model(), so the name, the device and the
+    folder (WHISPER_CACHE_DIR, spec 004 AC-3.2) come from one place. On Windows the
+    variable is optional: without it, the default /user_home/.cache/whisper becomes
+    C:/user_home/.cache/whisper, and Whisper downloads the model there on the first run.
+    """
+    # Imported here, not at the top: tests that don't transcribe don't need the app.
+    import app.main as main
+
+    return main.load_whisper_model()
 
 
 # Starts the test database, migrates it and gives the tests an engine pointing at it.
@@ -95,7 +119,7 @@ def pg_engine():
 
             # Same as "alembic upgrade head" in cmd. No set_main_option here: env.py takes the
             # URL from get_engine(), which already points at the container.
-            config = Config(Path(__file__).parent / "alembic.ini")
+            config = Config(REPO_ROOT / "alembic.ini")
             command.upgrade(config, "head")
 
             yield engine                      # the tests run here
@@ -182,3 +206,40 @@ def api_client(db_session):
         # app is shared by every test: don't leak the override into the next one.
         app.dependency_overrides = {}
 
+
+
+# Like api_client, but lifespan RUNS (spec 004 plan section 2.5): the app gets the
+# session's Whisper model and starts the transcription worker, so /upload and
+# /broadcast really transcribe.
+@pytest.fixture
+def transcribing_client(db_session, whisper_model, monkeypatch):
+    """Supports spec 004 R4: an HTTP client on the test database whose app has the
+    Whisper model and a running worker. Teardown stops the worker (lifespan's shutdown)
+    and monkeypatch puts back every global changed here."""
+    import app.main as main
+    from app.database import get_db
+
+    # lifespan looks up main.load_whisper_model when it runs, so it gets this lambda:
+    # the session's model, instead of loading Whisper again for every test.
+    monkeypatch.setattr(main, "load_whisper_model", lambda: whisper_model)
+
+    # lifespan's load_iwords() REPLACES the global IWORDS_CACHE; monkeypatch puts the
+    # original back at teardown, so no test leaks its cache into the next one.
+    monkeypatch.setattr(main, "IWORDS_CACHE", [])
+
+    # Real-time sessions live in the global dict sesiones. Each test gets an empty one,
+    # and the real one comes back even if the test fails halfway (a .clear() at the end
+    # would be skipped then).
+    monkeypatch.setattr(main, "sesiones", {})
+
+    # Same as api_client: the endpoints use the test's db_session.
+    def override_get_db():
+        yield db_session
+
+    main.app.dependency_overrides[get_db] = override_get_db
+    try:
+        # WITH "with": lifespan runs (model, worker) and its shutdown runs at the end.
+        with TestClient(main.app) as client:
+            yield client
+    finally:
+        main.app.dependency_overrides = {}

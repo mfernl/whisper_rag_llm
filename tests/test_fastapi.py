@@ -10,29 +10,33 @@ from datetime import datetime, timedelta, timezone
 from app.config import get_secret_key
 from jose import jwt
 from unittest.mock import patch
-import logging
 import statistics
 import os
 from jiwer import wer
 
 
-client = TestClient(app)
-
-logger = logging.getLogger(__name__)
-logging.basicConfig(filename='pruebas.log', encoding='utf-8', level=logging.DEBUG)
-
-def test_get_openapi():
+def test_get_openapi(api_client):
     """
     Spec 003 AC-6.1: test_fastapi.py is collected and runs without openssl, a GPU or
     Whisper; /openapi.json answers 200 (the schema Swagger UI reads).
     """
-    response = client.get("/openapi.json")
+    response = api_client.get("/openapi.json")
 
     assert response.status_code == 200
 
 def mock_create_idRT(data):
     # Forzar un valor estático para id_RT
     return "0#articuno"  
+
+def test_transcribing_client_starts_model_and_worker(transcribing_client, whisper_model):
+    """Spec 004 R4 (support for AC-4.1 to AC-4.4): the transcribing_client fixture runs
+    lifespan with the session's Whisper model (the same object, not a second load) and
+    a running transcription worker."""
+    state = transcribing_client.app.state
+
+    assert state.model is whisper_model
+    assert state.worker.is_alive()
+
 
 @pytest.mark.skip(reason="spec 005: real-time sessions move to the database (ADR 0002); rewrite then with the token in the Authorization header")
 def test_duplicated_session(user):
