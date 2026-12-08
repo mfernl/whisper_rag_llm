@@ -1,0 +1,155 @@
+# 004 — Tasks
+
+- **Spec:** `specs/004-ci/spec.md` · **Plan:** `specs/004-ci/plan.md`
+- **Issue:** #5 · **Branch:** `004-ci` (the pull request says `Closes #5`)
+- **Last updated:** 2026-12-08 (first draft, from plan section 5)
+
+> Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 004 AC-x.y: ...`, and each task names the gaps (G) and criteria (AC) it closes.
+> Tests run from the repo root with Docker on: `python -m pytest -v` (from T2 on, `-rs` and `-m "not benchmark"` come from `pytest.ini`).
+> From T1 on, every push to `004-ci` also runs in CI: check the run on the PR after each push.
+
+**Format of each task:** Closes · Depends on · Steps · Done when · Commit.
+
+Before T1: commit `spec.md`, `plan.md` and this file as `docs(spec): add spec 004 continuous integration`.
+
+---
+
+## Block A: CI first
+
+### T1. Workflow `ci.yml` with today's suite
+- **Closes:** AC-1.1, AC-1.2, AC-1.3, AC-1.5 (partly, until T2), AC-1.6, G3 · **Depends on:** nothing.
+- **Steps:**
+  - New `.github/workflows/ci.yml` as in plan section 2.1. Check each action's current major version in its README (`actions/checkout`, `actions/setup-python`, `actions/cache`) and write it in.
+  - Comment next to the job name: renaming `test` breaks the ruleset (plan section 2.2).
+  - Run `pytest -v -rs` in the workflow for now (no `pytest.ini` yet).
+  - No test changes: the "spec 004" tests stay skipped.
+  - Push `004-ci` and open the pull request to `main` as a **draft** (`Closes #5`); the description is finished in T14.
+- **Done when:** the run appears in the PR checks and is green; the log shows `torch 2.15.0+cpu`, `ffmpeg -version`, `tests/test_db.py` and `tests/test_auth.py` passed with none skipped, and the skip reasons at the end. A second run hits the pip and Whisper caches (spec G3; the model cache only fills once a test loads Whisper, from T4 on).
+- **Commit:** `ci: run the test suite on GitHub Actions`
+
+### T2. `pytest.ini`
+- **Closes:** AC-1.5, AC-6.1 (mechanism; the markers come in T6 and T9) · **Depends on:** T1.
+- **Steps:**
+  - New `pytest.ini` in the repo root as in plan section 2.9.
+  - Workflow: back to plain `python -m pytest -v` (the options now come from the file).
+  - Check by hand with a temporary `@pytest.mark.benchmark` test: deselected by default; `python -m pytest -m benchmark` runs only it (the last `-m` wins); `@pytest.mark.benchmrk` is an error. Remove the temporary test.
+  - Cheat sheet: `-m benchmark`.
+- **Done when:** the three checks above behave as described; CI green with the skip reasons listed.
+- **Commit:** `test: add pytest.ini with a benchmark marker`
+
+## Block B: run anywhere
+
+### T3. Whisper model folder from `WHISPER_CACHE_DIR`
+- **Closes:** AC-3.2 · **Depends on:** T1.
+- **Steps:**
+  - Tests first (new tests next to the other config tests): with `WHISPER_CACHE_DIR` set, `load_whisper_model()` passes it as `download_root` to a mocked `whisper.load_model`; without it, `/user_home/.cache/whisper`.
+  - `app/config.py`: `get_whisper_cache_dir()` (plan section 2.3). `load_whisper_model()` uses it.
+  - Workflow: `WHISPER_CACHE_DIR` already set at job level (T1); check the cache path matches it.
+  - Cheat sheet: how to set it in cmd.exe (`set WHISPER_CACHE_DIR=...`) and in `.env`.
+- **Done when:** new tests pass (red first against the hard-coded path); `docker compose up` still loads the model from the volume without downloading it again.
+- **Commit:** `feat(config): read the Whisper model folder from WHISPER_CACHE_DIR`
+
+### T4. Fixtures: `REPO_ROOT`, `whisper_model`, `transcribing_client`
+- **Closes:** AC-3.1 (paths), G1, G2 (plan section 2.5) · **Depends on:** T3.
+- **Steps:**
+  - `conftest.py`: `REPO_ROOT` (plan section 2.4); `whisper_model` (scope `session`); `transcribing_client` (patches `main.load_whisper_model`, overrides `get_db`, runs `lifespan` with `with TestClient(app)`, empties `main.sesiones` at teardown).
+  - A smoke test: `transcribing_client` starts, `app.state` (or wherever `lifespan` keeps them) has the model and the worker, and teardown stops the worker.
+  - `tests/test_fastapi.py`: delete the module-level `client = TestClient(app)` and `logging.basicConfig(...)`; `test_get_openapi` uses `api_client`.
+- **Done when:** the smoke test passes locally and in CI (CI downloads the model once, then the cache hits); the full suite count is unchanged except for the new test.
+- **Commit:** `test: add fixtures for tests that transcribe audio`
+
+## Block C: rewrite the "spec 004" tests
+
+### T5. Upload, non-wav and real-time tests
+- **Closes:** AC-4.1, AC-4.2, AC-4.3, AC-3.1 (these tests) · **Depends on:** T4.
+- **Steps:**
+  - Rewrite as in plan section 2.6: `test_upload_wav_returns_transcription`, `test_upload_rejects_non_wav`, `test_broadcast_rejects_non_wav`, `test_realtime_session_flow`, `test_broadcast_after_close_rejected`. Header tokens, `iWordDetection=false`, paths from `REPO_ROOT`.
+  - Delete the old tests they replace (`test_subir_archivo_real`, `test_transmision`, `test_upload_notWavFile`, `test_broadcastnotWavFile`, `test_subir_archivos_RT`, `test_transmision_w_session_closed`).
+  - Red check: break the behaviour on purpose once per test (e.g. accept `.mp3`) and see it fail; restore.
+- **Done when:** the five tests pass locally and in CI; no skip left for them.
+- **Commit:** `test(api): test upload and real-time transcription on CPU`
+
+### T6. Word error rate: regression test + benchmark
+- **Closes:** AC-4.4, AC-6.1 (this benchmark) · **Depends on:** T2, T5.
+- **Steps:**
+  - Normalise both texts with jiwer transforms (plan section 2.7, P1).
+  - Measure the WER locally on CPU once, then 5 more times to check it doesn't change (Q4's assumption). If it changes, stop and tell before choosing the threshold.
+  - `test_word_error_rate_below_threshold`: one transcription, `wer <= measured + 0.10` (P2), comment with the date and the measured value.
+  - `test_word_error_rate_average`: the many-run average, `@pytest.mark.benchmark`.
+  - Record the measured value and the threshold in plan section 2.7.
+- **Done when:** the CI test passes locally and in CI; the benchmark is deselected by default and runs with `-m benchmark`.
+- **Commit:** `test(api): check the word error rate against a threshold`
+
+### T7. `/appstatus` and `/appstatistics` bodies
+- **Closes:** AC-4.5 · **Depends on:** T4 (only if the keys need `lifespan`; otherwise `api_client` with an admin token is enough).
+- **Steps:**
+  - Rewrite `test_appstatus` and `test_appstatistics` with an admin header token: 200 and the keys listed in plan section 2.6. Check the exact key names in `app/main.py` first and fix the plan if they differ.
+- **Done when:** both pass locally and in CI.
+- **Commit:** `test(api): check the app status and statistics bodies`
+
+### T8. `/hoststatus` without a GPU
+- **Closes:** AC-5.1, AC-3.3 (this test) · **Depends on:** T1.
+- **Steps:**
+  - Test first: `test_hoststatus_without_gpu`, `torch.cuda.is_available` patched to `False`, admin token: 200, CPU and RAM numbers, GPU keys `null`. Red: today it answers 500.
+  - `app/main.py` `requestHostStatus()`: the `if torch.cuda.is_available()` branch of plan section 2.8; rounding inside the `if`.
+  - Delete the old `test_hoststatus`.
+  - AC-5.2: if a GPU machine is at hand, call `/hoststatus` by hand and check the GPU numbers; otherwise say so in the task's "Done" note.
+- **Done when:** the test passes locally and in CI.
+- **Commit:** `fix(api): answer /hoststatus on machines without a GPU`
+
+### T9. The 4 benchmarks
+- **Closes:** AC-3.3, AC-6.1, AC-6.2 · **Depends on:** T2, T4.
+- **Steps:**
+  - `test_subir_archivo_async`, `test_subir_archivos_varias_sesiones_RT`, `test_battlefield`, `test_subir_archivo_async_word_detection`: `@pytest.mark.benchmark`, header tokens, `torch.cuda` lines removed, timings printed instead of GPU memory asserts (plan section 2.6).
+  - Check that `app.router.lifespan_context(app)` still works with the installed Starlette for the async ones; if not, use `transcribing_client` with threads (plan section 2.6).
+  - `test_subir_archivo_async_word_detection` writes IWords: check it can run now, or leave it skipped with a reason naming spec 005 (the `IWord.lastDetectedBy` bug).
+- **Done when:** `python -m pytest -m benchmark` runs them on CPU; the default run deselects them; `grep -n "torch.cuda\|nvidia-smi" tests/` finds nothing outside benchmark tests.
+- **Commit:** `test: run the load tests as CPU benchmarks`
+
+## Block D: dependencies and rules
+
+### T10. `httpx` → `httpx2` + ADR 0006
+- **Closes:** AC-7.1, AC-7.2 · **Depends on:** T1.
+- **Steps:**
+  - Choose the version (plan section 2.10); `requirements-dev.txt` and `tests/test_fastapi.py:5`.
+  - `pip show httpx`: does another package still need it?
+  - ADR 0006 (`docs/decisions/0006-httpx2-for-tests.md`), citing Starlette's warning and changelog. Constitution section 1 updated here or in T11 (one constitution bump: v4.0.0 in T11).
+- **Done when:** the suite passes; the warnings summary has no `httpx` deprecation warning (locally and in CI).
+- **Commit:** `build(deps): replace httpx with httpx2 in the tests`
+
+### T11. ADR 0005 + constitution v4.0.0
+- **Closes:** Q7 (written rule), P3 · **Depends on:** T9, T10.
+- **Steps:**
+  - ADR 0005 (`docs/decisions/0005-every-change-through-a-pull-request.md`).
+  - Constitution sections 1 (`httpx2`), 3 (benchmarks outside the Definition of Done), 4 (no direct commits to `main`), version v4.0.0 (plan section 2.12). Section 2 waits for T13.
+  - CLAUDE.md: next ADR number is 0007.
+- **Done when:** the constitution's version, change log and sections agree; links to both ADRs work.
+- **Commit:** `docs: route every change through a pull request (ADR 0005)`
+
+### T12. Ruleset on `main` (by hand)
+- **Closes:** AC-1.4, AC-2.1, AC-2.3 (AC-2.2 at the merge) · **Depends on:** T1-T11, CI green on the PR.
+- **Steps:**
+  - Create the ruleset as in plan section 2.2 (bypass list empty).
+  - AC-1.4 and AC-2.1: a throwaway branch with one failing test and a draft PR to `main`: CI red, the PR says merging is blocked. Close the PR and delete the branch (local and remote).
+  - AC-2.3: a local throwaway commit on `main`, `git push` → rejected; then drop it (`git reset --hard origin/main` on `main` only, after checking nothing else is there).
+  - `docs/architecture.md`: new CI section with the workflow and the ruleset settings.
+- **Done when:** the three checks above behave as described; screenshots or notes in the "Done" line.
+- **Commit:** `docs: record the CI workflow and the main ruleset`
+
+## Block E: measure and close
+
+### T13. Memory measurement
+- **Closes:** AC-8.1, R8 · **Depends on:** T3.
+- **Steps:** plan section 2.11 (compose up, `/upload` with `vanilla.wav`, `memory.peak` and `docker stats`; exit code 137 means it doesn't fit). Record value, date and method in `docs/architecture.md` and constitution section 2 (PATCH bump).
+- **Done when:** the value is recorded in both places; CLAUDE.md "Open risk" updated.
+- **Commit:** `docs: record the API memory peak with Whisper tiny`
+
+### T14. Close spec 004
+- **Closes:** the spec · **Depends on:** T1-T13.
+- **Steps:**
+  - Run every check in spec section 5, fill "Passes today?" with the date; mark each gap resolved with its task and commit; Status → Implemented.
+  - `tests/test_fastapi.py`: every remaining skip names spec 005 and says why.
+  - CLAUDE.md (state, next steps, httpx line), cheat sheet.
+  - PR description: summary, ruleset settings, test counts; mark the PR ready for review.
+- **Done when:** CI green on the PR; every skip has a reason; the PR merges with a merge commit (AC-2.2).
+- **Commit:** `docs(spec): close spec 004`
