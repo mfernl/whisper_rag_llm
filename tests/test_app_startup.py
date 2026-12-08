@@ -145,7 +145,7 @@ class TestWhisperCacheDir:
         main.load_whisper_model()
 
         assert load_model_calls == [
-            ("tiny", {"device": main.DEVICE, "download_root": str(tmp_path)})
+            (main.LOAD_MODEL, {"device": main.DEVICE, "download_root": str(tmp_path)})
         ]
 
     def test_load_model_default_folder(self, monkeypatch, load_model_calls):
@@ -156,7 +156,7 @@ class TestWhisperCacheDir:
         main.load_whisper_model()
 
         assert load_model_calls == [
-            ("tiny", {"device": main.DEVICE, "download_root": "/user_home/.cache/whisper"})
+            (main.LOAD_MODEL, {"device": main.DEVICE, "download_root": "/user_home/.cache/whisper"})
         ]
 
     def test_model_is_tiny(self, load_model_calls):
