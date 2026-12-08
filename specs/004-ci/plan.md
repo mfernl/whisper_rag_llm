@@ -2,7 +2,7 @@
 
 - **Status:** Approved 2026-12-08 (section 6 answered). Tasks: `tasks.md`
 - **Spec:** `specs/004-ci/spec.md` (section 7 answered 2026-12-07). This file is the **how**; it can change without changing the spec.
-- **Last updated:** 2026-12-08 (approved; P1-P3 answered)
+- **Last updated:** 2026-12-08 (approved; P1-P3 answered; 2.1 and 2.9 updated in T1 and T2)
 
 ---
 
@@ -43,7 +43,7 @@ permissions:
 
 concurrency:                          # a new push to the same PR cancels the old run
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # never on main (T1)
 
 jobs:
   test:                               # this name is the required status check (2.2)
@@ -149,11 +149,13 @@ New `pytest.ini` in the repo root (there is no pytest config file today):
 addopts = -rs -m "not benchmark" --strict-markers
 markers =
     benchmark: slow load tests and benchmarks, machine-dependent; run with -m benchmark (spec 004 R6)
+asyncio_default_fixture_loop_scope = function
 ```
 
 - `-rs` locally and in CI, so every run lists the skip reasons (constitution section 3).
 - `-m "not benchmark"` deselects them; `python -m pytest -m benchmark` runs only them, because the last `-m` on the command line wins. Check this at that task.
 - `--strict-markers`: a typo like `@pytest.mark.benchmrk` becomes an error instead of a silently unmarked test ([pytest, markers](https://docs.pytest.org/en/stable/how-to/mark.html)).
+- `asyncio_default_fixture_loop_scope = function` (added in T2): pytest-asyncio warns while it is unset; `function` is its current default, so writing it down changes nothing ([pytest-asyncio, configuration](https://pytest-asyncio.readthedocs.io/en/stable/reference/configuration.html)).
 - Deselected tests are not "skipped", so they don't appear in the `-rs` summary; the pytest summary line shows "N deselected". Constitution section 3 gets one line saying benchmarks are outside the Definition of Done.
 
 ### 2.10 `httpx` → `httpx2` (R7)

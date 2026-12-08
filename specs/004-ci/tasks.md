@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/004-ci/spec.md` · **Plan:** `specs/004-ci/plan.md`
 - **Issue:** #5 · **Branch:** `004-ci` (the pull request says `Closes #5`)
-- **Last updated:** 2026-12-08 (first draft, from plan section 5)
+- **Last updated:** 2026-12-08 (first draft, from plan section 5; T1 and T2 done)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 004 AC-x.y: ...`, and each task names the gaps (G) and criteria (AC) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v` (from T2 on, `-rs` and `-m "not benchmark"` come from `pytest.ini`).
@@ -26,6 +26,7 @@ Before T1: commit `spec.md`, `plan.md` and this file as `docs(spec): add spec 00
   - Push `004-ci` and open the pull request to `main` as a **draft** (`Closes #5`); the description is finished in T14.
 - **Done when:** the run appears in the PR checks and is green; the log shows `torch 2.15.0+cpu`, `ffmpeg -version`, `tests/test_db.py` and `tests/test_auth.py` passed with none skipped, and the skip reasons at the end. A second run hits the pip and Whisper caches (spec G3; the model cache only fills once a test loads Whisper, from T4 on).
 - **Commit:** `ci: run the test suite on GitHub Actions`
+- **Done 2026-12-08.** Draft PR to `main` open (`Closes #5`); run 48040092888 on `8c870e0` green in 2 min 20 s (ffmpeg 44 s, torch 16 s, requirements 18 s, tests 45 s). Actions: `checkout@v7`, `setup-python@v7`, `cache@v6` (latest majors on their releases pages, 2026-12-08). Change from plan section 2.1: `cancel-in-progress` only for pull requests, so a run on `main` is never cancelled and every merge gets a result (plan updated). The Whisper cache saves nothing yet: no test loads the model until T4. The pip cache is filled from this run on.
 
 ### T2. `pytest.ini`
 - **Closes:** AC-1.5, AC-6.1 (mechanism; the markers come in T6 and T9) · **Depends on:** T1.
@@ -36,6 +37,7 @@ Before T1: commit `spec.md`, `plan.md` and this file as `docs(spec): add spec 00
   - Cheat sheet: `-m benchmark`.
 - **Done when:** the three checks above behave as described; CI green with the skip reasons listed.
 - **Commit:** `test: add pytest.ini with a benchmark marker`
+- **Done 2026-12-08.** Checked with a temporary test file (deleted): default run → `1 passed, 1 deselected`; `-m benchmark` → only the marked test; `@pytest.mark.benchmrk` → collection error `'benchmrk' not found in markers`. Also added `asyncio_default_fixture_loop_scope = function`: pytest-asyncio warned that it was unset; `function` is its current default, so behaviour doesn't change (plan section 2.9 updated). `--collect-only`: 129 tests, the same as before. The full suite was not run locally (Docker off); CI runs it. Found on the way: the local venv can't find `ffmpeg` (pydub warns at import), which T4 needs locally.
 
 ## Block B: run anywhere
 
