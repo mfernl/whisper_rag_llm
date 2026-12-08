@@ -1,0 +1,68 @@
+# CI: runs the whole test suite on every pull request to main and every push to main.
+# Spec 004 (R1), plan section 2.1. The rules a merge must pass are in specs/constitution.md section 3.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Least privilege (AC-1.6): this job only reads the repository.
+permissions:
+  contents: read
+
+# A new push to the same pull request cancels the run still going for the old commit.
+# Runs on main are never cancelled, so every merge gets a full result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # WARNING: "test" is the required status check of the ruleset on main (spec 004 R2).
+  # Renaming this job makes every pull request wait forever for a check that never comes.
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Where Whisper keeps its model; app/config.py reads it from spec 004 T3 on.
+      WHISPER_CACHE_DIR: /home/runner/.cache/whisper
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.11 (with a pip download cache)
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install ffmpeg (Whisper and pydub call it)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg && ffmpeg -version
+
+      # Same order as the Dockerfile: the CPU build of torch first, so the torch==2.15.0
+      # pin in requirements.txt is already satisfied and pip skips the CUDA build.
+      - name: Install torch (CPU build)
+        run: python -m pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install the test dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Show the installed versions
+        run: python -m pip show torch openai-whisper pytest
+
+      # The Whisper tiny model (about 75 MB), downloaded once and then restored.
+      # Change the key by hand if the model changes.
+      - name: Cache the Whisper model
+        uses: actions/cache@v6
+        with:
+          path: /home/runner/.cache/whisper
+          key: whisper-tiny-v1
+
+      # Docker is already on the runner, so testcontainers starts pgvector as it does locally.
+      # -rs lists the reason of every skipped test (AC-1.5); pytest.ini takes it over in T2.
+      - name: Run the tests
+        run: python -m pytest -v -rs
