@@ -19,6 +19,7 @@ from app import config
 from app.auth import create_access_token, decode_access_token
 from app.models import RefreshToken
 from app.security import hash_password, verify_password
+from tests.helpers import bearer, login
 
 
 @pytest.fixture
@@ -46,11 +47,6 @@ def make_token(key, **claims):
 THIRTY_MINUTES = 30 * 60
 
 
-def login(api_client, username="articuno", password="12345"):
-    """Supports spec 003 AC-3.3: logs in the way OAuth2PasswordRequestForm expects, with the
-    credentials as a form body (data=), never as query parameters (params=)."""
-    return api_client.post("/login", data={"username": username, "password": password})
-
 def refresh(api_client, token):
     """Supports spec 003 AC-1.7: sends a refresh token to /refresh in a JSON body
     (plan section 2.4), the way a client renews its access token."""
@@ -66,10 +62,6 @@ def stored_row(db_session, token):
     """Supports spec 003 AC-1.7-AC-1.11: the refresh_token row of a raw token, looked up the
     way the app does it (by hash), or None."""
     return db_session.query(RefreshToken).filter_by(token_hash=sha256(token)).first()
-
-def bearer(token):
-    """Supports spec 003 AC-3.1: the Authorization header of RFC 6750 section 2.1."""
-    return {"Authorization": f"Bearer {token}"}
 
 
 # An endpoint any logged-in user may call (require_user), for tests that need a 200 from a
