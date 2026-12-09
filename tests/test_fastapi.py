@@ -1,18 +1,66 @@
-from fastapi.testclient import TestClient
 from app.main import app
 import asyncio
 import pytest
 from httpx import ASGITransport, AsyncClient
 import torch
-from app.main import create_idRT, sesiones
 from app.auth import create_access_token
-from datetime import datetime, timedelta, timezone
-from app.config import get_secret_key
-from jose import jwt
+from datetime import datetime, timedelta
 from unittest.mock import patch
 import statistics
 import os
 from jiwer import wer
+import app.main as main
+from conftest import REPO_ROOT
+from tests.helpers import bearer
+
+VANILLA_WAV = REPO_ROOT / "test_audio" / "vanilla.wav"
+VANILLA_MP3 = REPO_ROOT / "test_audio" / "vanilla.mp3"
+# Tracked in git, so CI has them (temp_audio_RT/ is git-ignored and is the app's own
+# scratch folder: /broadcast writes and deletes files there).
+CHUNKS_DIR = REPO_ROOT / "audio_chopeado"
+NON_WAV_DETAIL = {"detail": "Solo se permiten archivos .wav"}
+
+
+@pytest.fixture
+def user_headers(user):
+    """Supports spec 004 R4: the Authorization header of the `user` fixture (articuno).
+    The token is signed directly, not obtained through /login, so this fixture needs no
+    client and works with api_client and transcribing_client alike. /login itself is
+    tested in test_auth.py (spec 003)."""
+    return bearer(create_access_token(user.username))
+
+
+def send_wav(client, endpoint, path, headers, **params):
+    """Supports spec 004 R4: PUTs one audio file the way a client does, as the
+    "uploaded_file" form field, with iWordDetection=false plus **params as query
+    parameters. Sends only the file name (path.name), like a browser, never the path."""
+    params["iWordDetection"] = False
+    with open(path, "rb") as file:
+        files = {"uploaded_file": (path.name, file, "audio/x-wav")}
+        return client.put(endpoint, headers=headers, params=params, files=files)
+
+
+def create_session(client, headers):
+    """Supports spec 004 AC-4.2, AC-4.3: opens a real-time session and returns its id."""
+    response = client.get("/crearRTsession", headers=headers)
+    assert response.status_code == 200
+    return response.json()["session_id"]
+
+
+def close_session(client, headers, session_id):
+    """Supports spec 004 AC-4.3: closes a real-time session; returns the response."""
+    return client.get("/cerrarRTsession", headers=headers, params={"RTsession_id": session_id})
+
+
+@pytest.fixture
+def no_transcription(monkeypatch):
+    """Supports spec 004 AC-4.2: replaces generar_transcripcion with a fake that fails the
+    test if it is called. async, like the original, because the endpoints await it.
+    Patched in main, where the endpoints look the name up."""
+    async def must_not_transcribe(*args, **kwargs):
+        pytest.fail("the endpoint transcribed a file it should have rejected")
+
+    monkeypatch.setattr(main, "generar_transcripcion", must_not_transcribe)
 
 
 def test_get_openapi(api_client):
@@ -59,151 +107,81 @@ def test_duplicated_session(user):
         assert response2.json() == {"detail": "Sesión duplicada"}
 
 
+def test_upload_wav_returns_transcription(transcribing_client, user_headers):
+    """Spec 004 AC-4.1: a logged-in user uploads vanilla.wav with the token in the
+    Authorization header and gets 200, its file name back and a transcription in which
+    Whisper understood at least one segment (not only "..."). The words are checked by
+    the word error rate test (AC-4.4)."""
+    response = send_wav(transcribing_client, "/upload", VANILLA_WAV, user_headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "success"
+    assert body["filename"] == "vanilla.wav"
+    segments = body["transcription"]
+    assert segments
+    assert any(s["text"] not in ("", "...") for s in segments), segments
 
 
-
-
-@pytest.mark.skip(reason="spec 004: needs Whisper and the audio files in ../test_audio or ../audio_chopeado; rewrite with the token in the Authorization header (spec 003 removed query tokens and soyadmin)")
-def test_transmision():
-    token = client.post("/login", params={"username": "articuno", "password": "12345"})
-    assert token.status_code == 200
-    sesion = client.get("/crearRTsession", params={"access_token": token.json()})
-    rtId = sesion.json()["session_id"]
-    assert sesion.status_code == 200
-
-    file_path = "../test_audio/vanilla.wav"  # Ruta del archivo real
-    
-    # Abrir el archivo en modo binario
-    with open(file_path, "rb") as file:
-        files = {"uploaded_file": (file_path, file, "audio/x-wav")}
-        
-        # Hacer la petición PUT con el archivo real
-        response = client.put("/broadcast", params={"access_token": token.json(), "RTsession_id": rtId, "iWordDetection": False}, files=files)
-
-    assert response.status_code == 200
-    json_data = response.json()
-    print(f"esta es la json_data {json_data}")
-    assert json_data["transcripcion"][0]["start"] == "0.00"
-
-@pytest.mark.skip(reason="spec 004: needs Whisper and the audio files in ../test_audio or ../audio_chopeado; rewrite with the token in the Authorization header (spec 003 removed query tokens and soyadmin)")
-def test_upload_notWavFile():
-    file_path = "../test_audio/vanilla.mp3"  # Ruta del archivo real
-    
-    # Abrir el archivo en modo binario
-    with open(file_path, "rb") as file:
-        files = {"uploaded_file": (file_path, file, "audio/x-wav")}
-        
-        # Hacer la petición PUT con el archivo en formato mp3
-        response = client.put("/upload", params={"access_token": "soyadmin", "iWordDetection": False}, files=files)
-
-    # Verificar que la respuesta es correcta
-    assert response.status_code == 400
-    assert response.json() == {"detail": "Solo se permiten archivos .wav"}
-
-@pytest.mark.skip(reason="spec 004: needs Whisper and the audio files in ../test_audio or ../audio_chopeado; rewrite with the token in the Authorization header (spec 003 removed query tokens and soyadmin)")
-def test_broadcastnotWavFile():
-    file_path = "../test_audio/vanilla.mp3"   # Ruta del archivo real
-    
-    token = client.post("/login", params={"username": "articuno", "password": "12345"})
-    assert token.status_code == 200
-    sesion = client.get("/crearRTsession", params={"access_token": token.json()})
-    rtId = sesion.json()["session_id"]
-    assert sesion.status_code == 200
-
-    with open(file_path, "rb") as file:
-        files = {"uploaded_file": (file_path, file, "audio/x-wav")}
-        
-        # Hacer la petición PUT con el archivo real
-        response = client.put("/broadcast", params={"access_token": token.json(), "RTsession_id": rtId, "iWordDetection": False}, files=files)
+def test_upload_rejects_non_wav(api_client, user_headers, no_transcription):
+    """Spec 004 AC-4.2: /upload rejects vanilla.mp3 with 400 and transcribes nothing.
+    api_client (no worker) is enough: if the endpoint wrongly transcribed, the fake would
+    fail the test at once instead of waiting for a worker that isn't running."""
+    response = send_wav(api_client, "/upload", VANILLA_MP3, user_headers)
 
     assert response.status_code == 400
-    assert response.json() == {"detail": "Solo se permiten archivos .wav"}
-
-@pytest.mark.skip(reason="spec 004: needs Whisper and the audio files in ../test_audio or ../audio_chopeado; rewrite with the token in the Authorization header (spec 003 removed query tokens and soyadmin)")
-async def test_transmision_w_session_closed():
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://127.0.0.1:8000"
-    ) as ac:
-        #Crear una sesión con caducidad inmediata para probar el caso que se haya cerrado por inactividad
-        token = await ac.post("/login", params={"username": "gyarados", "password": "12345"})
-        assert token.status_code == 200
-
-        user_data = jwt.decode(token.json(), key=get_secret_key(), algorithms=["HS256"], options={"verify_exp": False})
-        id_RT = await create_idRT({"user": user_data["username"]})
-        expiracion = datetime.now(timezone.utc) + timedelta(seconds=-2) #timedelta negativo para asegurar la caducidad inmediata
-        exp_iso = expiracion.isoformat()
-        if id_RT not in sesiones:
-            sesiones[id_RT] = {
-                "user_token": token.json(),
-                "cierre_inactividad": exp_iso,
-                "transcription": [""]
-            }
-        
-        file_path = "../test_audio/vanilla.wav"   # Ruta del archivo real
-
-        print(sesiones)
-
-        # Abrir el archivo en modo binario
-        with open(file_path, "rb") as file:
-            files = {"uploaded_file": (file_path, file, "audio/x-wav")}
-            
-            # Hacer la petición PUT con el archivo real
-            response = await ac.put("/broadcast", params={"access_token": token.json(), "RTsession_id": id_RT, "iWordDetection": False}, files=files)
-
-        print(response.json())
-        assert response.status_code == 200
-        json_data = response.json()
-        print(f"esta es la json_data {json_data}")
-        assert json_data["Detail"] == "Sesión cerrada por inactividad"
-        assert json_data["Session_contents"]["full_transcription"] == ""
-        assert json_data["Session_contents"]["session_id"]== id_RT
-    
-    
+    assert response.json() == NON_WAV_DETAIL
 
 
-@pytest.mark.skip(reason="spec 004: needs Whisper and the audio files in ../test_audio or ../audio_chopeado; rewrite with the token in the Authorization header (spec 003 removed query tokens and soyadmin)")
-def test_subir_archivo_real():
-    file_path = "../test_audio/vanilla.wav"  # Ruta del archivo real
-    
-    # Abrir el archivo en modo binario
-    with open(file_path, "rb") as file:
-        files = {"uploaded_file": (file_path, file, "audio/x-wav")}
-        
-        # Hacer la petición PUT con el archivo real
-        response = client.put("/upload", params={"access_token": "soyadmin", "iWordDetection":False}, files=files)
+def test_broadcast_rejects_non_wav(transcribing_client, user_headers, no_transcription):
+    """Spec 004 AC-4.2: /broadcast rejects vanilla.mp3 with 400 and transcribes nothing.
+    The session must exist first, or the session check answers 404 before the extension
+    check runs. transcribing_client gives a fresh sesiones dict, restored afterwards."""
+    session_id = create_session(transcribing_client, user_headers)
 
-    # Verificar que la respuesta es correcta
+    response = send_wav(transcribing_client, "/broadcast", VANILLA_MP3, user_headers,
+                        RTsession_id=session_id)
+
+    assert response.status_code == 400
+    assert response.json() == NON_WAV_DETAIL
+
+
+def test_realtime_session_flow(transcribing_client, user_headers):
+    """Spec 004 AC-4.3: create a session, send every chunk in audio_chopeado/ to
+    /broadcast (200 each, same session id), close it: 200 and a non-empty
+    full_transcription. sorted(): os.listdir/glob order is arbitrary, so every machine
+    sends the chunks in the same order (full_transcription follows that order)."""
+    chunks = sorted(CHUNKS_DIR.glob("*.wav"))
+    assert chunks, f"no chunks in {CHUNKS_DIR}"   # otherwise the loop below checks nothing
+    session_id = create_session(transcribing_client, user_headers)
+
+    for chunk in chunks:
+        response = send_wav(transcribing_client, "/broadcast", chunk, user_headers,
+                            RTsession_id=session_id)
+        assert response.status_code == 200, (chunk.name, response.text)
+        assert response.json()["session"] == session_id
+
+    response = close_session(transcribing_client, user_headers, session_id)
     assert response.status_code == 200
-    json_data = response.json()
+    body = response.json()
+    assert body["session_id"] == session_id
+    assert body["full_transcription"].strip()
 
-    assert json_data["filename"] == "../test_audio/vanilla.wav"
-    assert json_data["status"] == "success"
 
-@pytest.mark.skip(reason="spec 004: needs Whisper and the audio files in ../test_audio or ../audio_chopeado; rewrite with the token in the Authorization header (spec 003 removed query tokens and soyadmin)")
-def test_subir_archivos_RT():
-    rutaArchivos = "../audio_chopeado/" 
-    token = client.post("/login", params={"username": "articuno", "password": "12345"})
-    assert token.status_code == 200
-    sesion = client.get("/crearRTsession", params={"access_token": token.json()})
-    rtId = sesion.json()["session_id"]
-    assert sesion.status_code == 200
+def test_broadcast_after_close_rejected(transcribing_client, user_headers):
+    """Spec 004 AC-4.3: a chunk sent after the session is closed gets 404 (spec 003
+    AC-3.5: the session no longer exists). The session check runs before the audio is
+    read, so any .wav works and nothing is transcribed."""
+    session_id = create_session(transcribing_client, user_headers)
+    assert close_session(transcribing_client, user_headers, session_id).status_code == 200
 
-    archivos = os.listdir(rutaArchivos)
+    response = send_wav(transcribing_client, "/broadcast", VANILLA_WAV, user_headers,
+                        RTsession_id=session_id)
 
-    print(f"archivos test subir RT: {archivos}")
-    for audio in archivos:
-        file_path = rutaArchivos + audio
-        with open(file_path, "rb") as file:
-            files = {"uploaded_file": (file_path, file, "audio/x-wav")}
-            
-            # Hacer la petición PUT con el archivo real
-            response = client.put("/broadcast", params={"access_token": token.json(), "RTsession_id": rtId, "iWordDetection": False}, files=files)
+    assert response.status_code == 404
+    assert response.json() == {"detail": "No se ha encontrado la sesión"}
 
-        assert response.status_code == 200
-        json_data = response.json()
-        print(f"esta es la json_data {json_data}")
-        assert json_data["session"] == rtId
-        
+
 @pytest.mark.skip(reason="spec 004: rewrite with an admin token in the header to check the response body; access control is already tested in test_auth.py::TestAdminEndpoints (spec 003)")
 def test_appstatus():
     response = client.get("/appstatus", params = {"access_token": "soyadmin"})
