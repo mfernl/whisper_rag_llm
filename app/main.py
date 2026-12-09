@@ -191,10 +191,12 @@ async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetecti
         raise HTTPException(status_code=500, detail=f"Error procesando el audio: {str(e)}")
 
     audio = await save_temp_audio(wav_buffer.getvalue(),RT_DIR)
+    # Before the try: if transcription fails, finally still knows which file to delete
+    # and the original error is not hidden by an UnboundLocalError (spec 004 AC-4.6).
+    path_archivo = os.path.join(RT_DIR,audio)
     try:
         out = await generar_transcripcion(audio,RT_DIR)
         sesiones[RTsession_id]["transcription"].append(out)
-        path_archivo = os.path.join(RT_DIR,audio)
     finally:
         os.remove(path_archivo)
 
@@ -277,9 +279,10 @@ async def upload_archivo(uploaded_file: UploadFile, iWordDetection: bool, user: 
     }
 
     nombre = await save_temp_audio(wav_buffer.getvalue(),TEMP_DIR)
+    # Before the try, as in /broadcast (spec 004 AC-4.6).
+    path_archivo = os.path.join(TEMP_DIR,nombre)
     try:
         out = await generar_transcripcion(nombre,TEMP_DIR) #Temp dir, archivos se eliminan despues de transcribir
-        path_archivo = os.path.join(TEMP_DIR,nombre)
     finally:
         os.remove(path_archivo)
 

@@ -3,7 +3,7 @@
 - **Status:** Approved 2026-12-08. Section 7 answered 2026-12-07
 - **Phase:** 4
 - **Issue / branch:** #5 · `004-ci` (the PR closes #5)
-- **Last updated:** 2026-12-08 (approved). 2026-12-07 (Q1-Q7 answered; AC-1.1, AC-4.4, R6 rewritten; AC-2.3 added; `test_word_error_rate` has no assert)
+- **Last updated:** 2026-12-09 (AC-4.6 added: bug found in T5). 2026-12-08 (approved). 2026-12-07 (Q1-Q7 answered; AC-1.1, AC-4.4, R6 rewritten; AC-2.3 added; `test_word_error_rate` has no assert)
 - **Related:** `docs/decisions/0001-branch-per-spec-and-ci.md`, `docs/decisions/0005-every-change-through-a-pull-request.md` and `0006-httpx2-for-tests.md` (new, this spec), `specs/constitution.md` (section 1 stack, section 2 memory risk, section 3 quality gates), `specs/003-security-fixes/spec.md` (out of scope: tests needing audio, Whisper or a GPU)
 
 > New work, not retroactive: section 3 describes the code **as it is now** (line numbers as of `0ad62d1`),
@@ -108,6 +108,7 @@ The spec also covers two smaller items that were already assigned to Phase 4: re
 - **AC-4.3** WHEN a user creates a real-time session, sends the chunks in `audio_chopeado/` to `/broadcast` and closes the session, THE SYSTEM SHALL answer 200 to each step; IF a chunk is sent after the session is closed, THEN THE SYSTEM SHALL reject it.
 - **AC-4.4** WHEN `vanilla.wav` is transcribed once through `/upload`, THE SYSTEM SHALL reach a word error rate against its reference text at or below a threshold fixed in the plan (Q4).
 - **AC-4.5** WHEN an admin calls `/appstatus` or `/appstatistics`, THE SYSTEM SHALL answer 200 with the fields the endpoint documents (listed in the plan).
+- **AC-4.6** IF transcription fails in `/upload` or `/broadcast`, THEN THE SYSTEM SHALL delete the temporary audio file and let the original error through. (Added 2026-12-09, found in T5: `path_archivo` was assigned inside the `try` after the transcription call, so the `finally` raised `UnboundLocalError`, hid the real error and left the file on disk.)
 
 ### R5. `/hoststatus` works without a GPU
 **As** the admin, **I want** `/hoststatus` to answer on a server without a GPU, **so that** it works on Render and in CI.
@@ -145,6 +146,7 @@ The spec also covers two smaller items that were already assigned to Phase 4: re
 | AC-3.2 | Test: with `WHISPER_CACHE_DIR` set, `load_whisper` uses it (mocked `whisper.load_model`); without it, the default | No |
 | AC-3.3 | `grep -n "torch.cuda\|nvidia-smi" tests/` finds nothing outside benchmark tests | No |
 | AC-4.1 - AC-4.5 | The rewritten tests in `tests/test_fastapi.py` (names in the plan) | No (skipped; WER: no assert) |
+| AC-4.6 | `test_upload_deletes_temp_file_when_transcription_fails`, `test_broadcast_deletes_temp_file_when_transcription_fails` | No (`UnboundLocalError`) |
 | AC-5.1 | Test calling `/hoststatus` with an admin token on the runner | No (500) |
 | AC-6.1 | `pytest --collect-only` with the default options doesn't list them (or lists them deselected) | No |
 | AC-6.2 | Run by hand with the opt-in option | No |

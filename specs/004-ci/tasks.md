@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/004-ci/spec.md` · **Plan:** `specs/004-ci/plan.md`
 - **Issue:** #5 · **Branch:** `004-ci` (the pull request says `Closes #5`)
-- **Last updated:** 2026-12-08 (first draft, from plan section 5; T1 to T4 done; T4 'Done when' no longer checks the teardown)
+- **Last updated:** 2026-12-09 (T5 done; AC-4.6 added). 2026-12-08 (first draft, from plan section 5; T1 to T4 done; T4 'Done when' no longer checks the teardown)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 004 AC-x.y: ...`, and each task names the gaps (G) and criteria (AC) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v` (from T2 on, `-rs` and `-m "not benchmark"` come from `pytest.ini`).
@@ -65,13 +65,14 @@ Before T1: commit `spec.md`, `plan.md` and this file as `docs(spec): add spec 00
 ## Block C: rewrite the "spec 004" tests
 
 ### T5. Upload, non-wav and real-time tests
-- **Closes:** AC-4.1, AC-4.2, AC-4.3, AC-3.1 (these tests) · **Depends on:** T4.
+- **Closes:** AC-4.1, AC-4.2, AC-4.3, AC-4.6, AC-3.1 (these tests) · **Depends on:** T4.
 - **Steps:**
   - Rewrite as in plan section 2.6: `test_upload_wav_returns_transcription`, `test_upload_rejects_non_wav`, `test_broadcast_rejects_non_wav`, `test_realtime_session_flow`, `test_broadcast_after_close_rejected`. Header tokens, `iWordDetection=false`, paths from `REPO_ROOT`.
   - Delete the old tests they replace (`test_subir_archivo_real`, `test_transmision`, `test_upload_notWavFile`, `test_broadcastnotWavFile`, `test_subir_archivos_RT`, `test_transmision_w_session_closed`).
   - Red check: break the behaviour on purpose once per test (e.g. accept `.mp3`) and see it fail; restore.
 - **Done when:** the five tests pass locally and in CI; no skip left for them.
 - **Commit:** `test(api): test upload and real-time transcription on CPU`
+- **Done 2026-12-09.** The five tests in `tests/test_fastapi.py` use `transcribing_client`, except `test_upload_rejects_non_wav` (`api_client` + the `no_transcription` fake: a wrong transcription fails at once instead of waiting for a worker that isn't running). `user_headers` signs the token with `create_access_token`, so it needs no client. `send_wav` sends `path.name`, never the path. Chunks from `audio_chopeado/` (tracked; `temp_audio_RT/` is git-ignored and is the app's scratch folder), `sorted()` so every machine sends them in the same order. `login()` and `bearer()` moved to `tests/helpers.py` (separate refactor commit). Bug found: `path_archivo` was assigned inside the `try` after the transcription call in `/upload` and `/broadcast`, so a failed transcription raised `UnboundLocalError` and left the temp file; fixed in its own commit with AC-4.6 (added to the spec) and two tests, red first with that `UnboundLocalError`. Red check for AC-4.2: accepting `.mp3` makes both reject tests fail (500: pydub can't decode it as WAV). `test_fastapi.py` + `test_auth.py` locally: 87 passed, 14 skipped.
 
 ### T6. Word error rate: regression test + benchmark
 - **Closes:** AC-4.4, AC-6.1 (this benchmark) · **Depends on:** T2, T5.

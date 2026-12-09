@@ -63,6 +63,16 @@ def no_transcription(monkeypatch):
     monkeypatch.setattr(main, "generar_transcripcion", must_not_transcribe)
 
 
+@pytest.fixture
+def failing_transcription(monkeypatch):
+    """Supports spec 004 AC-4.6: replaces generar_transcripcion with a fake that raises,
+    as a crashed worker or a broken model would."""
+    async def broken(*args, **kwargs):
+        raise RuntimeError("transcription failed")
+
+    monkeypatch.setattr(main, "generar_transcripcion", broken)
+
+
 def test_get_openapi(api_client):
     """
     Spec 003 AC-6.1: test_fastapi.py is collected and runs without openssl, a GPU or
@@ -180,6 +190,33 @@ def test_broadcast_after_close_rejected(transcribing_client, user_headers):
 
     assert response.status_code == 404
     assert response.json() == {"detail": "No se ha encontrado la sesión"}
+
+
+def test_upload_deletes_temp_file_when_transcription_fails(
+        api_client, user_headers, failing_transcription, monkeypatch, tmp_path):
+    """Spec 004 AC-4.6: if transcription fails in /upload, the temp audio file is deleted
+    and the original error comes out (not an UnboundLocalError from the finally block).
+    TestClient re-raises server exceptions, so the test sees the error itself."""
+    monkeypatch.setattr(main, "TEMP_DIR", str(tmp_path))
+
+    with pytest.raises(RuntimeError, match="transcription failed"):
+        send_wav(api_client, "/upload", VANILLA_WAV, user_headers)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_broadcast_deletes_temp_file_when_transcription_fails(
+        transcribing_client, user_headers, failing_transcription, monkeypatch, tmp_path):
+    """Spec 004 AC-4.6: the same for /broadcast: temp file deleted, original error
+    raised."""
+    monkeypatch.setattr(main, "RT_DIR", str(tmp_path))
+    session_id = create_session(transcribing_client, user_headers)
+
+    with pytest.raises(RuntimeError, match="transcription failed"):
+        send_wav(transcribing_client, "/broadcast", VANILLA_WAV, user_headers,
+                 RTsession_id=session_id)
+
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.skip(reason="spec 004: rewrite with an admin token in the header to check the response body; access control is already tested in test_auth.py::TestAdminEndpoints (spec 003)")
