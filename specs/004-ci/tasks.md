@@ -126,6 +126,7 @@ Before T1: commit `spec.md`, `plan.md` and this file as `docs(spec): add spec 00
   - ADR 0006 (`docs/decisions/0006-httpx2-for-tests.md`), citing Starlette's warning and changelog. Constitution section 1 updated here or in T11 (one constitution bump: v4.0.0 in T11).
 - **Done when:** the suite passes; the warnings summary has no `httpx` deprecation warning (locally and in CI).
 - **Commit:** `build(deps): replace httpx with httpx2 in the tests`
+- **Done 2026-12-11.** `requirements-dev.txt`: `httpx2==2.18.1`. `pip show httpx`: required by nothing; uninstalled from the local venv with its `httpcore` (`pip uninstall -y httpx httpcore`, then `pip install -r requirements-dev.txt`); `pip check` clean. No test imported `httpx` any more (removed in T9). ADR 0006 written; the Starlette docs site was unreachable, so it cites the `testclient.py` source and the GitHub release notes (1.2.0, 1.2.1, 1.3.0). Warnings summary: the `httpx` warning is gone (6 → 5); the rest come from opentelemetry (via FastAPI), pydub's `audioop` and Whisper's FP16 note. Constitution section 1 waits for T11 (AC-7.1's constitution half closes there). Full suite locally: 124 passed, 6 skipped, 5 deselected.
 
 ### T11. ADR 0005 + constitution v4.0.0
 - **Closes:** Q7 (written rule), P3 · **Depends on:** T9, T10.

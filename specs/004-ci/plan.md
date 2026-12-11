@@ -184,6 +184,7 @@ asyncio_default_fixture_loop_scope = function
 - `tests/test_fastapi.py:5` changes its import.
 - After installing, `pip show httpx` says whether another package still needs the old `httpx` (then it stays as an indirect dependency, but is no longer pinned by us).
 - ADR 0006 records why, citing Starlette's warning and changelog, and constitution section 1 is updated in the same change (constitution section 6).
+- **Done at T10 (2026-12-11):** `httpx2==2.18.1` (newest on PyPI, 7 December 2026). `pip show httpx`: no package requires it, so it is uninstalled (with its `httpcore`), not kept as an indirect dependency. `tests/test_fastapi.py` had no `httpx` import left after T9. Constitution section 1 changes in T11's v4.0.0 amendment (tasks T10, one bump); both commits reach `main` in the same pull request.
 
 ### 2.11 Memory measurement (R8)
 
