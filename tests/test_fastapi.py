@@ -8,7 +8,10 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 import statistics
 import os
-from jiwer import wer
+from jiwer import (
+    wer, Compose, ToLowerCase, RemovePunctuation, RemoveMultipleSpaces, Strip,
+    ReduceToListOfListOfWords,
+)
 import app.main as main
 from conftest import REPO_ROOT
 from tests.helpers import bearer
@@ -19,6 +22,28 @@ VANILLA_MP3 = REPO_ROOT / "test_audio" / "vanilla.mp3"
 # scratch folder: /broadcast writes and deletes files there).
 CHUNKS_DIR = REPO_ROOT / "audio_chopeado"
 NON_WAV_DETAIL = {"detail": "Solo se permiten archivos .wav"}
+# Spec 004 AC-4.4: what vanilla.wav says. The app forces language="es", so Whisper
+# drops the English sentence at the end; the threshold below includes that loss.
+WER_REFERENCE = (
+    "Probando, probando, probando. Estamos probando la precisión del sistema de "
+    "transcripción. En un lugar de la mancha, de cuyo nombre no quiero acordarme, no ha "
+    "mucho tiempo que vivía un hidalgo de los de lanza en astillero, adarga antigua, "
+    "rocín flaco y galgo corredor. A wizard is never late, Frodo Baggins, nor is he "
+    "early, he arrives precisely when he means to."
+)
+# Plan section 2.7: lower case, no punctuation, single spaces, so "probando," and
+# "probando" count as the same word. jiwer 4 needs the last step to split into words.
+WER_TRANSFORM = Compose([
+    ToLowerCase(),
+    RemovePunctuation(),
+    RemoveMultipleSpaces(),
+    Strip(),
+    ReduceToListOfListOfWords(),
+])
+# Measured 2026-12-11 on CPU, Whisper tiny: 0.419 (100 runs, same value each time).
+# Threshold = measured + 0.10 (plan section 2.7).
+WER_THRESHOLD = 0.42 + 0.10
+WER_RUNS = 100  # benchmark only; about 7 s per transcription on CPU (100 runs: 12 min)
 
 
 @pytest.fixture
@@ -217,6 +242,45 @@ def test_broadcast_deletes_temp_file_when_transcription_fails(
                  RTsession_id=session_id)
 
     assert list(tmp_path.iterdir()) == []
+
+def transcribe_vanilla(client, headers):
+    """Supports spec 004 AC-4.4, AC-6.1: uploads vanilla.wav to /upload, checks the 200
+    and returns the segment texts joined with spaces (the hypothesis for wer())."""
+    response = send_wav(client, "/upload", VANILLA_WAV, headers)
+    assert response.status_code == 200
+    return " ".join(segment["text"] for segment in response.json()["transcription"])
+
+
+def word_error_rate(hypothesis):
+    """Supports spec 004 AC-4.4, AC-6.1: WER of hypothesis against WER_REFERENCE, both
+    normalised with WER_TRANSFORM."""
+    return wer(
+        WER_REFERENCE,
+        hypothesis,
+        reference_transform=WER_TRANSFORM,
+        hypothesis_transform=WER_TRANSFORM,
+    )
+
+
+def test_word_error_rate_below_threshold(transcribing_client, user_headers):
+    """Spec 004 AC-4.4: one transcription of vanilla.wav through /upload has a word error
+    rate at or below WER_THRESHOLD. A broken transcription scores near 1.0."""
+    score = word_error_rate(transcribe_vanilla(transcribing_client, user_headers))
+
+    assert score <= WER_THRESHOLD, score
+
+
+@pytest.mark.benchmark
+def test_word_error_rate_average(transcribing_client, user_headers):
+    """Spec 004 AC-6.1: average word error rate over WER_RUNS transcriptions of
+    vanilla.wav; run with `python -m pytest -m benchmark -s` to see it."""
+    total = 0.0
+    for _ in range(WER_RUNS):
+        total += word_error_rate(transcribe_vanilla(transcribing_client, user_headers))
+    average = total / WER_RUNS
+
+    print(f"Average WER over {WER_RUNS} runs: {average:.3f}")
+    assert average <= WER_THRESHOLD, average
 
 
 @pytest.mark.skip(reason="spec 004: rewrite with an admin token in the header to check the response body; access control is already tested in test_auth.py::TestAdminEndpoints (spec 003)")
@@ -440,33 +504,6 @@ async def test_battlefield():
                 assert resp.status_code == 200
                 print(f"Upload: {resp.json()['status']}")
         
-@pytest.mark.skip(reason="spec 004: needs Whisper and the audio files in ../test_audio or ../audio_chopeado; rewrite with the token in the Authorization header (spec 003 removed query tokens and soyadmin)")
-async def test_word_error_rate():
-
-    reference = "Probando, probando, probando. Estamos probando la precisión del sistema de transcripción.En un lugar de la mancha, de cuyo nombre no quiero acordarme, no ha mucho tiempo que vivía un hidalgo de los de lanza en astillero, adarga antigua, rocín flaco y galgo corredor.A wizard is never late, Frodo Baggins, nor is he early, he arrives precisely when he means to."
-    file_path = "../test_audio/vanilla.wav"   # Ruta del archivo real
-    sumWer = 0
-    exes= 10000
-
-    for i in range(exes):
-        with open(file_path, "rb") as file:
-            files = {"uploaded_file": (file_path, file, "audio/x-wav")}
-            response = client.put("/upload", params={"access_token": "soyadmin","iWordDetection":False}, files=files)
-
-            audio = response.json()["transcription"]
-            hypothesis = ""
-            for text in audio:
-                hypothesis = hypothesis + text["text"]
-            print(hypothesis)
-            sumWer += wer(reference, hypothesis)
-        
-
-    result = sumWer/exes
-
-    print(f"El WER transcribiendo {exes} veces es: {result}")
-
-    return 0
-
 @pytest.mark.skip(reason="spec 005: IWord(word=...) fails until the lastDetectedBy default is fixed; rewrite with an admin token in the header (spec 003 removed adminUname/adminpswd)")
 def test_admin_add_not_csv_iWords():
     csv = "../assets/controlador_gpu.py"

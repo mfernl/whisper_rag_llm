@@ -128,6 +128,8 @@ The async benchmarks use `AsyncClient` with `ASGITransport`, which doesn't run `
 1. Normalise both texts before `wer()`: lower case, no punctuation, single spaces (jiwer transforms: `ToLowerCase`, `RemovePunctuation`, `RemoveMultipleSpaces`, `Strip`, [jiwer usage](https://jitsi.github.io/jiwer/usage/)). Without this, "probando," vs "probando" counts as a wrong word, and the threshold would measure punctuation.
 2. Run the CI test once locally on CPU, read the WER, and run it 5 more times to check it is the same each time (Q4's assumption).
 3. Threshold = measured WER + 0.10, written in the test with a comment giving the date and the measured value. A change that breaks transcription gives a WER near 1.0, far above it.
+4. **Measured 2026-12-11** (CPU, Whisper tiny): WER 0.419, the same in 100 runs (the benchmark average is also 0.419). **Threshold: 0.52** (`0.42 + 0.10`). jiwer 4.0.0 also needs `ReduceToListOfListOfWords()` as the last transform, or `wer()` raises.
+5. Why the WER is that high: `/upload` forces `language="es"` (`app/main.py:333`), so Whisper tiny drops the English sentence at the end of `vanilla.wav` (it returns only `" F"`). That is 18 of the 62 reference words (deletions); the other 8 errors are tiny's Spanish mistakes (`idalo`, `delanza`, `adargan tigua`) and missing accents (`rocin`). The test pins today's behaviour; transcribing audio in other languages is out of scope for this spec.
 
 ### 2.8 `/hoststatus` without a GPU (R5, Q3)
 
