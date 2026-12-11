@@ -283,16 +283,27 @@ def test_word_error_rate_average(transcribing_client, user_headers):
     assert average <= WER_THRESHOLD, average
 
 
-@pytest.mark.skip(reason="spec 004: rewrite with an admin token in the header to check the response body; access control is already tested in test_auth.py::TestAdminEndpoints (spec 003)")
-def test_appstatus():
-    response = client.get("/appstatus", params = {"access_token": "soyadmin"})
+@pytest.fixture
+def admin_headers(admin):
+    """Supports spec 004 AC-4.5: the Authorization header of the `admin` fixture (lugia),
+    signed directly like user_headers."""
+    return bearer(create_access_token(admin.username))
+
+
+def test_appstatus(api_client, admin_headers):
+    """Spec 004 AC-4.5: an admin gets 200 from /appstatus with exactly the keys it
+    documents: uptime (text "H:MM:SS"), whisper_version (text), connected_clients (int).
+    Access control is tested in test_auth.py::TestAdminEndpoints (spec 003)."""
+    response = api_client.get("/appstatus", headers=admin_headers)
 
     assert response.status_code == 200
-    json_data = response.json()
-    assert isinstance(json_data["uptime"], str) 
-    assert isinstance(json_data["whisper_version"], str) 
-    assert isinstance(json_data["connected_clients"], int) 
-    
+    body = response.json()
+    assert set(body) == {"uptime", "whisper_version", "connected_clients"}
+    assert isinstance(body["uptime"], str)
+    assert isinstance(body["whisper_version"], str)
+    assert isinstance(body["connected_clients"], int)
+
+
 @pytest.mark.skip(reason="spec 004: reads GPU memory with torch.cuda and nvidia-smi; rewrite with an admin token in the header")
 def test_hoststatus():
     response = client.get("/hoststatus", params = {"access_token": "soyadmin"})
@@ -301,16 +312,22 @@ def test_hoststatus():
     json_data = response.json()
     assert isinstance(json_data["Memoria Reservada (GB)"], float) 
 
-@pytest.mark.skip(reason="spec 004: rewrite with an admin token in the header to check the response body; access control is already tested in test_auth.py::TestAdminEndpoints (spec 003)")
-def test_appstatistics():
-    response = client.get("/appstatistics", params = {"access_token": "soyadmin"})
+def test_appstatistics(api_client, admin_headers):
+    """Spec 004 AC-4.5: an admin gets 200 from /appstatistics with exactly its three
+    keys (Spanish names, plan section 2.6): two counters (int) and the total time spent
+    transcribing (text "H:MM:SS")."""
+    response = api_client.get("/appstatistics", headers=admin_headers)
 
     assert response.status_code == 200
-    json_data = response.json()
-    assert isinstance(json_data["Total queries recibidas"], int) 
-    assert isinstance(json_data["Total transcripcion de archivos completos"], int) 
-    assert isinstance(json_data["Tiempo total transcribiendo"], str) 
-
+    body = response.json()
+    assert set(body) == {
+        "Total queries recibidas",
+        "Total transcripcion de archivos completos",
+        "Tiempo total transcribiendo",
+    }
+    assert isinstance(body["Total queries recibidas"], int)
+    assert isinstance(body["Total transcripcion de archivos completos"], int)
+    assert isinstance(body["Tiempo total transcribiendo"], str)
 
 
 @pytest.mark.skip(reason="spec 004: needs Whisper, the test audio and a CUDA GPU (torch.cuda); load test or benchmark, decide there whether it runs in CI; rewrite with a header token (spec 003 removed query tokens and soyadmin)")

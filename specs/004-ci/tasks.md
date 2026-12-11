@@ -92,6 +92,7 @@ Before T1: commit `spec.md`, `plan.md` and this file as `docs(spec): add spec 00
   - Rewrite `test_appstatus` and `test_appstatistics` with an admin header token: 200 and the keys listed in plan section 2.6. Check the exact key names in `app/main.py` first and fix the plan if they differ.
 - **Done when:** both pass locally and in CI.
 - **Commit:** `test(api): check the app status and statistics bodies`
+- **Done 2026-12-11.** Both endpoints read module globals, not `lifespan`, so `api_client` is enough. New fixture `admin_headers` (signed token, like `user_headers`); the `admin` fixture moved from `test_auth.py` to `conftest.py` (separate refactor commit). Each test checks the exact key set and the type of each value. Key names in `app/main.py` match the plan; the three statistics keys are now listed there. Red check: renaming `connected_clients` and `Total queries recibidas` in `app/main.py` makes each test fail; restored. Found: `python -m pytest tests\test_auth.py` alone fails `test_import_runs_no_commands` (`app` has no attribute `main` when nothing imported it before); the full suite and CI pass. Not fixed here.
 
 ### T8. `/hoststatus` without a GPU
 - **Closes:** AC-5.1, AC-3.3 (this test) · **Depends on:** T1.

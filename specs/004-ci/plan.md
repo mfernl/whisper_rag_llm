@@ -115,7 +115,7 @@ The module-level `client = TestClient(app)` (`tests/test_fastapi.py:19`) goes aw
 | `test_upload_notWavFile`, `test_broadcastnotWavFile` | `test_upload_rejects_non_wav`, `test_broadcast_rejects_non_wav`: 400 "Solo se permiten archivos .wav" (`app/main.py:164`, `:248`), worker never called | AC-4.2 |
 | `test_subir_archivos_RT`, `test_transmision_w_session_closed` | `test_realtime_session_flow` (create, send the chunks, close: 200 each, `full_transcription` non-empty); `test_broadcast_after_close_rejected` (404, the session no longer exists, spec 003 AC-3.5) | AC-4.3 |
 | `test_word_error_rate` | `test_word_error_rate_below_threshold` (one run, CI) + `test_word_error_rate_average` (`benchmark`) | AC-4.4, AC-6.1 |
-| `test_appstatus`, `test_appstatistics` | Same names: 200 and the keys `uptime`, `whisper_version`, `connected_clients` / the three statistics keys | AC-4.5 |
+| `test_appstatus`, `test_appstatistics` | Same names: 200 and the keys `uptime`, `whisper_version`, `connected_clients` / the three statistics keys `Total queries recibidas`, `Total transcripcion de archivos completos`, `Tiempo total transcribiendo` (checked in `app/main.py` at T7; Spanish names stay) | AC-4.5 |
 | `test_hoststatus` | `test_hoststatus_without_gpu`: `torch.cuda.is_available` patched to `False`, 200, CPU and RAM numbers, GPU keys `null` | AC-5.1 |
 | `test_subir_archivo_async`, `test_subir_archivos_varias_sesiones_RT`, `test_battlefield`, `test_subir_archivo_async_word_detection` | Same names, `@pytest.mark.benchmark`, `torch.cuda` lines removed, header tokens, timings printed instead of GPU memory asserts | AC-6.1, AC-6.2 |
 
