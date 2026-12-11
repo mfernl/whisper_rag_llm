@@ -115,7 +115,7 @@ The module-level `client = TestClient(app)` (`tests/test_fastapi.py:19`) goes aw
 | `test_upload_notWavFile`, `test_broadcastnotWavFile` | `test_upload_rejects_non_wav`, `test_broadcast_rejects_non_wav`: 400 "Solo se permiten archivos .wav" (`app/main.py:164`, `:248`), worker never called | AC-4.2 |
 | `test_subir_archivos_RT`, `test_transmision_w_session_closed` | `test_realtime_session_flow` (create, send the chunks, close: 200 each, `full_transcription` non-empty); `test_broadcast_after_close_rejected` (404, the session no longer exists, spec 003 AC-3.5) | AC-4.3 |
 | `test_word_error_rate` | `test_word_error_rate_below_threshold` (one run, CI) + `test_word_error_rate_average` (`benchmark`) | AC-4.4, AC-6.1 |
-| `test_appstatus`, `test_appstatistics` | Same names: 200 and the keys `uptime`, `whisper_version`, `connected_clients` / the three statistics keys `Total queries recibidas`, `Total transcripcion de archivos completos`, `Tiempo total transcribiendo` (checked in `app/main.py` at T7; Spanish names stay) | AC-4.5 |
+| `test_appstatus`, `test_appstatistics` | Same names: 200 and the keys `uptime`, `whisper_version`, `connected_clients` / `/appstatistics` keys `total_queries` (int), `file_transcriptions` (int), `transcribing_time` (text `H:MM:SS`). Renamed from the Spanish keys at T8 (spec Q8); `test_appstatistics` changes with them | AC-4.5 |
 | `test_hoststatus` | `test_hoststatus_without_gpu`: `torch.cuda.is_available` patched to `False`, 200, CPU and RAM numbers, GPU keys `null` | AC-5.1 |
 | `test_subir_archivo_async`, `test_subir_archivos_varias_sesiones_RT`, `test_battlefield`, `test_subir_archivo_async_word_detection` | Same names, `@pytest.mark.benchmark`, `torch.cuda` lines removed, header tokens, timings printed instead of GPU memory asserts | AC-6.1, AC-6.2 |
 
@@ -131,16 +131,32 @@ The async benchmarks use `AsyncClient` with `ASGITransport`, which doesn't run `
 4. **Measured 2026-12-11** (CPU, Whisper tiny): WER 0.419, the same in 100 runs (the benchmark average is also 0.419). **Threshold: 0.52** (`0.42 + 0.10`). jiwer 4.0.0 also needs `ReduceToListOfListOfWords()` as the last transform, or `wer()` raises.
 5. Why the WER is that high: `/upload` forces `language="es"` (`app/main.py:333`), so Whisper tiny drops the English sentence at the end of `vanilla.wav` (it returns only `" F"`). That is 18 of the 62 reference words (deletions); the other 8 errors are tiny's Spanish mistakes (`idalo`, `delanza`, `adargan tigua`) and missing accents (`rocin`). `language="es"` is on purpose: the app's audio is in Spanish, and larger Whisper models still transcribed the English part well with it. The loss comes from `tiny` (constitution section 2). The test pins today's behaviour with `tiny`; if the model changes, measure again and update the threshold.
 
-### 2.8 `/hoststatus` without a GPU (R5, Q3)
+### 2.8 `/hoststatus` without a GPU (R5, Q3, Q8)
 
 ```python
+cpu = psutil.cpu_percent()
+ram = psutil.virtual_memory().percent
 if torch.cuda.is_available():
-    ...  # today's code: memory from torch.cuda, temperature from nvidia-smi
+    ...  # today's code: memory from torch.cuda, temperature from nvidia-smi; rounding here
 else:
-    total_mem = reserved_mem = allocated_mem = free_mem = temperatura = None
+    device = total_mem = reserved_mem = allocated_mem = free_mem = temperature = None
+return {...}  # one return, so both cases have the same keys (Q3)
 ```
 
-The rounding (`round(x / 1e9, 2)`) moves into the `if`, since `None / 1e9` fails. Same keys in both cases (Q3). The Spanish key names stay (renaming them is out of scope).
+The rounding (`round(x / 1e9, 2)`) moves into the `if`, since `None / 1e9` fails. One `return` after the `if`/`else`, so both cases give the same keys by construction (Q3).
+
+Keys (spec Q8, 2026-12-11; before: Spanish names, kept out of scope):
+
+| Key | Value with a GPU | Without |
+|---|---|---|
+| `cpu_percent` | `psutil.cpu_percent()` (float) | same |
+| `ram_percent` | `psutil.virtual_memory().percent` (float) | same |
+| `gpu_device` | `torch.cuda.current_device()` (int) | `null` |
+| `gpu_total_mem_gb` | total GPU memory, GB, 2 decimals | `null` |
+| `gpu_reserved_mem_gb` | memory reserved by PyTorch | `null` |
+| `gpu_torch_mem_gb` | memory allocated by PyTorch | `null` |
+| `gpu_free_mem_gb` | reserved minus allocated | `null` |
+| `gpu_temp_c` | `nvidia-smi` temperature as a number (int) | `null` |
 
 ### 2.9 pytest options (R6, AC-1.5)
 

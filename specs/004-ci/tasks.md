@@ -95,10 +95,11 @@ Before T1: commit `spec.md`, `plan.md` and this file as `docs(spec): add spec 00
 - **Done 2026-12-11.** Both endpoints read module globals, not `lifespan`, so `api_client` is enough. New fixture `admin_headers` (signed token, like `user_headers`); the `admin` fixture moved from `test_auth.py` to `conftest.py` (separate refactor commit). Each test checks the exact key set and the type of each value. Key names in `app/main.py` match the plan; the three statistics keys are now listed there. Red check: renaming `connected_clients` and `Total queries recibidas` in `app/main.py` makes each test fail; restored. Found: `python -m pytest tests\test_auth.py` alone fails `test_import_runs_no_commands` (`app` has no attribute `main` when nothing imported it before); the full suite and CI pass. Not fixed here.
 
 ### T8. `/hoststatus` without a GPU
-- **Closes:** AC-5.1, AC-3.3 (this test) · **Depends on:** T1.
+- **Closes:** AC-5.1, AC-3.3 (this test), Q8 (key names; AC-4.5 changes with it) · **Depends on:** T1, T7.
 - **Steps:**
-  - Test first: `test_hoststatus_without_gpu`, `torch.cuda.is_available` patched to `False`, admin token: 200, CPU and RAM numbers, GPU keys `null`. Red: today it answers 500.
-  - `app/main.py` `requestHostStatus()`: the `if torch.cuda.is_available()` branch of plan section 2.8; rounding inside the `if`.
+  - Test first: `test_hoststatus_without_gpu`, `torch.cuda.is_available` patched to `False`, admin token: 200, exactly the keys of plan section 2.8, CPU and RAM numbers, GPU keys `null`. Red: today it answers 500.
+  - `app/main.py` `requestHostStatus()`: the `if torch.cuda.is_available()` branch of plan section 2.8; rounding inside the `if`; one `return` with the Q8 keys.
+  - `/appstatistics`: rename its keys (plan section 2.6); update `test_appstatistics` first (red), then the endpoint.
   - Delete the old `test_hoststatus`.
   - AC-5.2: if a GPU machine is at hand, call `/hoststatus` by hand and check the GPU numbers; otherwise say so in the task's "Done" note.
 - **Done when:** the test passes locally and in CI.

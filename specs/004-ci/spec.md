@@ -3,7 +3,7 @@
 - **Status:** Approved 2026-12-08. Section 7 answered 2026-12-07
 - **Phase:** 4
 - **Issue / branch:** #5 · `004-ci` (the PR closes #5)
-- **Last updated:** 2026-12-09 (AC-4.6 added: bug found in T5). 2026-12-08 (approved). 2026-12-07 (Q1-Q7 answered; AC-1.1, AC-4.4, R6 rewritten; AC-2.3 added; `test_word_error_rate` has no assert)
+- **Last updated:** 2026-12-11 (scope change, Q8: English snake_case keys for `/hoststatus` and `/appstatistics`; AC-4.5, AC-5.1, AC-5.2 reworded). 2026-12-09 (AC-4.6 added: bug found in T5). 2026-12-08 (approved). 2026-12-07 (Q1-Q7 answered; AC-1.1, AC-4.4, R6 rewritten; AC-2.3 added; `test_word_error_rate` has no assert)
 - **Related:** `docs/decisions/0001-branch-per-spec-and-ci.md`, `docs/decisions/0005-every-change-through-a-pull-request.md` and `0006-httpx2-for-tests.md` (new, this spec), `specs/constitution.md` (section 1 stack, section 2 memory risk, section 3 quality gates), `specs/003-security-fixes/spec.md` (out of scope: tests needing audio, Whisper or a GPU)
 
 > New work, not retroactive: section 3 describes the code **as it is now** (line numbers as of `0ad62d1`),
@@ -31,6 +31,7 @@ The spec also covers two smaller items that were already assigned to Phase 4: re
 - Rewriting the 14 "spec 004" tests in `tests/test_fastapi.py` so they run on a CPU with header tokens; the benchmarks are marked and left out of the default run (Q2), and the word error rate test is split into a CI check and a benchmark (Q4).
 - Test audio paths relative to the repo; the Whisper model folder from the environment.
 - `/hoststatus` works on a machine without a GPU (Q3). Today it crashes with a 500 on any CPU-only machine, Render included.
+- Renaming the response keys of `/hoststatus` and `/appstatistics` to English snake_case, like `/appstatus` (Q8, added 2026-12-11).
 - Replacing `httpx==0.28.1` with `httpx2` (constitution section 1 amendment; section 1 asks for an ADR for any stack change, ADR 0006).
 - Measuring the memory of the API with Whisper tiny loaded under a 512 MB limit, and recording the result (Q5).
 
@@ -107,14 +108,14 @@ The spec also covers two smaller items that were already assigned to Phase 4: re
 - **AC-4.2** IF a user uploads a file that is not `.wav` to `/upload` or `/broadcast`, THEN THE SYSTEM SHALL reject it with an error status and transcribe nothing (exact status as the endpoints return today; recorded in the plan).
 - **AC-4.3** WHEN a user creates a real-time session, sends the chunks in `audio_chopeado/` to `/broadcast` and closes the session, THE SYSTEM SHALL answer 200 to each step; IF a chunk is sent after the session is closed, THEN THE SYSTEM SHALL reject it.
 - **AC-4.4** WHEN `vanilla.wav` is transcribed once through `/upload`, THE SYSTEM SHALL reach a word error rate against its reference text at or below a threshold fixed in the plan (Q4).
-- **AC-4.5** WHEN an admin calls `/appstatus` or `/appstatistics`, THE SYSTEM SHALL answer 200 with the fields the endpoint documents (listed in the plan).
+- **AC-4.5** WHEN an admin calls `/appstatus` or `/appstatistics`, THE SYSTEM SHALL answer 200 with exactly the keys listed in the plan (`/appstatistics`: the English keys of Q8).
 - **AC-4.6** IF transcription fails in `/upload` or `/broadcast`, THEN THE SYSTEM SHALL delete the temporary audio file and let the original error through. (Added 2026-12-09, found in T5: `path_archivo` was assigned inside the `try` after the transcription call, so the `finally` raised `UnboundLocalError`, hid the real error and left the file on disk.)
 
 ### R5. `/hoststatus` works without a GPU
 **As** the admin, **I want** `/hoststatus` to answer on a server without a GPU, **so that** it works on Render and in CI.
 
-- **AC-5.1** WHEN an admin calls `/hoststatus` on a machine without CUDA, THE SYSTEM SHALL answer 200 with the CPU and RAM usage, and the GPU fields as Q3 decides.
-- **AC-5.2** WHEN an admin calls `/hoststatus` on a machine with CUDA, THE SYSTEM SHALL keep returning the GPU memory and temperature it returns today (not checked in CI; checked by hand if a GPU is at hand).
+- **AC-5.1** WHEN an admin calls `/hoststatus` on a machine without CUDA, THE SYSTEM SHALL answer 200 with the CPU and RAM usage and every GPU key present with a `null` value (Q3; key names as Q8).
+- **AC-5.2** WHEN an admin calls `/hoststatus` on a machine with CUDA, THE SYSTEM SHALL return the GPU device, memory and temperature under the Q8 keys, with the same keys as AC-5.1 (not checked in CI; checked by hand if a GPU is at hand).
 
 ### R6. Benchmarks don't run by default
 **As** the developer, **I want** the load tests and benchmarks kept out of the default run, **so that** CI stays fast and its result doesn't depend on the runner's speed.
@@ -168,6 +169,7 @@ All answered 2026-12-07 (Claude's suggestions accepted).
 - **Q1. Which events trigger the workflow?** **Answered: (b)** `push` to `main` + `pull_request` to `main`. Rejected (a), `push` to any branch: a push to a branch with an open PR would run twice (once per event), and with one PR per spec every branch gets a PR anyway (AC-1.1). *(Claude's judgment.)*
 - **Q2. What to do with the benchmarks?** **Answered: (a)** mark them `@pytest.mark.benchmark`, exclude the marker by default in the pytest options, rewrite them for CPU, run them by hand with `-m benchmark` ([pytest: custom markers](https://docs.pytest.org/en/stable/example/markers.html)). They stay next to the code they measure, and pytest still collects them, so an import error in them is still seen. Rejected: a script outside `tests/` (b), deleting them (c).
 - **Q3. What does `/hoststatus` return without a GPU?** **Answered: (a)** the GPU fields with `null` values: clients see the same keys on every server, and `null` says "no GPU" explicitly (AC-5.1). *(Claude's judgment.)*
+- **Q8. English key names for `/hoststatus` and `/appstatistics`?** (Added and answered 2026-12-11, during T8: scope change.) **Answered:** yes, both endpoints, in snake_case like `/appstatus` (`uptime`, `whisper_version`, `connected_clients`). Before, plan section 2.8 kept the Spanish names out of scope. Why: one style across the admin endpoints, English everywhere (CLAUDE.md section 1), and snake_case keys read as `body.cpu_percent` in a client ([Zalando RESTful API guidelines, rule 118](https://opensource.zalando.com/restful-api-guidelines/#118)). No code in the repo reads these keys (checked 2026-12-11), so nothing else changes. The new names are in plan sections 2.6 and 2.8; units go in the key, so values are plain numbers (the temperature too, no `"°C"` text).
 - **Q4. Word error rate: CI test or benchmark?** **Answered: both, split.** `test_word_error_rate` (`:425`) transcribes `vanilla.wav` 10,000 times, prints the average and asserts nothing: as written, it is a benchmark. It becomes two tests:
   - a **regression test** in CI: one transcription, `wer <= threshold` (AC-4.4). It catches a broken model load, broken audio decoding or broken segment joining, which status-code checks miss. The threshold is the WER measured once on CPU plus a margin (value in the plan).
   - a **benchmark** (Q2): the many-run average, for comparing models or settings (AC-6.1).
