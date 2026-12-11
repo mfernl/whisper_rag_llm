@@ -118,3 +118,50 @@ class TestLifespan:
         assert isinstance(seen["model"], FakeModel)
         assert seen["worker_alive"]
         assert not main.app.state.worker.is_alive()
+
+
+@pytest.fixture
+def load_model_calls(monkeypatch):
+    """Supports spec 004 AC-3.2: replaces whisper.load_model with a fake that records
+    its arguments (model name and keyword arguments), so load_whisper_model() runs
+    without downloading the model."""
+    calls = []
+
+    def fake_load_model(name, **kwargs):
+        calls.append((name, kwargs))
+        return FakeModel()
+
+    monkeypatch.setattr(whisper, "load_model", fake_load_model)
+    return calls
+
+
+class TestWhisperCacheDir:
+
+    def test_load_model_uses_env_folder(self, monkeypatch, load_model_calls, tmp_path):
+        """Spec 004 AC-3.2: with WHISPER_CACHE_DIR set, load_whisper_model() asks Whisper
+        to keep the model in that folder (download_root), so CI and Windows can choose it."""
+        monkeypatch.setenv("WHISPER_CACHE_DIR", str(tmp_path))
+
+        main.load_whisper_model()
+
+        assert load_model_calls == [
+            (main.LOAD_MODEL, {"device": main.DEVICE, "download_root": str(tmp_path)})
+        ]
+
+    def test_load_model_default_folder(self, monkeypatch, load_model_calls):
+        """Spec 004 AC-3.2: without WHISPER_CACHE_DIR, the model folder is the one the
+        Docker image and the compose volume already use, so they keep working unchanged."""
+        monkeypatch.delenv("WHISPER_CACHE_DIR", raising=False)
+
+        main.load_whisper_model()
+
+        assert load_model_calls == [
+            (main.LOAD_MODEL, {"device": main.DEVICE, "download_root": "/user_home/.cache/whisper"})
+        ]
+
+    def test_model_is_tiny(self, load_model_calls):
+        """Spec 004 AC-3.2: the model is Whisper tiny. The CI cache key (whisper-tiny-v1)
+        and the 512 MB memory budget (R8) assume it; change them before changing this."""
+        main.load_whisper_model()
+
+        assert load_model_calls[0][0] == "tiny"

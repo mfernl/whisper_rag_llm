@@ -18,7 +18,7 @@ from queue import Queue
 from threading import Thread
 from sqlalchemy.orm import Session
 from app.database import get_db, SessionLocal, get_engine
-from app.config import get_secret_key
+from app.config import get_secret_key, get_whisper_cache_dir
 from app.models import User, IWord, WordDetectionLog
 from app.security import hash_password, verify_password
 import csv
@@ -51,7 +51,7 @@ transcription_queue = Queue() #cola para manejar todas las peticiones
 
 def load_whisper_model():
     """Loads Whisper. Called once, at startup (spec 003 AC-6.2); tests replace it with a fake."""
-    return whisper.load_model(LOAD_MODEL, device=DEVICE, download_root="/user_home/.cache/whisper")
+    return whisper.load_model(LOAD_MODEL, device=DEVICE, download_root=get_whisper_cache_dir())
 
 
 # Startup runs up to "yield", shutdown runs after it (spec 003 plan section 2.8).
@@ -191,10 +191,12 @@ async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetecti
         raise HTTPException(status_code=500, detail=f"Error procesando el audio: {str(e)}")
 
     audio = await save_temp_audio(wav_buffer.getvalue(),RT_DIR)
+    # Before the try: if transcription fails, finally still knows which file to delete
+    # and the original error is not hidden by an UnboundLocalError (spec 004 AC-4.6).
+    path_archivo = os.path.join(RT_DIR,audio)
     try:
         out = await generar_transcripcion(audio,RT_DIR)
         sesiones[RTsession_id]["transcription"].append(out)
-        path_archivo = os.path.join(RT_DIR,audio)
     finally:
         os.remove(path_archivo)
 
@@ -277,9 +279,10 @@ async def upload_archivo(uploaded_file: UploadFile, iWordDetection: bool, user: 
     }
 
     nombre = await save_temp_audio(wav_buffer.getvalue(),TEMP_DIR)
+    # Before the try, as in /broadcast (spec 004 AC-4.6).
+    path_archivo = os.path.join(TEMP_DIR,nombre)
     try:
         out = await generar_transcripcion(nombre,TEMP_DIR) #Temp dir, archivos se eliminan despues de transcribir
-        path_archivo = os.path.join(TEMP_DIR,nombre)
     finally:
         os.remove(path_archivo)
 
@@ -500,23 +503,35 @@ async def requestHostStatus(admin: User = Depends(require_admin)):   # admin onl
 
     cpu = psutil.cpu_percent()
     ram = psutil.virtual_memory().percent
-    total_mem = torch.cuda.get_device_properties(0).total_memory  # Total de la GPU
-    reserved_mem = torch.cuda.memory_reserved(0)  # Memoria reservada por PyTorch
-    allocated_mem = torch.cuda.memory_allocated(0)  # Memoria en uso por PyTorch
-    free_mem = reserved_mem - allocated_mem  # Memoria realmente libre
 
-    result = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],capture_output=True,text=True)
-    temperatura = f"{result.stdout.strip()}°C"
+    # Spec 004 R5: without CUDA, every GPU value is None (Q3); one return, so both cases
+    # have the same keys (Q8, plan section 2.8). Rounding only here: None / 1e9 fails.
+    if torch.cuda.is_available():
+        device = torch.cuda.current_device()
+        total_mem = round(torch.cuda.get_device_properties(0).total_memory / 1e9, 2)
+        reserved = torch.cuda.memory_reserved(0)    # reserved by PyTorch
+        allocated = torch.cuda.memory_allocated(0)  # in use by PyTorch
+        reserved_mem = round(reserved / 1e9, 2)
+        allocated_mem = round(allocated / 1e9, 2)
+        free_mem = round((reserved - allocated) / 1e9, 2)
+        result = subprocess.run(
+            ["nvidia-smi", "--id=0", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True,
+        )
+        temperature = int(result.stdout.strip())
+    else:
+        device = total_mem = reserved_mem = allocated_mem = free_mem = temperature = None
 
-
-
-    return {"Porcentage de uso de la cpu": cpu,
-    "Porcentage de uso de la ram": ram,
-    "Memoria Total (GB)": round(total_mem / 1e9,2),
-    "Memoria Reservada (GB)": round(reserved_mem / 1e9,2),
-    "Memoria Usada por PyTorch (GB)": round(allocated_mem / 1e9,2),
-    "Memoria Libre (GB)": round(free_mem / 1e9,2),
-    "Temperatura de la GPU": temperatura}
+    return {
+        "cpu_percent": cpu,
+        "ram_percent": ram,
+        "gpu_device": device,
+        "gpu_total_mem_gb": total_mem,
+        "gpu_reserved_mem_gb": reserved_mem,
+        "gpu_torch_mem_gb": allocated_mem,
+        "gpu_free_mem_gb": free_mem,
+        "gpu_temp_c": temperature,
+    }
 
 @app.get("/appstatistics")
 async def requestAppStatistics(admin: User = Depends(require_admin)):   # admin only (spec 003 R7)
@@ -525,9 +540,9 @@ async def requestAppStatistics(admin: User = Depends(require_admin)):   # admin 
     QUERIES_RECEIVED += 1
 
     return {
-        "Total queries recibidas": QUERIES_RECEIVED,
-        "Total transcripcion de archivos completos": FILE_TRANSCRIPTIONS,
-        "Tiempo total transcribiendo": str(timedelta(seconds=int(TIME_SPENT_TRANSCRIPTING.total_seconds())))
+        "total_queries": QUERIES_RECEIVED,
+        "file_transcriptions": FILE_TRANSCRIPTIONS,
+        "transcribing_time": str(timedelta(seconds=int(TIME_SPENT_TRANSCRIPTING.total_seconds())))
     }
 
 @app.post("/addIWordsCsv")
