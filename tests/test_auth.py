@@ -660,18 +660,6 @@ class TestLogout:
         assert stored_row(db_session, articuno_ref).revoked_at is None
 
 
-@pytest.fixture
-def admin(db_session):
-    """Supports spec 003 AC-3.4, AC-7.1, AC-7.2: an admin, "lugia", stored as the
-    create-admin script stores one (a users row with is_admin true, ADR 0004)."""
-    from app.models import User
-
-    lugia = User(username="lugia", password=hash_password("admin123"), is_admin=True)
-    db_session.add(lugia)
-    db_session.commit()
-    return lugia
-
-
 def admin_request(api_client, endpoint, headers):
     """Supports spec 003 AC-7.1, AC-7.2: calls one of the six admin endpoints with a request
     it accepts once the caller is allowed in, so a 200 means "allowed" and nothing else."""

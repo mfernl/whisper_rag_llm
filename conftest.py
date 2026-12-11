@@ -159,6 +159,16 @@ def user(db_session):
      db_session.commit()
      return user1
 
+@pytest.fixture
+def admin(db_session):
+    """Supports spec 003 AC-3.4, AC-7.1, AC-7.2 and spec 004 AC-4.5: an admin, "lugia",
+    stored as the create-admin script stores one (a users row with is_admin true,
+    ADR 0004)."""
+    lugia = User(username="lugia", password=hash_password("admin123"), is_admin=True)
+    db_session.add(lugia)
+    db_session.commit()
+    return lugia
+
 @pytest.fixture(scope="function")
 def rt(db_session, user):
     rtses = RealTimeSession(session_id = "articuno#12", username = user.username)
