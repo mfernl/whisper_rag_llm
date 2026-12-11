@@ -304,30 +304,44 @@ def test_appstatus(api_client, admin_headers):
     assert isinstance(body["connected_clients"], int)
 
 
-@pytest.mark.skip(reason="spec 004: reads GPU memory with torch.cuda and nvidia-smi; rewrite with an admin token in the header")
-def test_hoststatus():
-    response = client.get("/hoststatus", params = {"access_token": "soyadmin"})
+HOSTSTATUS_GPU_KEYS = {
+    "gpu_device",
+    "gpu_total_mem_gb",
+    "gpu_reserved_mem_gb",
+    "gpu_torch_mem_gb",
+    "gpu_free_mem_gb",
+    "gpu_temp_c",
+}
+
+
+def test_hoststatus_without_gpu(api_client, admin_headers, monkeypatch):
+    """Spec 004 AC-5.1, Q3, Q8: with CUDA unavailable (patched, so a machine with a GPU
+    tests this branch too), an admin gets 200 from /hoststatus with every key of plan
+    section 2.8: CPU and RAM usage as numbers, each GPU key present and null."""
+    monkeypatch.setattr(main.torch.cuda, "is_available", lambda: False)
+
+    response = api_client.get("/hoststatus", headers=admin_headers)
 
     assert response.status_code == 200
-    json_data = response.json()
-    assert isinstance(json_data["Memoria Reservada (GB)"], float) 
+    body = response.json()
+    assert set(body) == {"cpu_percent", "ram_percent"} | HOSTSTATUS_GPU_KEYS
+    assert isinstance(body["cpu_percent"], float)
+    assert isinstance(body["ram_percent"], float)
+    assert all(body[key] is None for key in HOSTSTATUS_GPU_KEYS), body
+
 
 def test_appstatistics(api_client, admin_headers):
-    """Spec 004 AC-4.5: an admin gets 200 from /appstatistics with exactly its three
-    keys (Spanish names, plan section 2.6): two counters (int) and the total time spent
-    transcribing (text "H:MM:SS")."""
+    """Spec 004 AC-4.5, Q8: an admin gets 200 from /appstatistics with exactly its three
+    keys (plan section 2.6): two counters (int) and the total time spent transcribing
+    (text "H:MM:SS")."""
     response = api_client.get("/appstatistics", headers=admin_headers)
 
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {
-        "Total queries recibidas",
-        "Total transcripcion de archivos completos",
-        "Tiempo total transcribiendo",
-    }
-    assert isinstance(body["Total queries recibidas"], int)
-    assert isinstance(body["Total transcripcion de archivos completos"], int)
-    assert isinstance(body["Tiempo total transcribiendo"], str)
+    assert set(body) == {"total_queries", "file_transcriptions", "transcribing_time"}
+    assert isinstance(body["total_queries"], int)
+    assert isinstance(body["file_transcriptions"], int)
+    assert isinstance(body["transcribing_time"], str)
 
 
 @pytest.mark.skip(reason="spec 004: needs Whisper, the test audio and a CUDA GPU (torch.cuda); load test or benchmark, decide there whether it runs in CI; rewrite with a header token (spec 003 removed query tokens and soyadmin)")

@@ -503,23 +503,35 @@ async def requestHostStatus(admin: User = Depends(require_admin)):   # admin onl
 
     cpu = psutil.cpu_percent()
     ram = psutil.virtual_memory().percent
-    total_mem = torch.cuda.get_device_properties(0).total_memory  # Total de la GPU
-    reserved_mem = torch.cuda.memory_reserved(0)  # Memoria reservada por PyTorch
-    allocated_mem = torch.cuda.memory_allocated(0)  # Memoria en uso por PyTorch
-    free_mem = reserved_mem - allocated_mem  # Memoria realmente libre
 
-    result = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],capture_output=True,text=True)
-    temperatura = f"{result.stdout.strip()}°C"
+    # Spec 004 R5: without CUDA, every GPU value is None (Q3); one return, so both cases
+    # have the same keys (Q8, plan section 2.8). Rounding only here: None / 1e9 fails.
+    if torch.cuda.is_available():
+        device = torch.cuda.current_device()
+        total_mem = round(torch.cuda.get_device_properties(0).total_memory / 1e9, 2)
+        reserved = torch.cuda.memory_reserved(0)    # reserved by PyTorch
+        allocated = torch.cuda.memory_allocated(0)  # in use by PyTorch
+        reserved_mem = round(reserved / 1e9, 2)
+        allocated_mem = round(allocated / 1e9, 2)
+        free_mem = round((reserved - allocated) / 1e9, 2)
+        result = subprocess.run(
+            ["nvidia-smi", "--id=0", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True,
+        )
+        temperature = int(result.stdout.strip())
+    else:
+        device = total_mem = reserved_mem = allocated_mem = free_mem = temperature = None
 
-
-
-    return {"Porcentage de uso de la cpu": cpu,
-    "Porcentage de uso de la ram": ram,
-    "Memoria Total (GB)": round(total_mem / 1e9,2),
-    "Memoria Reservada (GB)": round(reserved_mem / 1e9,2),
-    "Memoria Usada por PyTorch (GB)": round(allocated_mem / 1e9,2),
-    "Memoria Libre (GB)": round(free_mem / 1e9,2),
-    "Temperatura de la GPU": temperatura}
+    return {
+        "cpu_percent": cpu,
+        "ram_percent": ram,
+        "gpu_device": device,
+        "gpu_total_mem_gb": total_mem,
+        "gpu_reserved_mem_gb": reserved_mem,
+        "gpu_torch_mem_gb": allocated_mem,
+        "gpu_free_mem_gb": free_mem,
+        "gpu_temp_c": temperature,
+    }
 
 @app.get("/appstatistics")
 async def requestAppStatistics(admin: User = Depends(require_admin)):   # admin only (spec 003 R7)
@@ -528,9 +540,9 @@ async def requestAppStatistics(admin: User = Depends(require_admin)):   # admin 
     QUERIES_RECEIVED += 1
 
     return {
-        "Total queries recibidas": QUERIES_RECEIVED,
-        "Total transcripcion de archivos completos": FILE_TRANSCRIPTIONS,
-        "Tiempo total transcribiendo": str(timedelta(seconds=int(TIME_SPENT_TRANSCRIPTING.total_seconds())))
+        "total_queries": QUERIES_RECEIVED,
+        "file_transcriptions": FILE_TRANSCRIPTIONS,
+        "transcribing_time": str(timedelta(seconds=int(TIME_SPENT_TRANSCRIPTING.total_seconds())))
     }
 
 @app.post("/addIWordsCsv")

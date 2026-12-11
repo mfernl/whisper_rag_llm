@@ -104,6 +104,7 @@ Before T1: commit `spec.md`, `plan.md` and this file as `docs(spec): add spec 00
   - AC-5.2: if a GPU machine is at hand, call `/hoststatus` by hand and check the GPU numbers; otherwise say so in the task's "Done" note.
 - **Done when:** the test passes locally and in CI.
 - **Commit:** `fix(api): answer /hoststatus on machines without a GPU`
+- **Done 2026-12-11.** Scope change first (spec Q8, own commit): English snake_case keys for `/hoststatus` and `/appstatistics`. `test_hoststatus_without_gpu` patches `main.torch.cuda.is_available` to `False`, so a GPU machine tests this branch too; checks the 8 keys of plan section 2.8, CPU and RAM as floats, every GPU key `null` (`HOSTSTATUS_GPU_KEYS`). `test_appstatistics` uses the new keys. Red: the old endpoint raised `Torch not compiled with CUDA enabled` and the statistics test saw the Spanish keys; also `if torch.cuda.is_available:` (no brackets, the function object is always true) fails the test. Endpoint: one `return` after `if`/`else`, so both cases have the same keys; `gpu_temp_c` is an `int` (`nvidia-smi --id=0`, same GPU as the memory calls). AC-5.2: no GPU at hand; a throwaway test (not committed) faked the `torch.cuda` calls and `nvidia-smi` and got 200 with the 8 keys and numbers. Full suite locally: 124 passed, 10 skipped, 1 deselected.
 
 ### T9. The 4 benchmarks
 - **Closes:** AC-3.3, AC-6.1, AC-6.2 · **Depends on:** T2, T4.
