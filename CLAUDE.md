@@ -45,8 +45,8 @@ Shared rules: `specs/constitution.md` (v3.4.0). Decisions: `docs/decisions/` (ne
 
 - **Phase 1** (data model, `specs/001-data-model`) and **Phase 2** (Postgres + pgvector + Alembic, `specs/002-postgres-pgvector`): **closed**. PR #1 merged 2026-11-29 (`2fcc8b3`). `tests\test_db.py`: 18 passed.
 - **Phase 3** (security fixes and session handling, `specs/003-security-fixes`): **closed**. PR #4 merged 2026-12-05 (`0821cb5`), closes issue #3. Full suite: 109 passed, 20 skipped (each skip names spec 004 or 005). Auth design: `docs/architecture.md` section 8.
-- **Phase 4** (CI, `specs/004-ci`, issue #5, draft PR to `main`): **in progress**. T1 to T6 done (workflow, `pytest.ini`, `WHISPER_CACHE_DIR`, audio fixtures, upload and real-time tests; AC-4.6 added for a temp-file bug fixed in T5; T6 word error rate: threshold 0.52, measured 0.419 with `tiny`; measure again if the model changes). Full suite locally: 121 passed, 13 skipped, 1 deselected (benchmark).
-- **Branch now:** `004-ci` (pushed). **Next: T7** `/appstatus` and `/appstatistics` bodies, then T8 to T14 in `specs/004-ci/tasks.md`. First check the PR's CI runs (`32c1905` was the first that downloads Whisper; T6 adds the WER test).
+- **Phase 4** (CI, `specs/004-ci`, issue #5, draft PR to `main`): **in progress**. T1 to T7 done (workflow, `pytest.ini`, `WHISPER_CACHE_DIR`, audio fixtures, upload and real-time tests; AC-4.6 added for a temp-file bug fixed in T5; T6 word error rate: threshold 0.52, measured 0.419 with `tiny`; measure again if the model changes; T7 `/appstatus` and `/appstatistics` bodies). Full suite locally: 123 passed, 11 skipped, 1 deselected (benchmark).
+- **Branch now:** `004-ci` (pushed). **Next: T8** `/hoststatus` without a GPU, then T9 to T14 in `specs/004-ci/tasks.md`.
 - Roadmap (`specs/000-vision.md` section 7): 3 security fixes · 4 CI · 5 storage + ingestion · 6 `/ask` with citations · 7 LangGraph agent · 8 RAGAS · 9 worker + multi-service compose · 10 README + CD to Render.
 - Still TODO in constitution section 1: sentence-transformers version (Phase 5), LLM provider and model.
 - Open risk: torch + Whisper tiny + MiniLM in 512 MB (measure early in Phase 4).
@@ -55,7 +55,8 @@ Shared rules: `specs/constitution.md` (v3.4.0). Decisions: `docs/decisions/` (ne
 
 - [x] ADR 0003 keep SQLAlchemy (2026-12-01; supersedes `razonamiento.md`).
 - [ ] Decide what to do with `instrucciones.txt` (git-ignored, out of date).
-- [ ] **Spec 004 CI** (in progress, T7 next): the skipped tests left in `tests/test_fastapi.py` name spec 004 (`/appstatus`, `/appstatistics`, `/hoststatus`, GPU benchmarks: T7 to T9) or 005 (IWords bug, real-time sessions in the DB). Then `httpx` → `httpx2` + ADR 0006 (T10), ADR 0005 + constitution v4.0.0 (T11), the ruleset on `main` (T12), the 512 MB measure (T13), close the spec (T14).
+- [ ] **Spec 004 CI** (in progress, T8 next): the skipped tests left in `tests/test_fastapi.py` name spec 004 (`/hoststatus`, GPU benchmarks: T8, T9) or 005 (IWords bug, real-time sessions in the DB). Then `httpx` → `httpx2` + ADR 0006 (T10), ADR 0005 + constitution v4.0.0 (T11), the ruleset on `main` (T12), the 512 MB measure (T13), close the spec (T14).
+- [ ] `python -m pytest tests\test_auth.py` alone fails `test_import_runs_no_commands` (`app` has no attribute `main` if nothing imported it first); the full suite passes. Small test fix, own commit.
 - [ ] **Spec 005 ingestion** and the rest of the roadmap.
 
 ## 6. Decisions already made for future specs
