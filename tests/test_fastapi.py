@@ -1,13 +1,10 @@
-from app.main import app
-import asyncio
-import pytest
-from httpx import ASGITransport, AsyncClient
-import torch
-from app.auth import create_access_token
-from datetime import datetime, timedelta
+import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
-import statistics
-import os
+
+import pytest
+from app.auth import create_access_token
+from app.models import IWord
 from jiwer import (
     wer, Compose, ToLowerCase, RemovePunctuation, RemoveMultipleSpaces, Strip,
     ReduceToListOfListOfWords,
@@ -57,9 +54,10 @@ def user_headers(user):
 
 def send_wav(client, endpoint, path, headers, **params):
     """Supports spec 004 R4: PUTs one audio file the way a client does, as the
-    "uploaded_file" form field, with iWordDetection=false plus **params as query
-    parameters. Sends only the file name (path.name), like a browser, never the path."""
-    params["iWordDetection"] = False
+    "uploaded_file" form field, with **params as query parameters (iWordDetection is
+    false unless given). Sends only the file name (path.name), like a browser, never the
+    path."""
+    params.setdefault("iWordDetection", False)
     with open(path, "rb") as file:
         files = {"uploaded_file": (path.name, file, "audio/x-wav")}
         return client.put(endpoint, headers=headers, params=params, files=files)
@@ -344,197 +342,87 @@ def test_appstatistics(api_client, admin_headers):
     assert isinstance(body["transcribing_time"], str)
 
 
-@pytest.mark.skip(reason="spec 004: needs Whisper, the test audio and a CUDA GPU (torch.cuda); load test or benchmark, decide there whether it runs in CI; rewrite with a header token (spec 003 removed query tokens and soyadmin)")
-async def test_subir_archivo_async():
-    result = []
-    for i in range(5):
-        usuarios = 20
-        torch.cuda.empty_cache()
-        torch.cuda.reset_peak_memory_stats()
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://127.0.0.1:8000"
-        ) as ac:
-            file_path = "../test_audio/vanilla.wav"   # Ruta del archivo real
-
-            async def subir_archivo():
-            # Abrir el archivo en modo binario
-                with open(file_path, "rb") as file:
-                    files = {"uploaded_file": (file_path, file, "audio/x-wav")}
-                    return await ac.put("/upload", params={"access_token": "soyadmin", "iWordDetection": False}, files=files)
-            
-            gpu_usages = []
-
-            async def medir_gpu():
-                #Medir el uso de la memoria 
-                while not test_done:
-                    uso_gpu = torch.cuda.memory_allocated(0) / 1e9  # Convertir a GB
-                    gpu_usages.append(uso_gpu)
-                    await asyncio.sleep(0.5) 
-
-            test_done = False
-            task_monitor = asyncio.create_task(medir_gpu())
-            startTime = datetime.now()
-            response = await asyncio.gather(*[subir_archivo() for _ in range(usuarios)])
-            endtime = datetime.now()
-            test_done = True
-            await task_monitor 
-            #response = await subir_archivo()#un audio solo
-            tiempo = endtime - startTime
-            out = (str(timedelta(seconds=int(tiempo.total_seconds()))))
-
-            avg_gpu_usage = statistics.mean(gpu_usages) if gpu_usages else 0
-            peak_gpu_usage = max(gpu_usages) if gpu_usages else 0
-
-            print(f"Tiempo transcribiendo con {usuarios} usuarios: {out}")
-            print(f"Uso medio de GPU: {avg_gpu_usage:.2f} GB")
-            print(f"Pico de memoria GPU: {peak_gpu_usage:.2f} GB")
-
-            result.append(f"Tiempo transcribiendo con {usuarios} usuarios: {out} \nUso medio de GPU: {avg_gpu_usage:.2f} GB \nPico de memoria GPU: {peak_gpu_usage:.2f} GB")
-            
-            for resp in response:
-                json_data = resp.json()
-                assert json_data["filename"] == "../test_audio/vanilla.wav"
-                assert json_data["status"] == "success"
-
-    for i in result:
-        print(i)
+# Spec 004 R6: load tests, opt-in (`python -m pytest -m benchmark -s`). They run on CPU
+# and print timings; the app has one transcription worker, so requests sent at the same
+# time are transcribed one after another and the timings measure the queue.
+BENCH_UPLOADS = 20
+BENCH_SESSIONS = 20
+BATTLE_UPLOADS = 2
+BATTLE_SESSIONS = 10
+DETECTION_UPLOADS = 10
 
 
-
-@pytest.mark.skip(reason="spec 004: needs Whisper, the test audio and a CUDA GPU (torch.cuda); load test or benchmark, decide there whether it runs in CI; rewrite with a header token (spec 003 removed query tokens and soyadmin)")
-async def test_subir_archivos_varias_sesiones_RT():
-    result = []
-    for i in range(5):
-        rutaArchivos = "../audio_chopeado/" 
-        token = client.post("/login", params={"username": "articuno", "password": "12345"})
-        assert token.status_code == 200
-        num_sesiones = 20
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://127.0.0.1:8000"
-        ) as ac:
-            
-            archivos = os.listdir(rutaArchivos)
-
-            async def real_time():
-                sesion = await ac.get("/crearRTsession", params={"access_token": token.json()})
-                rtId = sesion.json()["session_id"]
-                assert sesion.status_code == 200
-
-                responses = []
-
-                for audio in archivos:
-                    file_path = os.path.join(rutaArchivos,audio)
-                    with open(file_path, "rb") as file:
-                        files = {"uploaded_file": (file_path, file, "audio/x-wav")}
-                        
-                        # Hacer la petición PUT con el archivo real
-                        res = await ac.put("/broadcast", params={"access_token": token.json(), "RTsession_id": rtId, "iWordDetection": False}, files=files)
-                        responses.append(res)
-                return responses
-                
-
-            startTime = datetime.now()
-            all_sessions = await asyncio.gather(*[real_time() for _ in range(num_sesiones)])
-            endTime = datetime.now()
-
-            for sesion in all_sessions:
-                for response in sesion:
-                    assert response.status_code == 200
-            #print(sesiones)
-
-            tiempo = endTime - startTime
-            out = (str(timedelta(seconds=int(tiempo.total_seconds()))))
-            result.append(f"Tiempo en crear {num_sesiones} sesiones y transcribir: {out}")
-            print(f"Tiempo en crear {num_sesiones} sesiones y transcribir: {out}")
-        
-        for i in result:
-            print(i)
-
-@pytest.mark.skip(reason="spec 004: needs Whisper, the test audio and a CUDA GPU (torch.cuda); load test or benchmark, decide there whether it runs in CI; rewrite with a header token (spec 003 removed query tokens and soyadmin)")
-async def test_battlefield():
-    rutaRT = "../audio_chopeado/"
-    usuarios = 2
-    num_sesiones = 10
-    #login
-    token = client.post("/login", params={"username": "articuno", "password": "12345"})
-    assert token.status_code == 200
-
-    file_path = "../test_audio/vanilla.wav" 
-    archivosRT = os.listdir(rutaRT)
-    
-    gpu_usages = []
-    
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://127.0.0.1:8000"
-    ) as ac:
-        
-        async def subir_archivo():
-        # Abrir el archivo en modo binario
-            with open(file_path, "rb") as file:
-                files = {"uploaded_file": (file_path, file, "audio/x-wav")}
-                return await ac.put("/upload", params={"access_token": "soyadmin", "iWordDetection": False}, files=files)
-        
-
-        async def medir_gpu():
-            #Medir el uso de la memoria 
-            while not test_done:
-                uso_gpu = torch.cuda.memory_allocated(0) / 1e9  # Convertir a GB
-                gpu_usages.append(uso_gpu)
-                await asyncio.sleep(0.5) 
-
-        async def real_time():
-            sesion = await ac.get("/crearRTsession", params={"access_token": token.json()})
-            rtId = sesion.json()["session_id"]
-            print(f"sesión creada: {rtId}")
-            assert sesion.status_code == 200
-
-            responses = []
-
-            for audio in archivosRT:
-                file_path = os.path.join(rutaRT, audio)
-                with open(file_path, "rb") as file:
-                    files = {"uploaded_file": (file_path, file, "audio/x-wav")}
-                    
-                    # Hacer la petición PUT con el archivo real
-                    res = await ac.put("/broadcast", params={"access_token": token.json(), "RTsession_id": rtId, "iWordDetection": False}, files=files)
-                    responses.append(res)
-                await asyncio.sleep(0.1)
-            return responses
-
-        test_done = False
-        task_monitor = asyncio.create_task(medir_gpu())
-        startTime = datetime.now()
-        upload_tasks = [asyncio.create_task(subir_archivo()) for _ in range(usuarios)]
-
-        rt_tasks = [asyncio.create_task(real_time()) for _ in range(num_sesiones)]
-
-        all_tasks = await asyncio.gather(*upload_tasks, *rt_tasks)
-
-        endtime = datetime.now()
-        test_done = True
-        await task_monitor 
-
-        tiempo = endtime - startTime
-        out = (str(timedelta(seconds=int(tiempo.total_seconds()))))
-
-        avg_gpu_usage = statistics.mean(gpu_usages) if gpu_usages else 0
-        peak_gpu_usage = max(gpu_usages) if gpu_usages else 0
-
-        print(f"Tiempo transcribiendo con {usuarios} usuarios y {num_sesiones} sesiones: {out}")
-        print(f"Uso medio de GPU: {avg_gpu_usage:.2f} GB")
-        print(f"Pico de memoria GPU: {peak_gpu_usage:.2f} GB")
+def run_concurrently(tasks):
+    """Supports spec 004 AC-6.2: starts every callable in tasks at once, each in its own
+    thread, and returns (their results in the same order, elapsed seconds). TestClient
+    can be called from several threads: each call runs on the client's event loop."""
+    start = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+        futures = [pool.submit(task) for task in tasks]
+        results = [future.result() for future in futures]
+    return results, time.perf_counter() - start
 
 
-        for resp in all_tasks:
-            if isinstance(resp, list):  # Respuestas RT
-                for r in resp:
-                    assert r.status_code == 200
-                    data = r.json()
-                    print(f"RT transcription: {data['session']}")
-            else:  # Respuesta upload
-                assert resp.status_code == 200
-                print(f"Upload: {resp.json()['status']}")
-        
+def realtime_session(client, headers):
+    """Supports spec 004 AC-6.2: one real-time session: create it, send every chunk in
+    audio_chopeado/ to /broadcast in order, close it. Returns the /broadcast responses."""
+    session_id = create_session(client, headers)
+    responses = [
+        send_wav(client, "/broadcast", chunk, headers, RTsession_id=session_id)
+        for chunk in sorted(CHUNKS_DIR.glob("*.wav"))
+    ]
+    assert close_session(client, headers, session_id).status_code == 200
+    return responses
+
+
+@pytest.mark.benchmark
+def test_subir_archivo_async(transcribing_client, user_headers):
+    """Spec 004 AC-6.2: BENCH_UPLOADS uploads of vanilla.wav sent at the same time; all
+    succeed; prints the total time (replaces the GPU memory numbers of the old test)."""
+    def upload():
+        return send_wav(transcribing_client, "/upload", VANILLA_WAV, user_headers)
+
+    responses, seconds = run_concurrently([upload] * BENCH_UPLOADS)
+
+    print(f"{BENCH_UPLOADS} uploads at once: {seconds:.1f} s")
+    for response in responses:
+        assert response.status_code == 200
+        assert response.json()["status"] == "success"
+
+
+@pytest.mark.benchmark
+def test_subir_archivos_varias_sesiones_RT(transcribing_client, user_headers):
+    """Spec 004 AC-6.2: BENCH_SESSIONS real-time sessions at the same time, each sending
+    every chunk; every /broadcast answers 200; prints the total time."""
+    def session():
+        return realtime_session(transcribing_client, user_headers)
+
+    sessions, seconds = run_concurrently([session] * BENCH_SESSIONS)
+
+    print(f"{BENCH_SESSIONS} real-time sessions at once: {seconds:.1f} s")
+    for responses in sessions:
+        assert [r.status_code for r in responses] == [200] * len(responses)
+
+
+@pytest.mark.benchmark
+def test_battlefield(transcribing_client, user_headers):
+    """Spec 004 AC-6.2: BATTLE_UPLOADS uploads and BATTLE_SESSIONS real-time sessions at
+    the same time; every request answers 200; prints the total time."""
+    def upload():
+        return [send_wav(transcribing_client, "/upload", VANILLA_WAV, user_headers)]
+
+    def session():
+        return realtime_session(transcribing_client, user_headers)
+
+    results, seconds = run_concurrently(
+        [upload] * BATTLE_UPLOADS + [session] * BATTLE_SESSIONS
+    )
+
+    print(f"{BATTLE_UPLOADS} uploads + {BATTLE_SESSIONS} sessions at once: {seconds:.1f} s")
+    for responses in results:
+        assert [r.status_code for r in responses] == [200] * len(responses)
+
+
 @pytest.mark.skip(reason="spec 005: IWord(word=...) fails until the lastDetectedBy default is fixed; rewrite with an admin token in the header (spec 003 removed adminUname/adminpswd)")
 def test_admin_add_not_csv_iWords():
     csv = "../assets/controlador_gpu.py"
@@ -562,58 +450,28 @@ def test_admin_add_iWords():
     assert response.json()["add"] == "csv_file"
 
 
-@pytest.mark.skip(reason="spec 004: needs Whisper, the test audio and a CUDA GPU (torch.cuda); load test or benchmark, decide there whether it runs in CI; rewrite with a header token (spec 003 removed query tokens and soyadmin)")
-async def test_subir_archivo_async_word_detection():
-    usuarios = 10
-    torch.cuda.empty_cache()
-    torch.cuda.reset_peak_memory_stats()
-    token = client.post("/login", params={"username": "articuno", "password": "12345"})
-    assert token.status_code == 200
+@pytest.mark.benchmark
+def test_subir_archivo_async_word_detection(transcribing_client, user, user_headers,
+                                            db_session, monkeypatch):
+    """Spec 004 AC-6.2: DETECTION_UPLOADS uploads with iWordDetection=true at the same
+    time; each finds "astillero" (it is in vanilla.wav); prints the total time.
+    The IWord row sets lastDetectedBy itself: its default (0) points at no user, the
+    spec 005 bug. The cache is set by hand: lifespan's load_iwords reads through
+    another connection, which can't see the test's uncommitted rows."""
+    db_session.add(IWord(word="astillero", lastDetectedBy=user.username))
+    db_session.commit()
+    monkeypatch.setattr(main, "IWORDS_CACHE", ["astillero"])
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://127.0.0.1:8000"
-    ) as ac:
-        file_path = "../test_audio/vanilla.wav"   # Ruta del archivo real
+    def upload():
+        return send_wav(transcribing_client, "/upload", VANILLA_WAV, user_headers,
+                        iWordDetection=True)
 
-        async def subir_archivo():
-        # Abrir el archivo en modo binario
-            with open(file_path, "rb") as file:
-                files = {"uploaded_file": (file_path, file, "audio/x-wav")}
-                return await ac.put("/upload", params={"access_token": token.json(), "iWordDetection": True}, files=files)
-        
-        gpu_usages = []
+    responses, seconds = run_concurrently([upload] * DETECTION_UPLOADS)
 
-        async def medir_gpu():
-            #Medir el uso de la memoria 
-            while not test_done:
-                uso_gpu = torch.cuda.memory_allocated(0) / 1e9  # Convertir a GB
-                gpu_usages.append(uso_gpu)
-                await asyncio.sleep(0.5) 
-
-        test_done = False
-        task_monitor = asyncio.create_task(medir_gpu())
-        startTime = datetime.now()
-        response = await asyncio.gather(*[subir_archivo() for _ in range(usuarios)])
-        endtime = datetime.now()
-        test_done = True
-        await task_monitor 
-        #response = await subir_archivo()#un audio solo
-        tiempo = endtime - startTime
-        out = (str(timedelta(seconds=int(tiempo.total_seconds()))))
-
-        avg_gpu_usage = statistics.mean(gpu_usages) if gpu_usages else 0
-        peak_gpu_usage = max(gpu_usages) if gpu_usages else 0
-
-        print(f"Tiempo transcribiendo con {usuarios} usuarios: {out}")
-        print(f"Uso medio de GPU: {avg_gpu_usage:.2f} GB")
-        print(f"Pico de memoria GPU: {peak_gpu_usage:.2f} GB")
-        
-        for resp in response:
-            json_data = resp.json()
-            assert json_data["filename"] == "../test_audio/vanilla.wav"
-            assert json_data["status"] == "success"
-            print(json_data["aviso_terminos_detectados"])
-            assert json_data["aviso_terminos_detectados"][0] == "astillero"
+    print(f"{DETECTION_UPLOADS} uploads with word detection at once: {seconds:.1f} s")
+    for response in responses:
+        assert response.status_code == 200
+        assert response.json()["aviso_terminos_detectados"] == ["astillero"]
 
 
 @pytest.mark.skip(reason="spec 005: IWord(word=...) fails until the lastDetectedBy default is fixed; rewrite with an admin token in the header (spec 003 removed adminUname/adminpswd)")

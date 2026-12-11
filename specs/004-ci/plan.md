@@ -123,6 +123,8 @@ Patching `torch.cuda.is_available` makes `test_hoststatus_without_gpu` give the 
 
 The async benchmarks use `AsyncClient` with `ASGITransport`, which doesn't run `lifespan`. They wrap the client in `async with app.router.lifespan_context(app):` (Starlette's lifespan handler); check at that task that this still works with the installed Starlette, or use the sync `transcribing_client` with threads.
 
+**Decided at T9 (2026-12-11): threads.** The benchmarks use `transcribing_client` and a `ThreadPoolExecutor` (helper `run_concurrently`). Why: the fixture already starts `lifespan` with the session's model, overrides `get_db`, resets `sesiones` and `IWORDS_CACHE`, and stops the worker; `lifespan_context` with `AsyncClient` would need a second fixture repeating all of that. `TestClient` accepts calls from several threads: each call is run on the client's event loop through its anyio blocking portal ([AnyIO: blocking portals](https://anyio.readthedocs.io/en/stable/threads.html#calling-asynchronous-code-from-an-external-thread)). The app has one transcription worker, so concurrent requests queue there either way; the timings measure that queue. Side effect: `tests/test_fastapi.py` no longer imports `httpx` directly (T10). *(Claude's judgment.)*
+
 ### 2.7 Word error rate threshold (AC-4.4, Q4)
 
 1. Normalise both texts before `wer()`: lower case, no punctuation, single spaces (jiwer transforms: `ToLowerCase`, `RemovePunctuation`, `RemoveMultipleSpaces`, `Strip`, [jiwer usage](https://jitsi.github.io/jiwer/usage/)). Without this, "probando," vs "probando" counts as a wrong word, and the threshold would measure punctuation.
