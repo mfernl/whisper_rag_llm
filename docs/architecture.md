@@ -184,3 +184,40 @@ checkout ─► Python 3.11 (pip cache) ─► ffmpeg ─► torch CPU ─► re
 - **Result:** every change reaches `main` through a pull request with a green `test` check (constitution sections 3 and 4, ADR 0005).
 - **Checked on 2026-12-14** (spec 004 T12): a pull request with a failing test showed "Merging is blocked"; a direct `git push` to `main` was rejected with `GH013: Repository rule violations` (required check `test`, changes must be made through a pull request).
 - **Renaming the job `test` breaks the rule**: pull requests would wait forever for a check that never comes. Rename it in the ruleset in the same change.
+
+## 10. Memory on the 512 MB limit [measured 2026-12-14, Whisper tiny only]
+
+**Result: the API does not fit in 512 MiB of RAM.** With no swap, transcribing a 7-second file (`vanilla.wav`) makes the kernel kill the API (out-of-memory kill), with or without uvicorn's `--reload` (spec 004 R8, AC-8.1). Background on the terms (cgroups, anonymous memory, page cache, swap, exit code 137): `docs/theory/containers-and-memory.md`.
+
+| Run | Settings | Anonymous memory, idle with the model | Anonymous memory, peak during `/upload` | Result |
+|---|---|---|---|---|
+| 1 | compose as is: 512 MiB RAM **+ 512 MiB swap** (Docker's default), `--reload` | 368 MiB in RAM | 375 MiB in RAM; swap peaked at **185 MiB** (`memory.swap.peak`, read after the run) | answered in 8.2 s; looked like it fit (wrong, see below) |
+| 2 | no swap (`memswap_limit: 512m`), `--reload` | 404 MiB (reloader included) | 488 MiB or more | worker killed (`oom_kill 1`); the reloader kept the container "running" but the API was down; no answer |
+| 3 | no swap, production command (`uvicorn app.main:app`, no `--reload`) | 375 MiB | 481 MiB or more | **container killed, exit code 137, `OOMKilled: true`**; no answer |
+
+- In runs 2 and 3, `memory.current` was at the limit (512 MiB) when the kill came: the kernel had already dropped almost all the file cache, and the libraries' code also needs some of it to run.
+- Peaks are the highest 0.2 s sample before the kill, so the real peak was a little higher.
+- Startup alone fits: model loading peaked at 423 MiB (run 2) and 375 MiB (run 3).
+- Not a reason to relax: MiniLM (Phase 5) adds its weights, about 90 MB on disk ([Hugging Face: all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/main)), plus `sentence-transformers` itself.
+
+**What to do about it is open** (constitution section 2): to be decided before spec 005 relies on 512 MiB. Options to study, not decided (Claude's judgment): check whether Render's free tier gives any swap; transcribe in the worker planned for Phase 9, so the API and the worker each get their own 512 MiB; a lighter Whisper runtime (a stack change, needs an ADR); a paid plan.
+
+**Method:**
+- `docker compose up --build` on Docker Desktop 29.10.1 (WSL 2, cgroup v2), dev database migrated with `alembic upgrade head`. Runs 2 and 3 used a temporary override file (not committed) with `memswap_limit: 512m`, which sets RAM + swap = 512 MiB, so no swap; run 3 also replaced the command.
+- Inside the container, from `/sys/fs/cgroup/`: `memory.max`, `memory.current`, `memory.peak`, `memory.stat` (`anon`, `file`), `memory.events` (`max`, `oom_kill`), `memory.swap.max`, `memory.swap.current`; a shell loop wrote them to a file every 0.2 s. `docker inspect` for `OOMKilled` and the exit code. ([kernel docs: cgroup v2 memory interface files](https://docs.kernel.org/admin-guide/cgroup-v2.html#memory-interface-files), [Docker docs: memory and swap limits](https://docs.docker.com/engine/containers/resource_constraints/#--memory-swap-details)).
+- One admin user created for the requests (`memcheck_t13`, left in the dev database).
+- In run 2 a `docker compose exec python ...` (resetting that user's password) ran inside the measured container and briefly raised anonymous memory by about 40 MiB; it had ended before the upload started. Run 3 did that step before starting the container.
+
+**Limits:** one short file (longer audio needs more memory, so this is a lower bound); Docker Desktop, not Render (spec 010 checks Render itself).
+
+### How the first result was caught
+
+The first measurement (run 1) was reported as "it fits: 375 MiB, about 137 MiB of headroom" and written into this file, the constitution and `tasks.md`, ready to commit. It was wrong: Docker had given the container as much swap as RAM, and 185 MiB of the API's memory had been moved to swap, where the measure (`anon` in `memory.stat`, which only counts memory in RAM) could not see it.
+
+The developer (Marco) did not approve the commit. He asked for an exact, step-by-step account of what had been done, and then asked what four terms meant ("dev database", `memory.peak`, anonymous memory, `memory.current`) and whether the app had been built in another container. Explaining anonymous memory meant explaining what the kernel does when RAM runs out, which is to move it to swap. That made Claude check the swap counters, which showed 185 MiB in use. The conclusion was withdrawn before anything was committed, and runs 2 and 3 measured with swap off.
+
+Lessons:
+- **Ask for every term in a result to be explained.** A number you can't explain is a number you can't trust; here the gap was in the explanation, not in the arithmetic.
+- **Know what a metric leaves out.** `anon` counts anonymous memory in RAM, not what has been swapped out; `memory.peak` includes reclaimable file cache. Each one alone gave a wrong picture.
+- **Reproduce the target's constraints.** Render's limit is about RAM; a local test with swap answers a different question.
+- **Watch what else runs inside the measured cgroup** (the `exec` in run 2).
