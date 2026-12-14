@@ -1,9 +1,9 @@
 # 004 — Continuous integration with GitHub Actions
 
-- **Status:** Approved 2026-12-08. Section 7 answered 2026-12-07
+- **Status:** Implemented 2026-12-14 (T1-T14 done; every check in section 5 passes, AC-2.2 at the merge). Approved 2026-12-08. Section 7 answered 2026-12-07
 - **Phase:** 4
 - **Issue / branch:** #5 · `004-ci` (the PR closes #5)
-- **Last updated:** 2026-12-11 (scope change, Q8: English snake_case keys for `/hoststatus` and `/appstatistics`; AC-4.5, AC-5.1, AC-5.2 reworded). 2026-12-09 (AC-4.6 added: bug found in T5). 2026-12-08 (approved). 2026-12-07 (Q1-Q7 answered; AC-1.1, AC-4.4, R6 rewritten; AC-2.3 added; `test_word_error_rate` has no assert)
+- **Last updated:** 2026-12-14 (closed: section 5 filled, gaps resolved; AC-8.1 result: the API does not fit in 512 MiB without swap). 2026-12-11 (scope change, Q8: English snake_case keys for `/hoststatus` and `/appstatistics`; AC-4.5, AC-5.1, AC-5.2 reworded). 2026-12-09 (AC-4.6 added: bug found in T5). 2026-12-08 (approved). 2026-12-07 (Q1-Q7 answered; AC-1.1, AC-4.4, R6 rewritten; AC-2.3 added; `test_word_error_rate` has no assert)
 - **Related:** `docs/decisions/0001-branch-per-spec-and-ci.md`, `docs/decisions/0005-every-change-through-a-pull-request.md` and `0006-httpx2-for-tests.md` (new, this spec), `specs/constitution.md` (section 1 stack, section 2 memory risk, section 3 quality gates), `specs/003-security-fixes/spec.md` (out of scope: tests needing audio, Whisper or a GPU)
 
 > New work, not retroactive: section 3 describes the code **as it is now** (line numbers as of `0ad62d1`),
@@ -134,32 +134,32 @@ The spec also covers two smaller items that were already assigned to Phase 4: re
 
 | Criterion | How it is checked (test or command) | Passes today? |
 |---|---|---|
-| AC-1.1 | Open the 004 PR: the run appears in the PR checks; after the merge, a run for the push to `main` | No (no workflow) |
-| AC-1.2 | CI log: `pip show torch` shows `2.15.0+cpu`; `ffmpeg -version` step | No |
-| AC-1.3 | CI log: `tests/test_db.py` and `tests/test_auth.py` pass, none skipped | No |
-| AC-1.4 | A throwaway commit with a failing test turns the run red (then reverted) | No |
-| AC-1.5 | CI log ends with the `SKIPPED [...] reason` summary | No |
-| AC-1.6 | Workflow file: `permissions: contents: read`, no `secrets.*` | No |
-| AC-2.1 | Ruleset on `main`; the PR shows "Merging is blocked" while CI runs or is red | No |
-| AC-2.2 | The 004 PR itself merges after green CI | No |
-| AC-2.3 | `git push` of a throwaway commit straight to `main` is rejected (then the local commit is dropped) | No |
-| AC-3.1 | Suite passes from the repo root locally and in CI | No (`../test_audio`) |
-| AC-3.2 | Test: with `WHISPER_CACHE_DIR` set, `load_whisper` uses it (mocked `whisper.load_model`); without it, the default | No |
-| AC-3.3 | `grep -n "torch.cuda\|nvidia-smi" tests/` finds nothing outside benchmark tests | No |
-| AC-4.1 - AC-4.5 | The rewritten tests in `tests/test_fastapi.py` (names in the plan) | No (skipped; WER: no assert) |
-| AC-4.6 | `test_upload_deletes_temp_file_when_transcription_fails`, `test_broadcast_deletes_temp_file_when_transcription_fails` | No (`UnboundLocalError`) |
-| AC-5.1 | Test calling `/hoststatus` with an admin token on the runner | No (500) |
-| AC-6.1 | `pytest --collect-only` with the default options doesn't list them (or lists them deselected) | No |
-| AC-6.2 | Run by hand with the opt-in option | No |
-| AC-7.1 | `pip show httpx2`; constitution section 1 table | No |
-| AC-7.2 | `pytest -W error::DeprecationWarning` on the API tests, or the warnings summary | No |
-| AC-8.1 | `docker stats` or the cgroup peak, method in the plan; result in the docs | No |
+| AC-1.1 | Open the 004 PR: the run appears in the PR checks; after the merge, a run for the push to `main` | Yes (2026-12-14: run 49379717245 on `c8b4bfe` green in the PR checks; the run for the push to `main` is checked after the merge) |
+| AC-1.2 | CI log: `pip show torch` shows `2.15.0+cpu`; `ffmpeg -version` step | Yes (2026-12-08, T1: log shows `torch 2.15.0+cpu` and `ffmpeg -version`; same steps green on 2026-12-14) |
+| AC-1.3 | CI log: `tests/test_db.py` and `tests/test_auth.py` pass, none skipped | Yes (2026-12-08, T1; 2026-12-14 locally: `test_db.py` 27 and `test_auth.py` 78 passed, none skipped) |
+| AC-1.4 | A throwaway commit with a failing test turns the run red (then reverted) | Yes (2026-12-14, T12: draft PR #7 with a failing test, `test` red) |
+| AC-1.5 | CI log ends with the `SKIPPED [...] reason` summary | Yes (2026-12-08, T2; 2026-12-14 locally: 6 `SKIPPED [...]` lines, each naming spec 005) |
+| AC-1.6 | Workflow file: `permissions: contents: read`, no `secrets.*` | Yes (2026-12-14: `permissions: contents: read`, no `secrets.` in the workflow) |
+| AC-2.1 | Ruleset on `main`; the PR shows "Merging is blocked" while CI runs or is red | Yes (2026-12-14, T12: PR #7 showed "Merging is blocked due to failing merging requirements") |
+| AC-2.2 | The 004 PR itself merges after green CI | At the merge of the 004 PR |
+| AC-2.3 | `git push` of a throwaway commit straight to `main` is rejected (then the local commit is dropped) | Yes (2026-12-14, T12: `GH013: Repository rule violations`; force push and deletion rely on the ruleset settings, not tried on the real `main`) |
+| AC-3.1 | Suite passes from the repo root locally and in CI | Yes (2026-12-14: 124 passed, 6 skipped, 5 deselected locally from the repo root; CI green) |
+| AC-3.2 | Test: with `WHISPER_CACHE_DIR` set, `load_whisper` uses it (mocked `whisper.load_model`); without it, the default | Yes (2026-12-14: `TestWhisperCacheDir` in `tests/test_app_startup.py`) |
+| AC-3.3 | `grep -n "torch.cuda\|nvidia-smi" tests/` finds nothing outside benchmark tests | Yes (2026-12-14: the only match is `test_hoststatus_without_gpu`, which patches `torch.cuda.is_available` to `False` so the test runs without a GPU) |
+| AC-4.1 - AC-4.5 | The rewritten tests in `tests/test_fastapi.py` (names in the plan) | Yes (2026-12-14: `test_upload_wav_returns_transcription` 4.1; `test_upload_rejects_non_wav`, `test_broadcast_rejects_non_wav` 4.2; `test_realtime_session_flow`, `test_broadcast_after_close_rejected` 4.3; `test_word_error_rate_below_threshold` 4.4; `test_appstatus`, `test_appstatistics` 4.5) |
+| AC-4.6 | `test_upload_deletes_temp_file_when_transcription_fails`, `test_broadcast_deletes_temp_file_when_transcription_fails` | Yes (2026-12-14; bug fixed in T5) |
+| AC-5.1 | Test calling `/hoststatus` with an admin token on the runner | Yes (2026-12-14: `test_hoststatus_without_gpu`) |
+| AC-6.1 | `pytest --collect-only` with the default options doesn't list them (or lists them deselected) | Yes (2026-12-14: default run `5 deselected`) |
+| AC-6.2 | Run by hand with the opt-in option | Yes (2026-12-11, T9: `-m benchmark`, about 14 min on CPU) |
+| AC-7.1 | `pip show httpx2`; constitution section 1 table | Yes (2026-12-14: `pip show httpx2` 2.18.1, `httpx` not installed; constitution v4.0.0 section 1) |
+| AC-7.2 | `pytest -W error::DeprecationWarning` on the API tests, or the warnings summary | Yes (2026-12-14: warnings summary has no `httpx` warning; 5 warnings left, from opentelemetry, pydub's `audioop` and Whisper's FP16 note) |
+| AC-8.1 | `docker stats` or the cgroup peak, method in the plan; result in the docs | Yes (2026-12-14, T13: measured and recorded in `docs/architecture.md` section 10 and constitution section 2; the result is that it doesn't fit without swap) |
 
 ## 6. Known gaps
 
-- **G1.** `tests/test_fastapi.py` builds a module-level `TestClient(app)` (`:19`) besides the `api_client` fixture. The rewritten tests should use the fixture, or a variant that runs `lifespan` (Whisper and the worker are only started there, spec 003 AC-6.2).
-- **G2.** The tests that need Whisper must start `lifespan`, which also calls `get_engine()` and `load_iwords()`. With `pg_engine` this points at the test container, but writes from the worker are not rolled back by `db_session`. The plan must say how these tests clean up.
-- **G3.** CI downloads the Whisper tiny model (about 75 MB) on every run unless it is cached (`actions/cache`, [Caching dependencies](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)).
+- **G1.** *Resolved in T4 (`b9ac329`): the module-level client is gone; tests use `api_client` or `transcribing_client`, which runs `lifespan`.* `tests/test_fastapi.py` builds a module-level `TestClient(app)` (`:19`) besides the `api_client` fixture. The rewritten tests should use the fixture, or a variant that runs `lifespan` (Whisper and the worker are only started there, spec 003 AC-6.2).
+- **G2.** *Resolved in T4 and T5 (plan section 2.5): the transcribing tests use `iWordDetection=false`, so nothing is written outside `db_session`; word detection writes are tested in spec 005.* The tests that need Whisper must start `lifespan`, which also calls `get_engine()` and `load_iwords()`. With `pg_engine` this points at the test container, but writes from the worker are not rolled back by `db_session`. The plan must say how these tests clean up.
+- **G3.** *Resolved in T1 (`8c870e0`): `actions/cache` with the key `whisper-tiny-v1`.* CI downloads the Whisper tiny model (about 75 MB) on every run unless it is cached (`actions/cache`, [Caching dependencies](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)).
 
 
 ## 7. Open questions
