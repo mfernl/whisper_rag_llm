@@ -136,6 +136,7 @@ Before T1: commit `spec.md`, `plan.md` and this file as `docs(spec): add spec 00
   - CLAUDE.md: next ADR number is 0007.
 - **Done when:** the constitution's version, change log and sections agree; links to both ADRs work.
 - **Commit:** `docs: route every change through a pull request (ADR 0005)`
+- **Done 2026-12-14.** ADR 0005 written. Constitution v4.0.0: section 1 testing row `httpx2 2.18.1` (closes AC-7.1's constitution half, ADR 0006); section 3 defines "the whole suite" as the default run and leaves benchmarks out of the Definition of Done, and the CI gate names the ruleset; section 4 drops the direct-to-`main` exception (every change through a pull request). Section 2 waits for T13. ADR 0001 marked as superseded in part. No other spec named the old rule.
 
 ### T12. Ruleset on `main` (by hand)
 - **Closes:** AC-1.4, AC-2.1, AC-2.3 (AC-2.2 at the merge) · **Depends on:** T1-T11, CI green on the PR.

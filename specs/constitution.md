@@ -1,5 +1,5 @@
 # Constitution — whisper_rag_llm
-Version: 3.4.0 · Date: 2026-11-27
+Version: 4.0.0 · Date: 2026-12-14
 
 ## 1. Fixed stack
 Changing any of these elements requires opening a decision record (ADR) in `docs/decisions/`.
@@ -14,7 +14,7 @@ Changing any of these elements requires opening a decision record (ADR) in `docs
 | Embeddings | sentence-transformers with `all-MiniLM-L6-v2` (dimension 384 → `Vector(384)` column) | TODO: pin when added in Phase 5 (ingestion) |
 | Authentication | python-jose + bcrypt | python-jose 3.5.0 · bcrypt 5.0.0 |
 | Packaging | Docker + Docker Compose | — |
-| Testing (not in the image) | pytest + pytest-asyncio + httpx + testcontainers-python | pytest 9.2.0 · pytest-asyncio 1.5.0 · httpx 0.28.1 · testcontainers 4.15.0 |
+| Testing (not in the image) | pytest + pytest-asyncio + httpx2 + testcontainers-python | pytest 9.2.0 · pytest-asyncio 1.5.0 · httpx2 2.18.1 · testcontainers 4.15.0 |
 
 Exact versions are pinned in `requirements.txt` (and torch also in the `Dockerfile`); test-only ones in `requirements-dev.txt`, which the Dockerfile does not install. This table and those files must always match.
 
@@ -27,13 +27,14 @@ Exact versions are pinned in `requirements.txt` (and torch also in the `Dockerfi
 
 ## 3. Quality gates (Definition of Done)
 - A task is done when its tests and the whole suite are green.
+  - "The whole suite" is the default run (`python -m pytest`). Benchmarks (marker `benchmark`, run by hand with `-m benchmark`) are outside the Definition of Done: they measure speed and memory, which depend on the machine. See `docs/decisions/0005-every-change-through-a-pull-request.md`.
   - A skipped test counts as green only if it carries a reason (reviewed with `pytest -rs`).
   - If the integration tests do not run because Docker is unavailable, the suite does NOT count as green.
 - Every acceptance criterion (EARS) has at least one test that checks it.
   - Every test has a docstring that starts with the spec and criterion it checks (e.g. `Spec 001 AC-1.3: ...`), followed by a short explanation of what it proves. A test that checks no criterion (e.g. a fixture test) says which task or requirement it supports.
 - Work follows TDD cycles (red → green → refactor), starting with the tests for each EARS criterion. Beyond those tests, the developer decides when to stop iterating.
 - Integration tests run with pytest + testcontainers-python, locally and in CI, with Python 3.11 and the image `pgvector/pgvector:0.8.7-pg18-bookworm`.
-- Once CI exists (Phase 4), a pull request can be merged into `main` only when the CI run on it is green.
+- A pull request can be merged into `main` only when the CI run on it is green. A ruleset on `main` enforces this for every user, the owner included.
 - Every Alembic migration is reviewed by hand before it is committed.
 - A task that changes the behaviour described in another spec is done only when that other spec has been updated to match.
 
@@ -43,8 +44,8 @@ Exact versions are pinned in `requirements.txt` (and torch also in the `Dockerfi
 - Every migration has a message (and so a filename) that describes what it creates or changes, e.g. `alembic revision -m "add realtime_transcription table"`.
 - Language: everything in English (code, commits, specs, migration names and documentation) from 2026-11-16 on.
 - Issues, branches and pull requests: one GitHub issue, one branch and one pull request **per spec**, with one commit per task inside that branch. The branch is named like the spec folder (`NNN-name`), and the pull request closes the issue (`Closes #N`). See `docs/decisions/0001-branch-per-spec-and-ci.md`.
-  - This applies from spec `002-postgres-pgvector` on (adopted 2026-11-20). Until CI exists (Phase 4), the pull request is merged once the whole suite passes locally (section 3); from then on, the CI gate in section 3 also applies.
-  - Trivial changes that belong to no spec (typos, docs wording) may be committed directly to `main`; CI still runs on the push.
+  - This applies from spec `002-postgres-pgvector` on (adopted 2026-11-20). From spec `004-ci` on, the CI gate in section 3 also applies.
+  - **Every change reaches `main` through a pull request**, trivial ones included: nothing is committed or pushed directly to `main`. A change that belongs to no spec (typos, docs wording) gets its own short branch and pull request, with no issue or spec. See `docs/decisions/0005-every-change-through-a-pull-request.md`.
 - Specs structure: `specs/constitution.md`, `specs/000-vision.md` and one folder per feature or phase: `specs/NNN-name/{spec.md, plan.md, tasks.md}`. Decision records go in `docs/decisions/`.
 
 ## 5. Security and data principles
