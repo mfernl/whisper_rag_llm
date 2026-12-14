@@ -147,6 +147,7 @@ Before T1: commit `spec.md`, `plan.md` and this file as `docs(spec): add spec 00
   - `docs/architecture.md`: new CI section with the workflow and the ruleset settings.
 - **Done when:** the three checks above behave as described; screenshots or notes in the "Done" line.
 - **Commit:** `docs: record the CI workflow and the main ruleset`
+- **Done 2026-12-14.** Ruleset created as in plan section 2.2 (GitHub's rules API confirms deletion, non-fast-forward, required check `test` from GitHub Actions, pull request with 0 approvals; bypass list empty). AC-1.4 and AC-2.1: throwaway branch `ci-gate-check` with one failing test, draft PR #7 to `main`: `test` failed, the PR said "Merging is blocked due to failing merging requirements"; branch deleted locally and on GitHub, which closed #7 unmerged. AC-2.3: an empty commit pushed directly to `main` was rejected (`GH013: Repository rule violations`: required status check `test` expected, changes must be made through a pull request), then dropped with `git reset --hard origin/main` after checking it was the only commit ahead. Force push and deletion were not tried on the real `main` (a wrong ruleset would have rewritten or deleted it); they rely on the ruleset settings. `docs/architecture.md` section 9 added. AC-2.2 closes at the merge of this PR.
 
 ## Block E: measure and close
 

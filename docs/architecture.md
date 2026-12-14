@@ -158,3 +158,29 @@ get_db ──► get_current_principal(token, db) ──► require_user    ever
 - **The first admin** is created with `python -m app.create_admin` (never by seeding at startup, never in a migration).
 - **Credentials and tokens never travel in the query string** (constitution section 5): login is a form body, `/register` a JSON body, tokens a header or a JSON body.
 - **Not covered:** forcing a user out (revoking every refresh token of a user) is left for a future disable-user feature (spec 003 section 2, Out of scope).
+
+## 9. Continuous integration and the `main` ruleset [current, since spec 004]
+
+**Workflow** (`.github/workflows/ci.yml`, spec 004 R1, plan section 2.1): one job, `test`, on `ubuntu-24.04`, for every pull request to `main` and every push to `main`.
+```
+checkout ─► Python 3.11 (pip cache) ─► ffmpeg ─► torch CPU ─► requirements-dev.txt
+        ─► Whisper model cache ─► python -m pytest -v
+```
+- `pytest.ini` applies the same options locally and in CI: `-rs`, `-m "not benchmark"`, `--strict-markers`. Benchmarks run only by hand (`-m benchmark`) and are not part of the gate (constitution section 3, ADR 0005).
+- Integration tests start their own Postgres with testcontainers (the runner has Docker); no `.env` is needed.
+- Least privilege: `permissions: contents: read`. A new push to the same pull request cancels the older run; runs on `main` are never cancelled.
+
+**Ruleset on `main`** (spec 004 R2, plan section 2.2, set by hand in *Settings → Rules → Rulesets*):
+
+| Setting | Value |
+|---|---|
+| Target | default branch (`main`), enforcement Active |
+| Bypass list | empty: applies to the owner too (spec 004 Q7) |
+| Restrict deletions | on |
+| Block force pushes | on |
+| Require a pull request before merging | on, 0 approvals; merge methods: merge, squash, rebase (we use merge commits) |
+| Require status checks to pass | `test` (GitHub Actions); "up to date before merging" off |
+
+- **Result:** every change reaches `main` through a pull request with a green `test` check (constitution sections 3 and 4, ADR 0005).
+- **Checked on 2026-12-14** (spec 004 T12): a pull request with a failing test showed "Merging is blocked"; a direct `git push` to `main` was rejected with `GH013: Repository rule violations` (required check `test`, changes must be made through a pull request).
+- **Renaming the job `test` breaks the rule**: pull requests would wait forever for a check that never comes. Rename it in the ruleset in the same change.
