@@ -1,7 +1,7 @@
 # CLAUDE.md — whisper_rag_llm
 
 > Loaded at the start of every session: **how we work** and **where to pick up**. Keep it short; history lives in `specs/*/tasks.md` and git.
-> Last updated: 2026-12-05.
+> Last updated: 2026-12-14.
 
 ## 1. How Claude works in this project
 
@@ -25,7 +25,9 @@
 ## 2. Environment and gotchas
 
 - Windows, **cmd.exe**, venv `.venv`, **Python 3.11.9** (torch CPU build). Dockerfile uses `python:3.11-slim-bookworm` (patch differs on purpose).
-- Commands: `chuleta_comandos_rag_llm.md` (Spanish, git-ignored; update it with every new command). Tests: `python -m pytest -v tests\test_db.py` **from the repo root** (`conftest.py` lives there).
+- Commands: `chuleta_comandos_rag_llm.md` (Spanish, git-ignored; update it with every new command). Tests: `python -m pytest -v tests\test_db.py` **from the repo root** (`conftest.py` lives there). `pytest.ini` adds `-rs -m "not benchmark" --strict-markers`.
+- Tests that transcribe need **ffmpeg** on the PATH (pydub). `WHISPER_CACHE_DIR` is optional locally (default `/user_home/.cache/whisper`, on Windows `C:\user_home\.cache\whisper`). Shared plain test helpers: `tests/helpers.py`; fixtures: `conftest.py`.
+- Not in git, copy by hand to a new computer: `.env` (secrets), the cheat sheet, Claude's memory folder (`%USERPROFILE%\.claude\projects\<project path>\memory`). Rebuild `.venv` as CI does: `py -3.11 -m venv .venv`, then torch CPU (`--index-url https://download.pytorch.org/whl/cpu`), then `requirements-dev.txt` (an older venv: `pip uninstall -y httpx httpcore` first, ADR 0006) (the default `python` may not be 3.11). `.env` is not needed for the tests.
 - Outside compose use `POSTGRES_HOST=127.0.0.1`, not `localhost` (`::1` hangs).
 - **Never run `docker compose down -v` on the real project** (deletes the dev volume). Use a throwaway project (`-p name`) for such checks.
 - Tests need Docker running (testcontainers fixture fails, doesn't skip).
@@ -37,22 +39,26 @@
 ## 3. Workflow (SDD, spec-anchored)
 
 Per spec: issue + branch `NNN-name` → `spec.md` (EARS criteria) → `plan.md` (new work only) → `tasks.md` → implement (test first, one commit per task) → update the spec → PR (+ green CI from spec 004 on) → merge with a merge commit.
-Shared rules: `specs/constitution.md` (v3.4.0). Decisions: `docs/decisions/` (next: 0005). Architecture: `docs/architecture.md`.
+Shared rules: `specs/constitution.md` (v4.0.0). Decisions: `docs/decisions/` (next: 0007). Architecture: `docs/architecture.md`.
 
 ## 4. Current state
 
 - **Phase 1** (data model, `specs/001-data-model`) and **Phase 2** (Postgres + pgvector + Alembic, `specs/002-postgres-pgvector`): **closed**. PR #1 merged 2026-11-29 (`2fcc8b3`). `tests\test_db.py`: 18 passed.
-- **Branch now:** `003-security-fixes` (from `main`).
+- **Phase 3** (security fixes and session handling, `specs/003-security-fixes`): **closed**. PR #4 merged 2026-12-05 (`0821cb5`), closes issue #3. Full suite: 109 passed, 20 skipped (each skip names spec 004 or 005). Auth design: `docs/architecture.md` section 8.
+- **Phase 4** (CI, `specs/004-ci`, issue #5, PR #6): **implemented 2026-12-14, waiting for the merge**. T1 to T14 done (workflow, `pytest.ini`, `WHISPER_CACHE_DIR`, audio fixtures, upload and real-time tests; AC-4.6 added for a temp-file bug fixed in T5; T6 word error rate: threshold 0.52, measured 0.419 with `tiny`; measure again if the model changes; T7 `/appstatus` and `/appstatistics` bodies; T8 `/hoststatus` without a GPU, and spec Q8 renamed the `/hoststatus` and `/appstatistics` keys to English snake_case; T9 the 4 load tests as CPU benchmarks with threads, about 14 min with `-m benchmark`; T10 `httpx2==2.18.1`, ADR 0006; T11 ADR 0005 + constitution v4.0.0: every change through a pull request, benchmarks outside the Definition of Done; T12 ruleset on `main` checked: red CI blocks the merge, direct pushes rejected, `docs/architecture.md` section 9; T13 memory measured, constitution v4.0.1; T14 spec closed). Full suite locally: 124 passed, 6 skipped (all spec 005), 5 deselected (benchmarks).
+- **Branch now:** `004-ci` (pushed). **Next:** Marco marks PR #6 ready and merges it with a merge commit (closes AC-2.2 and issue #5), then checks the CI run on `main`. Then the Render memory spike (`docs/spikes/render-memory-check.md`, deploy from `main`) and the memory decision, before spec 005. Every change to `main`, even a typo, now needs a branch and a PR (ADR 0005).
 - Roadmap (`specs/000-vision.md` section 7): 3 security fixes · 4 CI · 5 storage + ingestion · 6 `/ask` with citations · 7 LangGraph agent · 8 RAGAS · 9 worker + multi-service compose · 10 README + CD to Render.
 - Still TODO in constitution section 1: sentence-transformers version (Phase 5), LLM provider and model.
-- Open risk: torch + Whisper tiny + MiniLM in 512 MB (measure early in Phase 4).
+- **Memory (T13, 2026-12-14): the API does NOT fit in 512 MiB without swap** (OOM kill, exit 137, while transcribing `vanilla.wav`; `docs/architecture.md` section 10). Marco must decide what to do before spec 005 (options listed there). Measure with swap off (`memswap_limit`), never trust `memory.peak` or `anon` alone. Theory notes: `docs/theory/`.
 
 ## 5. Next steps
 
 - [x] ADR 0003 keep SQLAlchemy (2026-12-01; supersedes `razonamiento.md`).
 - [ ] Decide what to do with `instrucciones.txt` (git-ignored, out of date).
-- [ ] **Spec 003 security fixes** (issue #3): **T1-T14 done 2026-12-05**, spec status Implemented; every check in spec section 5 passes (`test_auth.py` + `test_db.py` + `test_app_startup.py`: 109 passed; `test_fastapi.py`: 1 passed, 20 skipped with reasons). Swagger "Authorize" checked by hand 2026-12-05. Next: PR (`Closes #3`), merge with a merge commit, and close this item.
-- [ ] **Spec 004 CI**: GitHub Actions on push/PR, install `requirements-dev.txt`, exclude/rewrite GPU tests. The skipped tests in `tests/test_fastapi.py` name spec 004 (audio, Whisper, GPU; `test_word_error_rate` included) or 005 (IWords bug, real-time sessions in the DB) and must be rewritten with header tokens (spec 003 removed query tokens and `soyadmin`). Also replace `httpx==0.28.1` with `httpx2` (Starlette 1.10 `TestClient` warns that `httpx` is deprecated; `tests/test_fastapi.py:5` imports `httpx`; constitution section 1 amendment), decided 2026-12-04.
+- [ ] **Spec 004 CI**: merge PR #6 (all tasks done). The skipped tests left in `tests/test_fastapi.py` all name spec 005 (IWords bug, real-time sessions in the DB).
+- [ ] **Render memory spike** (`docs/spikes/render-memory-check.md`), then decide what to do about memory (options in `docs/architecture.md` section 10).
+- [ ] Cheat sheet (not on this computer): add the T13 commands (`memswap_limit` override, `docker exec ... cat /sys/fs/cgroup/...`, `docker inspect` for `OOMKilled`).
+- [ ] `python -m pytest tests\test_auth.py` alone fails `test_import_runs_no_commands` (`app` has no attribute `main` if nothing imported it first); the full suite passes. Small test fix, own commit.
 - [ ] **Spec 005 ingestion** and the rest of the roadmap.
 
 ## 6. Decisions already made for future specs
