@@ -1,5 +1,5 @@
 # Constitution — whisper_rag_llm
-Version: 4.0.1 · Date: 2026-12-14
+Version: 4.1.0 · Date: 2026-12-15
 
 ## 1. Fixed stack
 Changing any of these elements requires opening a decision record (ADR) in `docs/decisions/`.
@@ -21,9 +21,9 @@ Exact versions are pinned in `requirements.txt` (and torch also in the `Dockerfi
 **LLM (Phases 6 and 7):** called through an external API. Provider and model version: TODO — to be decided after research, and recorded in this table once chosen.
 
 ## 2. Constraints
-- Deployment on Render, free tier: 512 MB of RAM. Internet access is available.
-- Embeddings are generated with the model loaded in the memory of the Render service.
-- Known problem: memory. Measured on 2026-12-14 (spec 004 T13) with Whisper tiny only and no swap: the API is killed for lack of memory (exit code 137) while transcribing a 7-second file; anonymous memory goes from about 375 MiB idle to more than 480 MiB. So the API does not fit in 512 MiB of RAM, before MiniLM is added. What to do about it is open and must be decided before spec 005 relies on the 512 MiB. Method and numbers: `docs/architecture.md` section 10.
+- Deployment (ADR 0007): the API on Google Cloud Run, region `europe-west3` (Frankfurt), **2 GiB of RAM and 1 vCPU per instance**, at most 1 instance, scale to zero, built from the repository's `Dockerfile` with the Whisper model inside the image. Secrets in Google Secret Manager. The database on Render's free Postgres (Frankfurt), which expires every 30 days: it is then recreated, and the deployed data is lost. Internet access is available.
+- Embeddings are generated with the model loaded in the memory of the Cloud Run service.
+- Memory: the container's writable file system is in memory, so files the API writes (uploaded audio) count against the 2 GiB. History: the API with Whisper tiny did not fit in Render's free 512 MB (OOM-killed while transcribing a 7-second file, locally on 2026-12-14 and on Render on 2026-12-15), which is why the target changed. Memory is measured again in spec 005, when MiniLM is added. Method and numbers: `docs/architecture.md` section 10.
 
 ## 3. Quality gates (Definition of Done)
 - A task is done when its tests and the whole suite are green.

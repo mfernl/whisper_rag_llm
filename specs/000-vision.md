@@ -23,7 +23,7 @@ How the pieces connect → `docs/architecture.md`. Rules → `specs/constitution
 - A user can ask a question about their transcriptions and get an answer that cites the fragment and its timestamp.
 - A user can ask questions that combine content and metadata, e.g. "What did they say about X in last Tuesday's meeting?"
 - Answer quality is measured, not assumed.
-- The whole system starts locally with a single `docker compose up`, and it is deployed on Render.
+- The whole system starts locally with a single `docker compose up`, and it is deployed on Google Cloud Run, with the database on Render (ADR 0007).
 
 ## 5. Non-goals (out of scope)
 - Fine-tuning.
@@ -35,7 +35,7 @@ How the pieces connect → `docs/architecture.md`. Rules → `specs/constitution
 
 ## 6. Success criteria
 - Answer quality is evaluated with RAGAS on a fixed set of questions about real transcriptions, and the results are published in the README. Target values are defined in the Phase 8 spec.
-- The system is deployed on Render's free tier (constitution section 2), and a registered user can transcribe audio and ask questions about it there.
+- The system is deployed as described in constitution section 2 (Cloud Run within its free tier, database on Render's free tier), and a registered user can transcribe audio and ask questions about it there.
 - Someone who has never seen the project can run it locally by following the README.
 
 ## 7. Roadmap
@@ -52,4 +52,4 @@ Each phase has one spec folder, one GitHub issue, one branch and one pull reques
 | 7 | Agent combining transcript search and metadata queries | `specs/007-agent/` |
 | 8 | Answer quality evaluated with RAGAS | `specs/008-evaluation/` |
 | 9 | Worker + multi-service Docker Compose | `specs/009-worker/` |
-| 10 | README + continuous deployment to Render | `specs/010-readme-cd/` |
+| 10 | README + continuous deployment to Cloud Run (ADR 0007) | `specs/010-readme-cd/` |

@@ -1,7 +1,7 @@
 # CLAUDE.md — whisper_rag_llm
 
 > Loaded at the start of every session: **how we work** and **where to pick up**. Keep it short; history lives in `specs/*/tasks.md` and git.
-> Last updated: 2026-12-14.
+> Last updated: 2026-12-15.
 
 ## 1. How Claude works in this project
 
@@ -39,24 +39,28 @@
 ## 3. Workflow (SDD, spec-anchored)
 
 Per spec: issue + branch `NNN-name` → `spec.md` (EARS criteria) → `plan.md` (new work only) → `tasks.md` → implement (test first, one commit per task) → update the spec → PR (+ green CI from spec 004 on) → merge with a merge commit.
-Shared rules: `specs/constitution.md` (v4.0.0). Decisions: `docs/decisions/` (next: 0007). Architecture: `docs/architecture.md`.
+Shared rules: `specs/constitution.md` (v4.1.0). Decisions: `docs/decisions/` (next: 0008). Architecture: `docs/architecture.md`.
 
 ## 4. Current state
 
 - **Phase 1** (data model, `specs/001-data-model`) and **Phase 2** (Postgres + pgvector + Alembic, `specs/002-postgres-pgvector`): **closed**. PR #1 merged 2026-11-29 (`2fcc8b3`). `tests\test_db.py`: 18 passed.
 - **Phase 3** (security fixes and session handling, `specs/003-security-fixes`): **closed**. PR #4 merged 2026-12-05 (`0821cb5`), closes issue #3. Full suite: 109 passed, 20 skipped (each skip names spec 004 or 005). Auth design: `docs/architecture.md` section 8.
-- **Phase 4** (CI, `specs/004-ci`, issue #5, PR #6): **implemented 2026-12-14, waiting for the merge**. T1 to T14 done (workflow, `pytest.ini`, `WHISPER_CACHE_DIR`, audio fixtures, upload and real-time tests; AC-4.6 added for a temp-file bug fixed in T5; T6 word error rate: threshold 0.52, measured 0.419 with `tiny`; measure again if the model changes; T7 `/appstatus` and `/appstatistics` bodies; T8 `/hoststatus` without a GPU, and spec Q8 renamed the `/hoststatus` and `/appstatistics` keys to English snake_case; T9 the 4 load tests as CPU benchmarks with threads, about 14 min with `-m benchmark`; T10 `httpx2==2.18.1`, ADR 0006; T11 ADR 0005 + constitution v4.0.0: every change through a pull request, benchmarks outside the Definition of Done; T12 ruleset on `main` checked: red CI blocks the merge, direct pushes rejected, `docs/architecture.md` section 9; T13 memory measured, constitution v4.0.1; T14 spec closed). Full suite locally: 124 passed, 6 skipped (all spec 005), 5 deselected (benchmarks).
-- **Branch now:** `004-ci` (pushed). **Next:** Marco marks PR #6 ready and merges it with a merge commit (closes AC-2.2 and issue #5), then checks the CI run on `main`. Then the Render memory spike (`docs/spikes/render-memory-check.md`, deploy from `main`) and the memory decision, before spec 005. Every change to `main`, even a typo, now needs a branch and a PR (ADR 0005).
+- **Phase 4** (CI, `specs/004-ci`, issue #5): **closed**. PR #6 merged 2026-12-14 (`0712329`), CI green on `main`; branches `004-ci` and `003-security-fixes` deleted. T1 to T14 done (workflow, `pytest.ini`, `WHISPER_CACHE_DIR`, audio fixtures, upload and real-time tests; AC-4.6 added for a temp-file bug fixed in T5; T6 word error rate: threshold 0.52, measured 0.419 with `tiny`; measure again if the model changes; T7 `/appstatus` and `/appstatistics` bodies; T8 `/hoststatus` without a GPU, and spec Q8 renamed the `/hoststatus` and `/appstatistics` keys to English snake_case; T9 the 4 load tests as CPU benchmarks with threads, about 14 min with `-m benchmark`; T10 `httpx2==2.18.1`, ADR 0006; T11 ADR 0005 + constitution v4.0.0: every change through a pull request, benchmarks outside the Definition of Done; T12 ruleset on `main` checked: red CI blocks the merge, direct pushes rejected, `docs/architecture.md` section 9; T13 memory measured, constitution v4.0.1; T14 spec closed). Full suite locally: 124 passed, 6 skipped (all spec 005), 5 deselected (benchmarks).
+- **Branch now:** `spike-render-memory` (local only, from `main`). **Render memory spike done 2026-12-15** (`docs/spikes/render-memory-check.md`): OOM on Render too ("Ran out of memory (used over 512MB)", 502 after 241 s). **Memory decided: ADR 0007** (accepted 2026-12-15, constitution v4.1.0): the API moves to Google Cloud Run (`europe-west3`, 2 GiB, 1 vCPU, max 1 instance, Whisper baked into the image, secrets in Secret Manager, 1 EUR budget or spend cap); the database stays on Render's free Postgres `whisper-rag-db` (expires about 2027-01-14, then recreated, data lost). **Deployment postponed to spec 010** (decided 2026-12-15): finish the local implementation of specs 005-009 first; before the setup, check whether Google asks for a validation prepayment (ADR 0007, "When"). Render clean-up: Marco deletes the spike web service `whisper-rag-llm` and database `whisper-rag-db`; then delete `.env.render`. **Next:** PR this branch to `main` (spike results + ADR 0007), then spec 005. Every change to `main`, even a typo, now needs a branch and a PR (ADR 0005).
 - Roadmap (`specs/000-vision.md` section 7): 3 security fixes · 4 CI · 5 storage + ingestion · 6 `/ask` with citations · 7 LangGraph agent · 8 RAGAS · 9 worker + multi-service compose · 10 README + CD to Render.
 - Still TODO in constitution section 1: sentence-transformers version (Phase 5), LLM provider and model.
-- **Memory (T13, 2026-12-14): the API does NOT fit in 512 MiB without swap** (OOM kill, exit 137, while transcribing `vanilla.wav`; `docs/architecture.md` section 10). Marco must decide what to do before spec 005 (options listed there). Measure with swap off (`memswap_limit`), never trust `memory.peak` or `anon` alone. Theory notes: `docs/theory/`.
+- **Memory (T13, 2026-12-14; Render spike, 2026-12-15): the API does NOT fit in 512 MiB without swap, nor on Render's free plan** (OOM kill while transcribing `vanilla.wav`; `docs/architecture.md` section 10). Decided by ADR 0007: Cloud Run with 2 GiB; measure again in spec 005 with MiniLM. Measure with swap off (`memswap_limit`), never trust `memory.peak` or `anon` alone. Theory notes: `docs/theory/`.
 
 ## 5. Next steps
 
 - [x] ADR 0003 keep SQLAlchemy (2026-12-01; supersedes `razonamiento.md`).
 - [ ] Decide what to do with `instrucciones.txt` (git-ignored, out of date).
-- [ ] **Spec 004 CI**: merge PR #6 (all tasks done). The skipped tests left in `tests/test_fastapi.py` all name spec 005 (IWords bug, real-time sessions in the DB).
-- [ ] **Render memory spike** (`docs/spikes/render-memory-check.md`), then decide what to do about memory (options in `docs/architecture.md` section 10).
+- [x] **Spec 004 CI**: merged 2026-12-14. The skipped tests left in `tests/test_fastapi.py` all name spec 005 (IWords bug, real-time sessions in the DB).
+- [x] **Render memory spike** (2026-12-15, OOM on Render too).
+- [x] **Memory decision**: ADR 0007, Cloud Run (2026-12-15).
+- [ ] PR `spike-render-memory` to `main`.
+- [ ] Render clean-up: delete the web service and the database (Marco, dashboard), then `.env.render`.
+- [ ] Local memory limit: `compose.yaml` still sets `memory: 512M`; ADR 0007's target is 2 GiB. Decide in spec 005 whether compose mirrors it (lesson from T13: reproduce the target's constraints).
 - [ ] Cheat sheet (not on this computer): add the T13 commands (`memswap_limit` override, `docker exec ... cat /sys/fs/cgroup/...`, `docker inspect` for `OOMKilled`).
 - [ ] `python -m pytest tests\test_auth.py` alone fails `test_import_runs_no_commands` (`app` has no attribute `main` if nothing imported it first); the full suite passes. Small test fix, own commit.
 - [ ] **Spec 005 ingestion** and the rest of the roadmap.
@@ -70,8 +74,10 @@ Shared rules: `specs/constitution.md` (v4.0.0). Decisions: `docs/decisions/` (ne
 - Bug (found in spec 003 T4): `IWord.lastDetectedBy` has `default=0` on a foreign key to `users.username` (`app/models.py:29`), so `IWord(word=...)` in `/addIwords` fails unless a user `"0"` exists. Likely fix: `nullable=True`, no default (a word nobody has detected yet has no user); passing `None` is not enough, SQLAlchemy then applies the default (use `null()`). Needs a migration and a test.
 - When done, update spec 001 and `docs/architecture.md` section 2.
 
-**010-readme-cd** (not implemented):
-- `alembic upgrade head && uvicorn ...`: IF the migration fails THEN the API SHALL NOT start. Locally in the compose `command`; on Render in the Docker Command (pre-deploy command is paid only: https://render-www.onrender.com/changelog/predeploy-command). Never migrate in `docker build` (password in image layers, constitution section 5).
+**010-readme-cd** (not implemented; target is now Cloud Run, ADR 0007; the notes below were written for Render):
+- Cloud Run setup (ADR 0007): check prices and the prepayment first; bake Whisper into the `Dockerfile`; Google Cloud project + billing + 1 EUR budget or spend cap; Secret Manager; deploy with `--port 8000`, `europe-west3`, 2 GiB, 1 vCPU, max 1 instance; verify the request timeout, how an OOM shows, spend caps. A new free Render database.
+- `alembic upgrade head && uvicorn ...`: IF the migration fails THEN the API SHALL NOT start. Locally in the compose `command`; on Cloud Run in the container command (the default startup probe allows 240 s). On Render it was the Docker Command (pre-deploy command is paid only: https://render-www.onrender.com/changelog/predeploy-command).
+- The free Render database expires every 30 days: write the procedure to recreate it (new database, migrations, admin, update the Cloud Run settings). Never migrate in `docker build` (password in image layers, constitution section 5).
 - Safe because the free tier has one instance and `upgrade head` is a no-op when up to date; failed migrations roll back (`context.begin_transaction()`).
 - Candidate checks: Alembic exit code, `alembic current` == `alembic heads`, `/health` comparing revisions, Render health check (https://render.com/docs/deploys#zero-downtime-deploys; check it applies to free tier).
 - Fix forward, never edit an applied migration; expand/contract (https://martinfowler.com/bliki/ParallelChange.html).

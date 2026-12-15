@@ -185,9 +185,9 @@ checkout ─► Python 3.11 (pip cache) ─► ffmpeg ─► torch CPU ─► re
 - **Checked on 2026-12-14** (spec 004 T12): a pull request with a failing test showed "Merging is blocked"; a direct `git push` to `main` was rejected with `GH013: Repository rule violations` (required check `test`, changes must be made through a pull request).
 - **Renaming the job `test` breaks the rule**: pull requests would wait forever for a check that never comes. Rename it in the ruleset in the same change.
 
-## 10. Memory on the 512 MB limit [measured 2026-12-14, Whisper tiny only]
+## 10. Memory on the 512 MB limit [measured 2026-12-14 locally and 2026-12-15 on Render, Whisper tiny only]
 
-**Result: the API does not fit in 512 MiB of RAM.** With no swap, transcribing a 7-second file (`vanilla.wav`) makes the kernel kill the API (out-of-memory kill), with or without uvicorn's `--reload` (spec 004 R8, AC-8.1). Background on the terms (cgroups, anonymous memory, page cache, swap, exit code 137): `docs/theory/containers-and-memory.md`.
+**Result: the API does not fit in 512 MiB of RAM, locally or on Render's free plan.** Locally, with no swap, transcribing a 7-second file (`vanilla.wav`) makes the kernel kill the API (out-of-memory kill), with or without uvicorn's `--reload` (spec 004 R8, AC-8.1). Background on the terms (cgroups, anonymous memory, page cache, swap, exit code 137): `docs/theory/containers-and-memory.md`.
 
 | Run | Settings | Anonymous memory, idle with the model | Anonymous memory, peak during `/upload` | Result |
 |---|---|---|---|---|
@@ -200,7 +200,13 @@ checkout ─► Python 3.11 (pip cache) ─► ffmpeg ─► torch CPU ─► re
 - Startup alone fits: model loading peaked at 423 MiB (run 2) and 375 MiB (run 3).
 - Not a reason to relax: MiniLM (Phase 5) adds its weights, about 90 MB on disk ([Hugging Face: all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/main)), plus `sentence-transformers` itself.
 
-**What to do about it is open** (constitution section 2): to be decided before spec 005 relies on 512 MiB. Options to study, not decided (Claude's judgment): check whether Render's free tier gives any swap; transcribe in the worker planned for Phase 9, so the API and the worker each get their own 512 MiB; a lighter Whisper runtime (a stack change, needs an ADR); a paid plan.
+### On Render's free plan (spike, 2026-12-15)
+
+The same request (`PUT /upload` with `vanilla.wav`, Whisper `tiny`) on a Free web service: transcription reached 66 % in 1 min 38 s, then Render stopped the instance with the event **"Ran out of memory (used over 512MB) while running your code"** and restarted it; the client got 502 Bad Gateway after 241 s. Startup and login fit. Render's free plan shows no memory chart (paid only), so there is no number, only the event. So Render gives no swap or slack that changes the local result. Details, timeline and how to recognise an OOM there: `docs/spikes/render-memory-check.md`.
+
+### Decision
+
+**Decided 2026-12-15 (ADR 0007): the API moves to Google Cloud Run with 2 GiB and 1 vCPU per instance** (Frankfurt, at most 1 instance, Whisper baked into the image); the database stays on Render's free Postgres. Options that were weighed: transcribe in the Phase 9 worker, a lighter Whisper runtime, a paid Render plan, other free hosts (most also give 512 MB). On Cloud Run the container's writable file system is in memory, so uploaded audio counts against the 2 GiB. Measure again in spec 005, when MiniLM is added.
 
 **Method:**
 - `docker compose up --build` on Docker Desktop 29.10.1 (WSL 2, cgroup v2), dev database migrated with `alembic upgrade head`. Runs 2 and 3 used a temporary override file (not committed) with `memswap_limit: 512m`, which sets RAM + swap = 512 MiB, so no swap; run 3 also replaced the command.
@@ -208,7 +214,7 @@ checkout ─► Python 3.11 (pip cache) ─► ffmpeg ─► torch CPU ─► re
 - One admin user created for the requests (`memcheck_t13`, left in the dev database).
 - In run 2 a `docker compose exec python ...` (resetting that user's password) ran inside the measured container and briefly raised anonymous memory by about 40 MiB; it had ended before the upload started. Run 3 did that step before starting the container.
 
-**Limits:** one short file (longer audio needs more memory, so this is a lower bound); Docker Desktop, not Render (spec 010 checks Render itself).
+**Limits:** one short file (longer audio needs more memory, so this is a lower bound); Docker Desktop, not Render (Render was checked by the spike above).
 
 ### How the first result was caught
 
