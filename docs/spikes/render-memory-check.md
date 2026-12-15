@@ -88,4 +88,6 @@ Method notes:
 
 Limits: one request, one short file (7 s); no memory number, only Render's "over 512MB"; the cause of the progress-bar stall at 66 % is not known (memory pressure is the likely one, Claude's judgment).
 
-Clean-up (step 7): pending, until the memory decision is made (the service and the database may be useful for a second check).
+Decision that followed: ADR 0007 (the API moves to Google Cloud Run, the database stays on Render's free Postgres).
+
+Clean-up (step 7), changed by ADR 0007: the **database stays** (it becomes the deployed database). The web service, the throwaway admin `spike_admin` and `.env.render`'s spike-only values are removed once the Cloud Run service works.

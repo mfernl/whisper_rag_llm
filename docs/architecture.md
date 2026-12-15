@@ -206,7 +206,7 @@ The same request (`PUT /upload` with `vanilla.wav`, Whisper `tiny`) on a Free we
 
 ### Decision
 
-**What to do about it is open** (constitution section 2): to be decided before spec 005 relies on 512 MiB. Options to study, not decided (Claude's judgment): ~~check whether Render's free tier gives any swap~~ (it doesn't, spike above); transcribe in the worker planned for Phase 9, so the API and the worker each get their own 512 MiB; a lighter Whisper runtime (a stack change, needs an ADR); a paid plan.
+**Decided 2026-12-15 (ADR 0007): the API moves to Google Cloud Run with 2 GiB and 1 vCPU per instance** (Frankfurt, at most 1 instance, Whisper baked into the image); the database stays on Render's free Postgres. Options that were weighed: transcribe in the Phase 9 worker, a lighter Whisper runtime, a paid Render plan, other free hosts (most also give 512 MB). On Cloud Run the container's writable file system is in memory, so uploaded audio counts against the 2 GiB. Measure again in spec 005, when MiniLM is added.
 
 **Method:**
 - `docker compose up --build` on Docker Desktop 29.10.1 (WSL 2, cgroup v2), dev database migrated with `alembic upgrade head`. Runs 2 and 3 used a temporary override file (not committed) with `memswap_limit: 512m`, which sets RAM + swap = 512 MiB, so no swap; run 3 also replaced the command.
