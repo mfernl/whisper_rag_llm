@@ -37,6 +37,7 @@ The tables exist since Phase 1 (`specs/001-data-model`), but no endpoint writes 
 | Item | Where it goes |
 |---|---|
 | `/ask`, vector search, retrieval isolation, the LLM | `006-ask` |
+| Citing the exact segment inside a chunk: the chunk's range (about 30 s) finds it, then the stored segments in that range give the phrase and its time (a few seconds) | `006-ask` (the data is stored by R1-R3) |
 | Endpoints to list or read stored transcriptions (Q9) | `006-ask` |
 | Queries by session and time range, without vector search (e.g. "what was said between 10:00 and 10:15") | `007-agent` (metadata queries) |
 | Ingesting a session while it is open (incremental chunks) | Not planned: asking before close is a non-goal (`000-vision.md` section 5) |
