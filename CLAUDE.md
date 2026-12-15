@@ -1,7 +1,7 @@
 # CLAUDE.md — whisper_rag_llm
 
 > Loaded at the start of every session: **how we work** and **where to pick up**. Keep it short; history lives in `specs/*/tasks.md` and git.
-> Last updated: 2026-12-14 (end of day).
+> Last updated: 2026-12-15.
 
 ## 1. How Claude works in this project
 
@@ -46,17 +46,18 @@ Shared rules: `specs/constitution.md` (v4.0.0). Decisions: `docs/decisions/` (ne
 - **Phase 1** (data model, `specs/001-data-model`) and **Phase 2** (Postgres + pgvector + Alembic, `specs/002-postgres-pgvector`): **closed**. PR #1 merged 2026-11-29 (`2fcc8b3`). `tests\test_db.py`: 18 passed.
 - **Phase 3** (security fixes and session handling, `specs/003-security-fixes`): **closed**. PR #4 merged 2026-12-05 (`0821cb5`), closes issue #3. Full suite: 109 passed, 20 skipped (each skip names spec 004 or 005). Auth design: `docs/architecture.md` section 8.
 - **Phase 4** (CI, `specs/004-ci`, issue #5): **closed**. PR #6 merged 2026-12-14 (`0712329`), CI green on `main`; branches `004-ci` and `003-security-fixes` deleted. T1 to T14 done (workflow, `pytest.ini`, `WHISPER_CACHE_DIR`, audio fixtures, upload and real-time tests; AC-4.6 added for a temp-file bug fixed in T5; T6 word error rate: threshold 0.52, measured 0.419 with `tiny`; measure again if the model changes; T7 `/appstatus` and `/appstatistics` bodies; T8 `/hoststatus` without a GPU, and spec Q8 renamed the `/hoststatus` and `/appstatistics` keys to English snake_case; T9 the 4 load tests as CPU benchmarks with threads, about 14 min with `-m benchmark`; T10 `httpx2==2.18.1`, ADR 0006; T11 ADR 0005 + constitution v4.0.0: every change through a pull request, benchmarks outside the Definition of Done; T12 ruleset on `main` checked: red CI blocks the merge, direct pushes rejected, `docs/architecture.md` section 9; T13 memory measured, constitution v4.0.1; T14 spec closed). Full suite locally: 124 passed, 6 skipped (all spec 005), 5 deselected (benchmarks).
-- **Branch now:** `spike-render-memory` (local only, from `main`). **Next:** the Render memory spike (`docs/spikes/render-memory-check.md`): Marco creates the Render Postgres, `.env.render` and the web service (steps 1-3), then Claude runs the migrations and the test (steps 4-5). Results and this CLAUDE.md go to `main` through a PR from this branch. Then the memory decision, before spec 005. Every change to `main`, even a typo, now needs a branch and a PR (ADR 0005).
+- **Branch now:** `spike-render-memory` (local only, from `main`). **Render memory spike done 2026-12-15** (`docs/spikes/render-memory-check.md`): OOM on Render too ("Ran out of memory (used over 512MB)", 502 after 241 s). Render service `whisper-rag-llm` and database `whisper-rag-db` (Frankfurt) still exist, and `.env.render` plus a throwaway admin `spike_admin` (password in Claude's session scratchpad): clean-up (spike step 7) waits for the memory decision. **Next:** Marco decides what to do about memory (options in `docs/architecture.md` section 10), then the results and this CLAUDE.md go to `main` through a PR from this branch, then spec 005. Every change to `main`, even a typo, now needs a branch and a PR (ADR 0005).
 - Roadmap (`specs/000-vision.md` section 7): 3 security fixes · 4 CI · 5 storage + ingestion · 6 `/ask` with citations · 7 LangGraph agent · 8 RAGAS · 9 worker + multi-service compose · 10 README + CD to Render.
 - Still TODO in constitution section 1: sentence-transformers version (Phase 5), LLM provider and model.
-- **Memory (T13, 2026-12-14): the API does NOT fit in 512 MiB without swap** (OOM kill, exit 137, while transcribing `vanilla.wav`; `docs/architecture.md` section 10). Marco must decide what to do before spec 005 (options listed there). Measure with swap off (`memswap_limit`), never trust `memory.peak` or `anon` alone. Theory notes: `docs/theory/`.
+- **Memory (T13, 2026-12-14; Render spike, 2026-12-15): the API does NOT fit in 512 MiB without swap, nor on Render's free plan** (OOM kill while transcribing `vanilla.wav`; `docs/architecture.md` section 10). Marco must decide what to do before spec 005 (options listed there). Measure with swap off (`memswap_limit`), never trust `memory.peak` or `anon` alone. Theory notes: `docs/theory/`.
 
 ## 5. Next steps
 
 - [x] ADR 0003 keep SQLAlchemy (2026-12-01; supersedes `razonamiento.md`).
 - [ ] Decide what to do with `instrucciones.txt` (git-ignored, out of date).
 - [x] **Spec 004 CI**: merged 2026-12-14. The skipped tests left in `tests/test_fastapi.py` all name spec 005 (IWords bug, real-time sessions in the DB).
-- [ ] **Render memory spike** (`docs/spikes/render-memory-check.md`), then decide what to do about memory (options in `docs/architecture.md` section 10).
+- [x] **Render memory spike** (2026-12-15, OOM on Render too). Clean-up (step 7) pending.
+- [ ] **Decide what to do about memory** (options in `docs/architecture.md` section 10), before spec 005.
 - [ ] Cheat sheet (not on this computer): add the T13 commands (`memswap_limit` override, `docker exec ... cat /sys/fs/cgroup/...`, `docker inspect` for `OOMKilled`).
 - [ ] `python -m pytest tests\test_auth.py` alone fails `test_import_runs_no_commands` (`app` has no attribute `main` if nothing imported it first); the full suite passes. Small test fix, own commit.
 - [ ] **Spec 005 ingestion** and the rest of the roadmap.
