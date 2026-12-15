@@ -65,6 +65,9 @@ Answered by the developer on 2026-12-15:
 - Q5 database: Render's free Postgres, recreated when it expires.
 - Q6 secrets: Google Secret Manager.
 
+## When
+Decided 2026-12-15, after this ADR was accepted: **the deployment is set up at the end, in spec 010**, after the local implementation of specs 005 to 009. Until then nothing runs in the cloud. Before the setup, check again the facts in the table (prices and free tiers change) and whether Google asks this account for a validation prepayment: it depends on country, currency, payment method and an automated risk check ([payment methods](https://docs.cloud.google.com/billing/docs/how-to/payment-methods)); if it does and that is not acceptable, this ADR is revisited.
+
 ## Still to verify on the first deploy
 - The request timeout (default and maximum) for long transcriptions.
 - How Cloud Run reports an out-of-memory kill.

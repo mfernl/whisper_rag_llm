@@ -90,4 +90,4 @@ Limits: one request, one short file (7 s); no memory number, only Render's "over
 
 Decision that followed: ADR 0007 (the API moves to Google Cloud Run, the database stays on Render's free Postgres).
 
-Clean-up (step 7), changed by ADR 0007: the **database stays** (it becomes the deployed database). The web service, the throwaway admin `spike_admin` and `.env.render`'s spike-only values are removed once the Cloud Run service works.
+Clean-up (step 7): the deployment waits until spec 010 (ADR 0007, section "When"), and a free database expires after 30 days anyway, so the Render web service and database are deleted now and `.env.render` with them; spec 010 creates a new free database.
