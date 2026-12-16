@@ -1,5 +1,5 @@
 # Constitution — whisper_rag_llm
-Version: 4.1.0 · Date: 2026-12-15
+Version: 4.2.0 · Date: 2026-12-16
 
 ## 1. Fixed stack
 Changing any of these elements requires opening a decision record (ADR) in `docs/decisions/`.
@@ -11,7 +11,7 @@ Changing any of these elements requires opening a decision record (ADR) in `docs
 | Persistence | PostgreSQL + pgvector (image `pgvector/pgvector:0.8.7-pg18-bookworm`) | pgvector 0.8.7 · PostgreSQL 18 |
 | ORM and migrations | SQLAlchemy + Alembic + psycopg + pgvector (Python package) | SQLAlchemy 2.1.6 · Alembic 1.20.1 · psycopg 3.3.6 · pgvector 0.5.1 |
 | Transcription | openai-whisper (`tiny` model) + torch (CPU) | openai-whisper 20250625 · torch 2.15.0 (CPU build) |
-| Embeddings | sentence-transformers with `all-MiniLM-L6-v2` (dimension 384 → `Vector(384)` column) | TODO: pin when added in Phase 5 (ingestion) |
+| Embeddings | sentence-transformers with `all-MiniLM-L6-v2` (dimension 384 → `Vector(384)` column) | sentence-transformers 6.3.0 · transformers 5.27.1 (a dependency of sentence-transformers, pinned because it only recommends v5.0+) |
 | Authentication | python-jose + bcrypt | python-jose 3.5.0 · bcrypt 5.0.0 |
 | Packaging | Docker + Docker Compose | — |
 | Testing (not in the image) | pytest + pytest-asyncio + httpx2 + testcontainers-python | pytest 9.2.0 · pytest-asyncio 1.5.0 · httpx2 2.18.1 · testcontainers 4.15.0 |
