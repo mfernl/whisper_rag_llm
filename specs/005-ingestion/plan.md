@@ -1,8 +1,8 @@
 # 005 — Plan: storage and ingestion of transcriptions
 
-- **Status:** Draft 2026-12-16; waiting for review (open points in section 7)
+- **Status:** Approved 2026-12-16 (open points in section 10 answered). Next: `tasks.md`
 - **Spec:** `specs/005-ingestion/spec.md` (approved 2026-12-16). This file is the **how**; it can change without changing the spec.
-- **Last updated:** 2026-12-16 (first draft)
+- **Last updated:** 2026-12-16 (approved; P1-P5 answered)
 
 ---
 
@@ -174,7 +174,7 @@ Two adapters build the `TimedSegment` list:
 ### 5.3 Ingest, status and retry (AC-3.5)
 - `ingest_batch(db, embedder, batch)` / `ingest_session(db, embedder, session)`: build chunks → embed → in **one transaction**: delete the source's old `trcpt_embedding` rows, insert the new ones, set status `done`, `ingestion_attempts += 1`. Deleting first makes a retry **idempotent**: re-ingesting a source never leaves duplicate chunks.
 - On any exception: roll back, set status `failed`, `ingestion_attempts += 1`, commit, log it. The endpoint still answers (Q10).
-- **Retry** (`retry_ingestion(db, embedder, now)`, run by the sweeper each pass): ingest again every source with status `failed` and `ingestion_attempts < MAX_INGESTION_ATTEMPTS = 3` (P2). Also sources stuck in `pending` (a batch received more than 10 minutes ago, or a closed session), which happens when the process dies between storing and ingesting.
+- **Retry** (`retry_ingestion(db, embedder, now)`, run by the sweeper each pass): ingest again every source with status `failed` and `ingestion_attempts < MAX_INGESTION_ATTEMPTS = 4` (P2). Also sources stuck in `pending` (a batch received more than 10 minutes ago, or a closed session), which happens when the process dies between storing and ingesting.
 - Ingestion runs inside the request for `/upload` and `/cerrarRTsession` (spec G1) through `await asyncio.to_thread(...)`, so the event loop isn't blocked while MiniLM runs. It gets its own `SessionLocal()`, because a SQLAlchemy `Session` must not be shared across threads ([SQLAlchemy: is the Session thread-safe?](https://docs.sqlalchemy.org/en/20/orm/session_basics.html#is-the-session-thread-safe-is-asyncsession-safe-to-share-in-concurrent-tasks)).
 
 ## 6. Tests
@@ -227,8 +227,8 @@ Two adapters build the `TimedSegment` list:
 Why this order: the IWord fix is small and independent, a warm-up. The embedding model comes before any ingestion. The batch path is done end to end first (store → chunk → embed), because it has no time logic; sessions reuse the chunker and ingestion. The limits need the stored durations (tasks 3 and 6), so they come after both storage paths. Memory is measured last, when everything that uses memory exists.
 
 ## 10. Open points
-- **P1. Real MiniLM in CI.** The real-model test downloads about 90 MB per CI run unless cached. Suggestion: cache the model folder with `actions/cache`, like the Whisper cache in `.github/workflows` (spec 004); or mark the test `benchmark`-like and run it only locally. **Claude suggests the cache**, so CI catches a broken pin.
-- **P2. Retry limit.** 3 attempts, then the source stays `failed` until someone looks at it. Alternative: retry forever every pass (an embedding bug would then run every minute). **Claude suggests 3.**
-- **P3. Times in responses.** Keep strings (`"2.40"`) in the responses, numbers in the database (suggested, no client breaks), or change the responses to numbers too (cleaner, but an API change that spec 005 doesn't list).
-- **P4. MB.** 10^6 bytes (suggested, matches "MB" in the spec) or MiB (2^20).
-- **P5. Sweep interval.** 60 s. A session can then stay open up to 60 s past its deadline before the sweeper closes it; a request in that window still sees it as expired (AC-2.7), so behaviour is correct either way.
+- **P1. Real MiniLM in CI.** **Answered 2026-12-16: cache it like Whisper.** `EMBEDDINGS_CACHE_DIR: /home/runner/.cache/embeddings` in the workflow's `env`, and an `actions/cache` step with that path and key `minilm-l6-v2-v1` (changed by hand if the model changes). About 90 MB of the 10 GB cache quota ([GitHub: dependency caching, usage limits](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#usage-limits-and-eviction-policy)); CI then tests the real model on every PR, so a broken pin shows there. Rejected: running the real-model test only locally.
+- **P2. Retry limit.** **Answered 2026-12-16: 4 attempts**, then the source stays `failed` until someone looks at it. Rejected: retry forever every pass (an embedding bug would then run every minute).
+- **P3. Times in responses.** **Answered 2026-12-16: strings** (`"2.40"`) in the responses, as today, so no client breaks; numbers in the database.
+- **P4. MB.** **Answered 2026-12-16: 10^6 bytes**, matching "MB" in the spec.
+- **P5. Sweep interval.** **Answered 2026-12-16: 60 s**, because a pass is cheap: one query over the **open** sessions only (few rows), where each session's last request is an index lookup on `(session_id, received_at)`, plus one query for `failed`/stuck sources (few rows). The expensive part, ingesting a session, happens once per session whatever the interval. A session can stay open up to 60 s past its deadline; a request in that window still sees it as expired (AC-2.7).
