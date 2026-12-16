@@ -571,9 +571,9 @@ async def addIWords(uploaded_file: UploadFile, admin: User = Depends(require_adm
     load_iwords(db)
 
     if added == []:
-        return {"add": "csv_file", "status": "failed", "detail": "all words already in database"}
+        return {"add": uploaded_file.filename, "status": "failed", "detail": "all words already in database"}
     else:
-        return{"add": "csv_file", "status": "success","added words": added}
+        return{"add": uploaded_file.filename, "status": "success","added words": added}
 
 @app.post("/deleteIWordsCsv")
 async def deleteIWords(deleteAll: int,uploaded_file: UploadFile, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
@@ -612,9 +612,9 @@ async def deleteIWords(deleteAll: int,uploaded_file: UploadFile, admin: User = D
 
         load_iwords(db)
         if deleted == []:
-            return {"delete": "csv_file", "status": "failed", "detail": "all words already deleted or not added yet."}
+            return {"delete": uploaded_file.filename, "status": "failed", "detail": "all words already deleted or not added yet."}
         else:
-            return{"delete": "csv_file", "status": "success","deleted words": deleted}
+            return{"delete": uploaded_file.filename, "status": "success","deleted words": deleted}
 
 
 

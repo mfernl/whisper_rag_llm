@@ -5,7 +5,7 @@ import threading
 
 import pytest
 import whisper
-from sqlalchemy import func, null, select
+from sqlalchemy import func, select
 
 import app.main as main
 from app.database import SessionLocal
@@ -38,9 +38,7 @@ def iword_rows(pg_engine):
     transaction. Deleted again afterwards, so other tests still start empty."""
     words = ["pikachu", "snorlax"]
     with SessionLocal() as db:
-        # null() and not None: with None, SQLAlchemy applies the column's
-        # default=0 to lastDetectedBy, a foreign key to a user "0" that doesn't exist.
-        db.add_all([IWord(word=w, lastDetectedBy=null()) for w in words])
+        db.add_all([IWord(word=w) for w in words])
         db.commit()
     try:
         yield words

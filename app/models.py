@@ -39,7 +39,9 @@ class IWord(Base):
     word = Column(String,unique=True,nullable=False)
     count = Column(Integer, default=0)
     lastDetectedAt = Column(DateTime,default=datetime.now)
-    lastDetectedBy = Column(String,ForeignKey("users.username"),default=0)
+    # NULL until someone detects the word: no default, a fake user would break the foreign key
+    # (spec 005 AC-5.1). The column was already nullable in the database, so no migration.
+    lastDetectedBy = Column(String, ForeignKey("users.username"), nullable=True)
     transcriptionType = Column(String,default="upload")
 
     user = relationship("User", backref="last_detection")

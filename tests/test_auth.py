@@ -890,11 +890,10 @@ def transcribes_hola(monkeypatch):
 
 @pytest.fixture
 def iword_hola(db_session, user):
-    """Supports spec 003 AC-5.1: the IWord "hola" in the test's session. lastDetectedBy is
-    given because its default (0) breaks the foreign key to users (bug owned by spec 005)."""
+    """Supports spec 003 AC-5.1: the IWord "hola" in the test's session."""
     from app.models import IWord
 
-    word = IWord(word="hola", lastDetectedBy=user.username)
+    word = IWord(word="hola")
     db_session.add(word)
     db_session.commit()
     return word
