@@ -1,9 +1,9 @@
 # 005 — Storage and ingestion of transcriptions
 
-- **Status:** Draft, section 7 answered 2026-12-15; waiting for approval
+- **Status:** Approved 2026-12-16
 - **Phase:** 5
 - **Issue / branch:** #9 · `005-ingestion` (the PR closes #9)
-- **Last updated:** 2026-12-15 (first draft; Q1-Q11 answered)
+- **Last updated:** 2026-12-16 (approved; Q2 and Q4 refined, traceability filled)
 - **Related:** `docs/decisions/0002-store-each-realtime-request.md`, `docs/decisions/0007-deploy-the-api-on-cloud-run.md` (memory target), `specs/001-data-model/spec.md` (updated by this spec), `specs/003-security-fixes/spec.md` (AC-3.5, session ownership), `specs/constitution.md` (section 1 embeddings TODO, section 2 memory, section 5 persistence, ownership and upload limits), `docs/architecture.md` sections 2 and 3
 
 > New work, not retroactive: section 3 describes the code **as it is now** (line numbers as of `2e638a7`),
@@ -44,6 +44,8 @@ The tables exist since Phase 1 (`specs/001-data-model`), but no endpoint writes 
 | Running transcription or ingestion in a separate worker process | `009-worker` |
 | Deleting transcriptions | Not planned (constitution section 5, Retention) |
 | Deploying | `010-readme-cd` (ADR 0007) |
+| An absolute maximum lifetime for real-time sessions: a session lasts while it is used, and the daily quota (AC-4.2) bounds it | Not planned (Q4) |
+| A daily cap on uploaded bytes (only per request, AC-4.1) | Not planned (Q2) |
 | Renaming the existing Spanish endpoints (`/crearRTsession`, `/cerrarRTsession`) and messages | Not planned |
 
 ## 3. Components (current state)
@@ -86,7 +88,7 @@ Validates `.wav`, converts to 16 kHz mono PCM, saves a temp file in `./temp_audi
 **As** a user, **I want** my real-time session kept in the database, **so that** a restart doesn't lose it.
 
 - **AC-2.1** WHEN a user calls `/crearRTsession`, THE API SHALL store an `rt_session` row with the `session_id`, the user's `username` and the creation date-time (UTC), and SHALL return the `session_id`.
-- **AC-2.2** WHEN `/broadcast` transcribes a request, THE API SHALL store one `realtime_transcription` row linked to the session, with the date-time the request was received (UTC), the audio duration and Whisper's segments (`JSONB`), before responding.
+- **AC-2.2** WHEN `/broadcast` transcribes a request, THE API SHALL store one `realtime_transcription` row linked to the session, with the date-time the request was received (UTC), the audio duration and Whisper's segments (`JSONB`), before responding. Each such request renews the session's inactivity deadline (sliding expiration, Q4).
 - **AC-2.3** WHEN the owner calls `/cerrarRTsession` on an open session, THE API SHALL record the close date-time, return the full transcription built from the stored rows in the order they were received, and ingest the session (R3).
 - **AC-2.4** IF `/broadcast` or `/cerrarRTsession` names a session that does not exist, THEN THE API SHALL answer 404; IF the session belongs to another user, THEN 403 (spec 003 AC-3.5, now checked against `rt_session.username`).
 - **AC-2.5** IF `/broadcast` names a closed session, THEN THE API SHALL answer 409 Conflict and store nothing (Q4).
@@ -127,7 +129,40 @@ Validates `.wav`, converts to 16 kHz mono PCM, saves a temp file in `./temp_audi
 - **AC-7.2** WHEN Whisper and MiniLM are loaded, THE peak memory while transcribing and ingesting `vanilla.wav` SHALL be measured without swap (method of spec 004 T13) and recorded in `docs/architecture.md` section 10, against the 2 GiB target.
 
 ## 5. Traceability
-To fill in after approval (one row per criterion, as in spec 004).
+Test names are chosen in `tasks.md`; this column says what each test checks.
+
+| Criterion | How it is checked (test or command) | Passes today? |
+|---|---|---|
+| AC-1.1 | Test: `/upload` of a fixture stores one row with owner, `received_at` (UTC), duration, numeric segments; the response has the `batch_id` | No |
+| AC-1.2 | Test: transcription forced to fail, no `batch_transcription` row | No |
+| AC-1.3 | Test: stored segments equal the returned segments (texts and times) | No |
+| AC-1.4 | Test: the column is not in the inspected `batch_transcription` table after `alembic upgrade head` | No |
+| AC-2.1 | Test: `/crearRTsession` stores the row with `username` and creation date-time | No |
+| AC-2.2 | Test: each `/broadcast` stores one `realtime_transcription` row and moves the deadline forward | No |
+| AC-2.3 | Test: `/cerrarRTsession` sets the close date-time, returns the texts in received order, ingests the session | No |
+| AC-2.4 | Tests: unknown session 404, other user's session 403, read from the database | No (passes today against the in-memory dict, spec 003) |
+| AC-2.5 | Test: `/broadcast` on a closed session gives 409, no new row | No |
+| AC-2.6 | Tests: the close step closes only sessions idle longer than `RTSESSION_EXP` seconds, with close = last + `RTSESSION_EXP`; it runs at startup | No |
+| AC-2.7 | Test: a request to an expired, open session closes it and gets 409 | No |
+| AC-2.8 | Test: a session created, then a new app instance (restart), then `/broadcast` and `/cerrarRTsession` work | No |
+| AC-2.9 | Review of `app/main.py`; test: no transcription in `sesiones` after `/broadcast` | No |
+| AC-3.1 | Unit tests of the chunker (boundary at or after 30 s, one-segment overlap) and a test of batch ingestion rows | No |
+| AC-3.2 | Test: a closed session spanning several requests produces chunks across requests, with the `session_id` | No |
+| AC-3.3 | Unit tests: batch times in ms; session times = segment time + request offset | No |
+| AC-3.4 | Unit test: `"..."` and empty segments skipped; only invalid segments gives no chunk | No |
+| AC-3.5 | Tests: status `done` after ingestion; embedding forced to fail gives `failed`, transcription kept, endpoint still answers | No |
+| AC-3.6 | Test: the model loader is called once across several requests | No |
+| AC-4.1 | Tests: `/upload` over 25 MB and `/broadcast` over 2 MB give 413, nothing stored | No |
+| AC-4.2 | Test: a user near 60 minutes in the current UTC day gets 429, nothing stored; the previous day does not count | No |
+| AC-4.3 | Test: the OpenAPI descriptions of `/upload` and `/broadcast` mention the limits | No |
+| AC-4.4 | Existing test (spec 004 AC-4.2) | Yes |
+| AC-5.1 | Test: `/addIWordsCsv` stores words with `lastDetectedBy` NULL | No |
+| AC-5.2 | `python -m pytest -v`: no test skipped with "spec 005" | No (6 skipped) |
+| AC-6.1 | `alembic upgrade head` on an empty database (test fixture) and on the dev volume | No |
+| AC-6.2 | Review of `specs/001-data-model/spec.md` and `docs/architecture.md` sections 2 and 3 | No |
+| AC-6.3 | Review of `requirements.txt` and constitution section 1 | No |
+| AC-7.1 | Review of `compose.yaml`; `docker inspect` shows the 2 GiB limit and no swap | No |
+| AC-7.2 | Measurement as in spec 004 T13, recorded in `docs/architecture.md` section 10 | No |
 
 ## 6. Known gaps
 - **G1.** Ingestion inside the request makes `/upload` and `/cerrarRTsession` slower (MiniLM on CPU). Moving it to a worker is spec 009.
@@ -140,9 +175,9 @@ To fill in after approval (one row per criterion, as in spec 004).
 All answered 2026-12-15.
 
 - **Q1. One spec or two?** **Answered: (a)** one spec, tasks ordered storage → sessions → ingestion → limits. The vision defines Phase 5 as both, and one PR per phase keeps the process light.
-- **Q2. Upload limits.** **Answered:** Claude's suggestion, to be tuned later: 25 MB per `/upload` request, 2 MB per `/broadcast` request, 60 minutes of audio per user per UTC calendar day, 429 when the quota is exceeded (it is temporary: the user can retry the next day).
+- **Q2. Upload limits.** **Answered:** Claude's suggestion, to be tuned later: 25 MB per `/upload` request, 2 MB per `/broadcast` request, 60 minutes of audio per user per UTC calendar day, 429 when the quota is exceeded (it is temporary: the user can retry the next day). 2026-12-16: a daily bytes cap next to the duration quota was considered and rejected: Whisper's CPU cost follows duration, since every file is converted to 16 kHz mono and processed in 30 s windows ([OpenAI: Whisper](https://openai.com/index/whisper/)); bytes cost upload and decoding, which the per-request limits already bound (only uncompressed `.wav` is accepted, so bytes and duration stay close).
 - **Q3. When is a real-time session ingested?** **Answered: (a) at close.** A `/broadcast` request carries about 3 s of audio (5-10 words): embedded alone it has too little context, and such chunks either never match or add noise to the results ([Pinecone: chunking strategies](https://www.pinecone.io/learn/chunking-strategies/)). At close, chunks of about 30 s can span requests. Expired sessions are closed and ingested by a background task, so ingestion does not depend on the client calling `/cerrarRTsession`. Rejected: (b) per request (poor chunks); (c) incremental 30 s chunks while the session is open (more complex, and searching an open session is a non-goal). Questions about a whole session or a time range don't need vector search: they are metadata queries (spec 007).
-- **Q4. Closed and expired sessions.** **Answered:** 409 Conflict for `/broadcast` on a closed session: the session exists but its state does not allow the request ([RFC 9110, section 15.5.10](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.10)). Not 410 Gone, which says the resource is no longer available ([section 15.5.11](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.11)), while the closed session stays stored and readable. An expired session is closed automatically, with close date-time = last request + `RTSESSION_EXP`.
+- **Q4. Closed and expired sessions.** **Answered:** 409 Conflict for `/broadcast` on a closed session: the session exists but its state does not allow the request ([RFC 9110, section 15.5.10](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.10)). Not 410 Gone, which says the resource is no longer available ([section 15.5.11](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.11)), while the closed session stays stored and readable. An expired session is closed automatically, with close date-time = last request + `RTSESSION_EXP`. 2026-12-16: the expiration is **sliding** (an idle timeout): every `/broadcast` renews the deadline, so a session lasts as long as it is used, and the close time only matters when the user forgets to close it. No absolute lifetime, unlike refresh tokens ([OWASP: session expiration](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-expiration)); the daily quota bounds a session that never stops.
 - **Q5. Chunk size.** **Answered:** about 30 s of whole segments, overlap of one segment. MiniLM was trained on up to 128 word pieces and cuts input at 256 (section 3.5); speech runs at roughly 130-160 words per minute (approximate, Claude's judgment), so 30 s is about 65-80 words, around 100 word pieces. The overlap keeps an idea that falls on a boundary whole in at least one chunk. Tuned with RAGAS in spec 008.
 - **Q6. `JSONB` or `JSON`.** **Answered: `JSONB`**, with `start`/`end` stored as numbers. MiniLM only receives chunk text, so this is only about storage: `JSONB` is parsed once and stored in binary form, faster to query and indexable; `JSON` keeps the exact text, which is not needed here ([PostgreSQL: JSON types](https://www.postgresql.org/docs/current/datatype-json.html)).
 - **Q7. Chunk times.** **Answered:** integers in milliseconds from the start of the source. For a batch, the recording date is unknown (only the upload date), so a relative time is true and an absolute one would be made up. For a session, Whisper restarts at 0 on every request and pauses between requests are not sent, so each request's offset comes from its received date-time. Milliseconds fit the `Integer` columns exactly (Whisper gives two decimals).
