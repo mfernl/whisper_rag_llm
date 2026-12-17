@@ -18,6 +18,7 @@ services:
     volumes: 
       - .:/app #bind mount to my app folder, allows changes in the files to synchronize with docker and reload the service using --reload
       - whisper-cache:/user_home/.cache/whisper
+      - embeddings-cache:/user_home/.cache/embeddings # MiniLM, downloaded once (spec 005 AC-3.6)
     command: uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
     deploy:
       resources:
@@ -51,6 +52,7 @@ services:
 
 volumes:
   whisper-cache:
+  embeddings-cache:
   db-data:
 
 

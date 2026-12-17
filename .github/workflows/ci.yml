@@ -28,6 +28,8 @@ jobs:
     env:
       # Where Whisper keeps its model; app/config.py reads it from spec 004 T3 on.
       WHISPER_CACHE_DIR: /home/runner/.cache/whisper
+      # Where sentence-transformers keeps MiniLM; app/config.py reads it (spec 005 AC-3.6).
+      EMBEDDINGS_CACHE_DIR: /home/runner/.cache/embeddings
 
     steps:
       - name: Check out the code
@@ -61,6 +63,14 @@ jobs:
         with:
           path: /home/runner/.cache/whisper
           key: whisper-tiny-v1
+
+      # The all-MiniLM-L6-v2 model (about 90 MB), same idea (spec 005 plan P1).
+      # Change the key by hand if the model changes.
+      - name: Cache the MiniLM model
+        uses: actions/cache@v6
+        with:
+          path: /home/runner/.cache/embeddings
+          key: minilm-l6-v2-v1
 
       # Docker is already on the runner, so testcontainers starts pgvector as it does locally.
       # The other options (-rs, no benchmarks, strict markers) come from pytest.ini.
