@@ -5,6 +5,7 @@ from sqlalchemy_json import mutable_json_type
 from sqlalchemy import CheckConstraint
 from sqlalchemy import JSON
 from pgvector.sqlalchemy import Vector
+from sqlalchemy.dialects.postgresql import JSONB
 
 Base = declarative_base()
 
@@ -74,9 +75,16 @@ class BatchTranscription(Base):
 
     id = Column(Integer, primary_key = True, index=True)
     batch_id = Column(String, unique=True, nullable=False)
-    context = Column(String, nullable=False)
-    username = Column(String,ForeignKey("users.username"))
-    transcription = Column(mutable_json_type(dbtype=JSON, nested=True))
+    received_at = Column(DateTime(timezone=True), nullable=False)
+    username = Column(String,ForeignKey("users.username"),nullable=False)
+    ingestion_status = Column(String,nullable=False,default="pending")
+    ingestion_attempts = Column(Integer,nullable=False,default=0)
+    audio_duration_ms = Column(Integer, nullable=False)
+    segments = Column(JSONB,nullable=False)
+
+    __table_args__ = (
+            CheckConstraint("ingestion_status IN ('pending', 'done', 'failed')", name="check_ingestion_status"),
+        )
 
     user = relationship("User", backref="user_batch")
 

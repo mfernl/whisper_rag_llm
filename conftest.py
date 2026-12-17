@@ -44,6 +44,7 @@ from app.security import hash_password
 from fastapi.testclient import TestClient
 import hashlib
 import numpy as np
+from datetime import datetime, timezone
 
 # The repo root (this file's folder). Tests build file paths from it, so they work
 # from any working directory, on Windows and on Linux (spec 004 AC-3.1).
@@ -180,7 +181,11 @@ def rt(db_session, user):
 
 @pytest.fixture(scope="function")
 def btch(db_session, user):
-    batch = BatchTranscription(batch_id = "articuno#B1", context = "batch prueba", username = user.username)
+    # Spec 005 model: no context (AC-1.4); received_at, audio_duration_ms and segments are
+    # not null. Fixed values: no test of spec 001 reads them.
+    batch = BatchTranscription(batch_id = "articuno#B1", username = user.username,
+                               received_at = datetime(2026, 12, 17, tzinfo=timezone.utc),
+                               audio_duration_ms = 1000, segments = [])
     db_session.add(batch)
     db_session.commit()
     return batch

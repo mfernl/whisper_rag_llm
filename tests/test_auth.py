@@ -882,7 +882,8 @@ def transcribes_hola(monkeypatch):
     import app.main as main
 
     async def fake_transcription(nombre, input_dir):
-        return [{"text": "Hola mundo"}]
+        # Whisper's real segment shape: /upload now stores the times too (spec 005 AC-1.1).
+        return [{"start": "0.00", "end": "1.20", "text": "Hola mundo"}]
 
     monkeypatch.setattr(main, "generar_transcripcion", fake_transcription)
     monkeypatch.setattr(main, "IWORDS_CACHE", ["hola"])
@@ -903,9 +904,10 @@ def iword_hola(db_session, user):
 def committed_rows(pg_engine):
     """Supports spec 003 AC-5.1: a user "moltres" and the IWord "hola", COMMITTED, so the
     real get_db (a new session on its own connection) can see them. db_session can't be
-    used: its rows are never committed. Everything is deleted afterwards."""
+    used: its rows are never committed. Everything is deleted afterwards, including the
+    batches /upload stores (spec 005 AC-1.1)."""
     from app.database import SessionLocal
-    from app.models import IWord, User, WordDetectionLog
+    from app.models import BatchTranscription, IWord, User, WordDetectionLog
 
     with SessionLocal() as db:
         db.add(User(username="moltres", password=hash_password("12345")))
@@ -916,6 +918,8 @@ def committed_rows(pg_engine):
     finally:
         with SessionLocal() as db:
             db.query(WordDetectionLog).filter_by(detectedBy="moltres").delete()
+            # /upload stores a batch since spec 005 AC-1.1; it references the user.
+            db.query(BatchTranscription).filter_by(username="moltres").delete()
             db.query(IWord).filter_by(word="hola").delete()
             db.query(User).filter_by(username="moltres").delete()
             db.commit()

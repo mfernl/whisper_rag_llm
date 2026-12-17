@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/005-ingestion/spec.md` · **Plan:** `specs/005-ingestion/plan.md`
 - **Issue:** #9 · **Branch:** `005-ingestion` (the pull request says `Closes #9`)
-- **Last updated:** 2026-12-16 (first draft, from plan section 9)
+- **Last updated:** 2026-12-17 (T3 done; T3 and T6: no migration guard)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 005 AC-x.y: ...`, and each task names the criteria (AC) and gaps (G) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. Every push to `005-ingestion` runs in CI once the pull request is open (from T1 on).
@@ -50,11 +50,12 @@
 - **Steps:**
   - Tests first: `/upload` stores one row with owner, `received_at` (UTC), `audio_duration_ms`, numeric segments, status `pending`, and returns `batch_id`; failed transcription stores nothing; stored segments equal the response's, compared as numbers (plan P3); `context` no longer exists.
   - `app/models.py`: `BatchTranscription` as in plan section 2.1 (`JSONB`, new columns, `username` not null).
-  - Migration "store batch transcriptions" (plan section 2.2), with the guard against existing rows and a `downgrade()`.
+  - Migration "store batch transcriptions" (plan section 2.2): no guard (empty table), the `ingestion_status` CHECK added by hand, and a `downgrade()`.
   - `to_stored_segments(out)`: `"2.40"` → `2.4` (plan section 3.3).
   - `/upload`: `received_at` at the start; after transcribing, store the row and commit. Response as today plus `batch_id`.
 - **Done when:** new tests pass; migration checks as in the rules above; `alembic upgrade head` on the dev database.
 - **Commit:** `feat(upload): store each batch transcription`
+- **Done 2026-12-17.** Full suite locally: 144 passed, 1 skipped (T6), 5 deselected. Migration `21954f26eb32` on the dev database: `alembic upgrade head`, then `alembic check` reports no new operations. The CHECK is `check_ingestion_status` (`op.create_check_constraint`, autogenerate doesn't detect it). `downgrade()` re-adds `context` NOT NULL without a default on purpose: with stored batches it fails and rolls back instead of losing segments silently. `/upload` is split into `to_stored_segments`, `store_batch_transcription` (keyword-only parameters) and `iword_detection`; `received_at` is aware UTC, the transcription timer stays naive (never stored). Two spec 003 fixtures in `tests/test_auth.py` changed: `transcribes_hola` returns segments with `start`/`end`; `committed_rows` also deletes the user's batches (otherwise the user can't be deleted and the leftover rows break later tests).
 
 ### T4. `build_chunks()`
 - **Closes:** AC-3.1 (chunking rules), AC-3.3 (batch times), AC-3.4 · **Depends on:** nothing (pure code).
@@ -79,7 +80,7 @@
 - **Closes:** AC-2.1, AC-2.2, AC-2.3 (without ingestion, T8), AC-2.4, AC-2.5, AC-2.8, AC-2.9, AC-5.2 (6 of 6), AC-6.1 (second migration) · **Depends on:** T3.
 - **Steps:**
   - Tests first (`tests/test_sessions.py`): create stores the row; each `/broadcast` stores one `realtime_transcription` row; close returns the texts in received order and sets `closed_at`; 404 / 403 from the database; `/broadcast` and `/cerrarRTsession` on a closed session → 409, nothing stored; restart (new `TestClient` with `with`) keeps the session usable.
-  - Models: `RealTimeSession` changed, `RealTimeTranscription` new (plan section 2.1). Migration "real-time sessions in the database" with the guard and a `downgrade()`.
+  - Models: `RealTimeSession` changed, `RealTimeTranscription` new (plan section 2.1). Migration "real-time sessions in the database" (plan section 2.2: no guard) and a `downgrade()`.
   - `app/sessions.py`: `get_owned_session()`, `close_session()` (idempotent, plan section 4.3). Endpoints as in plan section 4.2 (lock, transcribe without the lock, lock again before storing).
   - Delete `sesiones` and `check_session_owner`; `transcribing_client` no longer empties `main.sesiones`.
   - Rewrite the last test skipped with "spec 005" (`tests/test_fastapi.py:122`) with the token in the header.
