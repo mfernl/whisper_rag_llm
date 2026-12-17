@@ -142,6 +142,7 @@
   - `docs/architecture.md` section 10: the numbers against the 2 GiB target.
 - **Done when:** the measurement is recorded; no OOM kill.
 - **Commit:** `chore(compose): 2 GiB without swap; measure memory with MiniLM`
+- **Step 1 brought forward (2026-12-17):** after T2 the API sat at the 512 MiB limit right after startup, so `compose.yaml` got `memory: 2G` and `memswap_limit: 2G` then (checked: `memory.max` 2 GiB, `memory.swap.max` 0). Right after startup: `anon` 611 MiB, `file` 1022 MiB. The measurement is still to do here.
 
 ### T13. Close the spec
 - **Closes:** AC-6.2, all · **Depends on:** T1-T12.
