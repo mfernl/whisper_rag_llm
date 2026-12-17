@@ -1,0 +1,156 @@
+# 005 — Tasks
+
+- **Spec:** `specs/005-ingestion/spec.md` · **Plan:** `specs/005-ingestion/plan.md`
+- **Issue:** #9 · **Branch:** `005-ingestion` (the pull request says `Closes #9`)
+- **Last updated:** 2026-12-17 (T3 done; T3 and T6: no migration guard)
+
+> Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 005 AC-x.y: ...`, and each task names the criteria (AC) and gaps (G) it closes.
+> Tests run from the repo root with Docker on: `python -m pytest -v`. Every push to `005-ingestion` runs in CI once the pull request is open (from T1 on).
+> Every migration: autogenerate, then edit by hand; then `alembic upgrade head`, `alembic check` and the downgrade test (spec 002 AC-2.2, AC-2.3).
+
+**Format of each task:** Closes · Depends on · Steps · Done when · Commit.
+
+`spec.md` and `plan.md` are already committed (`b37af52`, `f71eda9`).
+
+---
+
+## Block A: warm-up and the embedding model
+
+### T1. `IWord.lastDetectedBy` without a default
+- **Closes:** AC-5.1, AC-5.2 (5 of the 6 skipped tests) · **Depends on:** nothing.
+- **Steps:**
+  - Test first: `/addIWordsCsv` with an admin token stores the words with `lastDetectedBy` NULL (red today: the foreign key to user `"0"` fails).
+  - `app/models.py:42`: `nullable=True`, no `default` (plan section 2.1). No migration: `alembic check` must stay clean.
+  - Rewrite the 5 IWord tests skipped with "spec 005" in `tests/test_fastapi.py` (lines 426-502) with an admin token in the `Authorization` header; remove their `skip`.
+  - Push the branch and open the pull request to `main` as a **draft** (`Closes #9`); the description is finished in T13.
+- **Done when:** the new test and the 5 rewritten tests pass; `alembic check` reports no changes; only 1 test is still skipped with "spec 005" (the session test, T6); CI green.
+- **Commit:** `fix(models): no fake default for IWord.lastDetectedBy`
+- **Done 2026-12-16.** Full suite locally: 129 passed, 1 skipped (the session test, T6), 5 deselected; `alembic check` on the dev database: no new upgrade operations. The 5 IWords tests use `transcribing_client` (it resets `IWORDS_CACHE`) and helpers `send_csv`, `csv_words`, `stored_words`; the delete tests add `add.csv` first. Also: the `lastDetectedBy` workarounds in three fixtures removed (`test_auth.py`, `test_app_startup.py`, the detection benchmark). Change outside the spec: `/addIWordsCsv` and `/deleteIWordsCsv` return the file name in `add`/`delete` instead of `"csv_file"` (the delete-all answer keeps `"all"`). Draft PR #10 opened (`Closes #9`, linked), CI green.
+
+### T2. MiniLM: pin, load once, fake in tests, cache in CI
+- **Closes:** AC-6.3, AC-3.6 · **Depends on:** T1 (CI running on the PR).
+- **Steps:**
+  - `pip install sentence-transformers==6.3.0` in `.venv`; check that `pip show torch` still says `2.15.0+cpu`. Pin `sentence-transformers` and `transformers` (the version pip resolved) in `requirements.txt`.
+  - Constitution section 1: replace the embeddings TODO with both pins; version v4.2.0 (MINOR), with a line in its history.
+  - `app/config.py`: `get_embeddings_cache_dir()`, optional `EMBEDDINGS_CACHE_DIR` with a default next to Whisper's (plan section 5.2). Tests first, as for `WHISPER_CACHE_DIR` (spec 004 T3).
+  - `app/embeddings.py`: `Embedder` protocol, `load_embedding_model()`, `embed_texts()` (plan section 5.2).
+  - `lifespan`: `app.state.embedder = load_embedding_model()`, after Whisper.
+  - `conftest.py`: `fake_embedder` fixture (deterministic 384-length vectors, call counter, can be told to raise); `transcribing_client` also patches `main.load_embedding_model`.
+  - Test with the real model: loads once, `encode` of two texts gives shape `(2, 384)` and unit length.
+  - Workflow: `EMBEDDINGS_CACHE_DIR: /home/runner/.cache/embeddings` and an `actions/cache` step with key `minilm-l6-v2-v1` (plan P1). `compose.yaml`: a volume for the same folder, like `whisper-cache`.
+  - Cheat sheet: `EMBEDDINGS_CACHE_DIR`.
+- **Done when:** the new tests pass; `docker compose up --build` starts and loads MiniLM; a second CI run restores the MiniLM cache (no download in the log).
+- **Commit:** `feat(embeddings): load all-MiniLM-L6-v2 once at startup`
+- **Done 2026-12-17.** Full suite locally: 135 passed, 1 skipped (T6), 5 deselected. `FakeEmbedder` gives deterministic unit vectors (`shake_256`), records `calls`, can `fail`; `encode([])` returns `np.array([])` like the real model. `Embedder` protocol with `texts` positional-only and the options keyword-only: checked with mypy, both `SentenceTransformer` and `FakeEmbedder` match only that way (`docs/theory/python-typing.md`). Found by the red check: all-MiniLM-L6-v2 has its own `Normalize` layer, so its vectors have length 1 even without `normalize_embeddings=True`; an extra test checks the flag on the fake's recorded call. `docker compose up --build`: MiniLM downloaded into the `embeddings-cache` volume, startup complete, no OOM, but the API now sits at the 512 MiB limit right after startup (`memory.current` 511 MiB): the 2G limit of T12 is needed before transcribing in compose.
+
+## Block B: batch path, end to end
+
+### T3. Store batch transcriptions
+- **Closes:** AC-1.1, AC-1.2, AC-1.3, AC-1.4, AC-6.1 (first migration) · **Depends on:** T1.
+- **Steps:**
+  - Tests first: `/upload` stores one row with owner, `received_at` (UTC), `audio_duration_ms`, numeric segments, status `pending`, and returns `batch_id`; failed transcription stores nothing; stored segments equal the response's, compared as numbers (plan P3); `context` no longer exists.
+  - `app/models.py`: `BatchTranscription` as in plan section 2.1 (`JSONB`, new columns, `username` not null).
+  - Migration "store batch transcriptions" (plan section 2.2): no guard (empty table), the `ingestion_status` CHECK added by hand, and a `downgrade()`.
+  - `to_stored_segments(out)`: `"2.40"` → `2.4` (plan section 3.3).
+  - `/upload`: `received_at` at the start; after transcribing, store the row and commit. Response as today plus `batch_id`.
+- **Done when:** new tests pass; migration checks as in the rules above; `alembic upgrade head` on the dev database.
+- **Commit:** `feat(upload): store each batch transcription`
+- **Done 2026-12-17.** Full suite locally: 144 passed, 1 skipped (T6), 5 deselected. Migration `21954f26eb32` on the dev database: `alembic upgrade head`, then `alembic check` reports no new operations. The CHECK is `check_ingestion_status` (`op.create_check_constraint`, autogenerate doesn't detect it). `downgrade()` re-adds `context` NOT NULL without a default on purpose: with stored batches it fails and rolls back instead of losing segments silently. `/upload` is split into `to_stored_segments`, `store_batch_transcription` (keyword-only parameters) and `iword_detection`; `received_at` is aware UTC, the transcription timer stays naive (never stored). Two spec 003 fixtures in `tests/test_auth.py` changed: `transcribes_hola` returns segments with `start`/`end`; `committed_rows` also deletes the user's batches (otherwise the user can't be deleted and the leftover rows break later tests).
+
+### T4. `build_chunks()`
+- **Closes:** AC-3.1 (chunking rules), AC-3.3 (batch times), AC-3.4 · **Depends on:** nothing (pure code).
+- **Steps:**
+  - `app/ingestion.py`: `TimedSegment`, `Chunk`, `build_chunks()`, and the batch adapter (seconds → int ms) (plan section 5.1).
+  - Unit tests first, one per case: no segments; only `"..."` or empty segments; one segment; boundary at or after 30 s; one segment of overlap; a single segment longer than 30 s (no endless repeat); a short last chunk; ms rounding.
+- **Done when:** the unit tests pass without Docker (`python -m pytest tests\test_ingestion.py -k build_chunks`).
+- **Commit:** `feat(ingestion): split segments into 30-second chunks`
+
+### T5. Ingest batch transcriptions
+- **Closes:** AC-3.1, AC-3.5 (status; retry comes in T9) · **Depends on:** T2, T3, T4.
+- **Steps:**
+  - Tests first (with `fake_embedder`): after `/upload`, one `trcpt_embedding` row per chunk with text, times, `batch_id` and vector, status `done`; embedder raising → status `failed`, transcription kept, response still 200; ingesting twice leaves no duplicate chunks.
+  - `ingest_batch(db, embedder, batch)` (plan section 5.3): delete old chunks, insert, status and `ingestion_attempts` in one transaction; on error roll back, `failed`, attempts + 1.
+  - `/upload`: after storing, `await asyncio.to_thread(...)` with its own `SessionLocal()` (plan section 5.3).
+- **Done when:** new tests pass; one `/upload` of `vanilla.wav` against the dev database creates chunks (checked with `psql`).
+- **Commit:** `feat(ingestion): embed batch transcriptions after storing them`
+
+## Block C: real-time sessions
+
+### T6. Real-time sessions in the database
+- **Closes:** AC-2.1, AC-2.2, AC-2.3 (without ingestion, T8), AC-2.4, AC-2.5, AC-2.8, AC-2.9, AC-5.2 (6 of 6), AC-6.1 (second migration) · **Depends on:** T3.
+- **Steps:**
+  - Tests first (`tests/test_sessions.py`): create stores the row; each `/broadcast` stores one `realtime_transcription` row; close returns the texts in received order and sets `closed_at`; 404 / 403 from the database; `/broadcast` and `/cerrarRTsession` on a closed session → 409, nothing stored; restart (new `TestClient` with `with`) keeps the session usable.
+  - Models: `RealTimeSession` changed, `RealTimeTranscription` new (plan section 2.1). Migration "real-time sessions in the database" (plan section 2.2: no guard) and a `downgrade()`.
+  - `app/sessions.py`: `get_owned_session()`, `close_session()` (idempotent, plan section 4.3). Endpoints as in plan section 4.2 (lock, transcribe without the lock, lock again before storing).
+  - Delete `sesiones` and `check_session_owner`; `transcribing_client` no longer empties `main.sesiones`.
+  - Rewrite the last test skipped with "spec 005" (`tests/test_fastapi.py:122`) with the token in the header.
+- **Done when:** new tests pass; no test is skipped with "spec 005"; migration checks; `grep sesiones app` finds nothing.
+- **Commit:** `feat(sessions): keep real-time sessions in the database`
+
+### T7. Expiry and the sweeper
+- **Closes:** AC-2.6, AC-2.7, the `timedelta(RTSESSION_EXP)` bug · **Depends on:** T6.
+- **Steps:**
+  - Tests first, with a fixed `now`: `session_deadline()` from the last request, or from creation with none; `close_expired_sessions()` closes only sessions past the deadline, with `closed_at` = deadline; a request to an expired open session closes it and gets 409; the sweeper's first pass runs at startup; a failing pass doesn't stop the loop.
+  - `app/sessions.py`: `session_deadline()`, `close_expired_sessions()`, `sweep_forever()` (plan sections 4.1, 4.3), `timedelta(seconds=RTSESSION_EXP)`.
+  - `lifespan`: start the task, keep it on `app.state.sweeper`; after `yield`, cancel and await it.
+- **Done when:** new tests pass; with `RTSESSION_EXP` lowered by hand in `app/main.py` (not committed), a session left idle is closed by the sweeper (seen in the database), then the value is restored.
+- **Commit:** `feat(sessions): close expired sessions in a background task`
+
+### T8. Ingest sessions at close
+- **Closes:** AC-3.2, AC-3.3 (session times), AC-2.3 (ingestion part) · **Depends on:** T5, T7.
+- **Steps:**
+  - Tests first: the session adapter adds each request's offset (`received_at − created_at`, ms) to its segments; a closed session with several requests gives chunks spanning requests, with the `session_id`; closing by the sweeper also ingests; status `done` / `failed` as for batches.
+  - `ingest_session()`; called after `/cerrarRTsession` (in a thread) and by `close_expired_sessions()`.
+  - One end-to-end test with the real `tiny` model: a session of several requests from a fixture, closed, chunks stored.
+- **Done when:** new tests pass.
+- **Commit:** `feat(ingestion): embed real-time sessions when they close`
+
+### T9. Retry failed ingestion
+- **Closes:** AC-3.5 (retry) · **Depends on:** T8.
+- **Steps:**
+  - Tests first, with a fixed `now`: `failed` sources are retried until `ingestion_attempts` = 4 (plan P2), then left alone; a batch `pending` for more than 10 minutes and a closed `pending` session are retried; a successful retry sets `done` and leaves no duplicate chunks.
+  - `retry_ingestion(db, embedder, now)` (plan section 5.3); the sweeper calls it each pass.
+- **Done when:** new tests pass.
+- **Commit:** `feat(ingestion): retry failed ingestion from the sweeper`
+
+## Block D: limits
+
+### T10. Size limits
+- **Closes:** AC-4.1, AC-4.3, G3 · **Depends on:** T3, T6.
+- **Steps:**
+  - Tests first: `/upload` over 25 MB and `/broadcast` over 2 MB (10^6 bytes, plan P4) → 413, nothing stored, no decoding; a normal upload has `UploadFile.size` set; the OpenAPI descriptions mention the limits.
+  - `app/limits.py`: constants and the check (plan section 3.1); `description=` on both endpoints.
+  - Spec: G3 rewritten as "bytes are received and spooled to disk before the check" (plan section 3.1).
+- **Done when:** new tests pass.
+- **Commit:** `feat(limits): reject uploads over the size limit`
+
+### T11. Daily audio quota
+- **Closes:** AC-4.2 · **Depends on:** T10.
+- **Steps:**
+  - Tests first, with a fixed `now`: a user at 59 min sending 2 min → 429, nothing stored, Whisper not called; batch and real-time minutes add up; yesterday's minutes don't count (UTC day); another user's minutes don't count.
+  - `audio_used_today()` and the check in both endpoints, after decoding and before transcribing (plan section 3.2).
+  - Spec: known gap for the two-requests race (plan section 3.2).
+- **Done when:** new tests pass.
+- **Commit:** `feat(limits): daily audio quota per user`
+
+## Block E: memory and close
+
+### T12. Memory with both models
+- **Closes:** AC-7.1, AC-7.2 · **Depends on:** T8.
+- **Steps:**
+  - `compose.yaml`: `memory: 2G` and `memswap_limit: 2G` (spec Q11).
+  - Measure as in spec 004 T13 (swap off, `memory.peak` and `anon` from the cgroup, `docker inspect` for `OOMKilled`): idle with both models loaded, then `/upload` of `vanilla.wav` with ingestion.
+  - `docs/architecture.md` section 10: the numbers against the 2 GiB target.
+- **Done when:** the measurement is recorded; no OOM kill.
+- **Commit:** `chore(compose): 2 GiB without swap; measure memory with MiniLM`
+- **Step 1 brought forward (2026-12-17):** after T2 the API sat at the 512 MiB limit right after startup, so `compose.yaml` got `memory: 2G` and `memswap_limit: 2G` then (checked: `memory.max` 2 GiB, `memory.swap.max` 0). Right after startup: `anon` 611 MiB, `file` 1022 MiB. The measurement is still to do here.
+
+### T13. Close the spec
+- **Closes:** AC-6.2, all · **Depends on:** T1-T12.
+- **Steps:**
+  - `specs/001-data-model/spec.md` and `docs/architecture.md` sections 2 and 3: the new tables, sessions in the database, ingestion.
+  - Spec 005: traceability table ("Passes today?" with dates and evidence), known gaps updated, status Done.
+  - `CLAUDE.md` current state; cheat sheet (sweeper check, `psql` queries for chunks).
+  - Full suite locally and in CI; pull request description finished and marked ready.
+- **Done when:** CI green; every row in the traceability table says Yes.
+- **Commit:** `docs: close spec 005`

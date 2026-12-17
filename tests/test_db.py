@@ -13,6 +13,7 @@ from pathlib import Path
 from app.security import hash_password, verify_password
 from app.create_admin import create_admin
 from datetime import datetime, timedelta, timezone
+from sqlalchemy.dialects.postgresql import JSONB
 
 # A valid value for the Vector(384) column (app/models.py): a plain list of 384 floats.
 # All the values are the same because the tests only check where the embedding comes from.
@@ -288,7 +289,9 @@ class TestDatabase:
         bt = BatchTranscription(
             batch_id = btch.batch_id,
             username = user.username,
-            context = "test duplicate batch_id"
+            received_at = btch.received_at,
+            audio_duration_ms = 1000,
+            segments = []
         )
         db_session.add(bt)
         with pytest.raises(IntegrityError) as excinfo:
@@ -416,3 +419,47 @@ class TestDatabase:
         db_session.commit()
 
         assert db_session.query(RefreshToken).filter_by(user_id = user_id).count() == 0
+
+
+class TestBatchTranscriptionSchema:
+    """Spec 005 T3: the batch_transcription table after the "store batch transcriptions"
+    migration (plan section 2.1)."""
+
+    def test_columns_after_upgrade(self, pg_engine):
+        """
+        Spec 005 AC-1.1, AC-1.4: after alembic upgrade head, batch_transcription has no
+        context column, and has received_at (timestamptz), audio_duration_ms, segments
+        (JSONB) and the ingestion status columns; username is not null (every batch has
+        an owner). Read from the database, not from the model, so it checks the migration.
+        """
+        columns = {c["name"]: c for c in sqlalchemy.inspect(pg_engine).get_columns("batch_transcription")}
+
+        assert "context" not in columns
+        assert "transcription" not in columns          # renamed to segments
+        assert isinstance(columns["received_at"]["type"], sqlalchemy.DateTime)
+        assert columns["received_at"]["type"].timezone is True
+        assert isinstance(columns["segments"]["type"], JSONB)
+        assert isinstance(columns["audio_duration_ms"]["type"], sqlalchemy.Integer)
+        for name in ("received_at", "audio_duration_ms", "segments", "username",
+                     "ingestion_status", "ingestion_attempts"):
+            assert columns[name]["nullable"] is False, name
+
+    def test_new_batch_is_pending(self, db_session, btch):
+        """
+        Spec 005 AC-3.5 (plan section 2.1): a stored batch starts with ingestion_status
+        "pending" and ingestion_attempts 0 without the code setting them.
+        """
+        db_session.expire_all()   # read the values back from the database
+
+        assert btch.ingestion_status == "pending"
+        assert btch.ingestion_attempts == 0
+
+    def test_unknown_ingestion_status_rejected(self, db_session, btch):
+        """
+        Spec 005 AC-3.5 (plan section 2.1): ingestion_status only accepts pending, done or
+        failed; any other value is rejected by a CHECK constraint (SQLSTATE 23514).
+        """
+        btch.ingestion_status = "started"
+        with pytest.raises(IntegrityError) as excinfo:
+            db_session.commit()
+        assert excinfo.value.orig.sqlstate == "23514"  # check_violation

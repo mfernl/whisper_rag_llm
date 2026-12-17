@@ -19,13 +19,15 @@ from threading import Thread
 from sqlalchemy.orm import Session
 from app.database import get_db, SessionLocal, get_engine
 from app.config import get_secret_key, get_whisper_cache_dir
-from app.models import User, IWord, WordDetectionLog
+from app.models import User, IWord, WordDetectionLog, BatchTranscription
 from app.security import hash_password, verify_password
 import csv
 from contextlib import asynccontextmanager
 import threading
+import uuid
 from app.auth import (check_logout, check_refresh_token, create_access_token, create_refresh_token,
                       require_admin, require_user, revoke_family)
+from app.embeddings import load_embedding_model
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
@@ -64,6 +66,7 @@ async def lifespan(app: FastAPI):
         load_iwords(db)
 
     app.state.model = load_whisper_model()
+    app.state.embedder = load_embedding_model()
     app.state.worker = Thread(target=transcription_worker, args=(app.state.model,), daemon=True)
     app.state.worker.start()
     try:
@@ -246,6 +249,8 @@ async def save_temp_audio(audio_bytes,DIR):
 @app.put("/upload")
 async def upload_archivo(uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
 
+    received_at = datetime.now(timezone.utc)
+
     if not uploaded_file.filename.lower().endswith(".wav"):
         raise HTTPException(status_code=400, detail="Solo se permiten archivos .wav")
 
@@ -258,9 +263,10 @@ async def upload_archivo(uploaded_file: UploadFile, iWordDetection: bool, user: 
     FILE_TRANSCRIPTIONS += 1
 
     audioFile = await uploaded_file.read()
-    wav_io = io.BytesIO(audioFile) #convertir a un buffer en memoria
+    wav_io = io.BytesIO(audioFile) # buffer the bytes from the file
     try:
         original_audio = AudioSegment.from_file(wav_io, format="wav")
+        audio_duration = len(original_audio)
         pcm_audio = original_audio.set_channels(1).set_frame_rate(16000).set_sample_width(2)
 
         # Convertir a BytesIO para mantenerlo en memoria
@@ -278,49 +284,95 @@ async def upload_archivo(uploaded_file: UploadFile, iWordDetection: bool, user: 
         "frame_count": len(pcm_audio.get_array_of_samples())
     }
 
-    nombre = await save_temp_audio(wav_buffer.getvalue(),TEMP_DIR)
+    name = await save_temp_audio(wav_buffer.getvalue(),TEMP_DIR)
     # Before the try, as in /broadcast (spec 004 AC-4.6).
-    path_archivo = os.path.join(TEMP_DIR,nombre)
+    path_archivo = os.path.join(TEMP_DIR,name)
     try:
-        out = await generar_transcripcion(nombre,TEMP_DIR) #Temp dir, archivos se eliminan despues de transcribir
+        out = await generar_transcripcion(name,TEMP_DIR) #Temp dir, files are deleted after 
     finally:
         os.remove(path_archivo)
 
     endTranscription = datetime.now()
     spentTranscripting = endTranscription - startTranscription
-    palabras_detectadas = []
+
+    b_transcription = to_stored_segments(out)
+    batch_id = store_batch_transcription(db,received_at=received_at,username=user.username,audio_duration_ms=audio_duration,segments=b_transcription)
 
     global TIME_SPENT_TRANSCRIPTING
     TIME_SPENT_TRANSCRIPTING = TIME_SPENT_TRANSCRIPTING + spentTranscripting
 
     if(iWordDetection):
-        with IWORDS_LOCK:
-                palabras_cache = IWORDS_CACHE
+        palabras_detectadas = iword_detection(db,out,user)
+        return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "batch_id": batch_id, "transcription": out, "aviso_terminos_detectados": palabras_detectadas}
 
-        for segment in out:
-            for palabra in palabras_cache:
-                if palabra in segment["text"].lower():
-                    if palabra not in palabras_detectadas:
-                        palabras_detectadas.append(palabra)
-
-                    palabra_db = db.query(IWord).filter_by(word=palabra).first()
-                    if palabra_db:   # user: the request's user, loaded by require_user
-                        # registrar log
-                        log = WordDetectionLog(
-                            word=palabra_db.word,
-                            detectedAt=datetime.now(),
-                            detectedBy=user.username
-                        )
-                        db.add(log)
-                        palabra_db.lastDetectedAt = datetime.now()
-                        palabra_db.lastDetectedBy = user.username
-
-        db.commit()   # one commit for the whole loop; get_db closes the session
-        return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "transcription": out, "aviso_terminos_detectados": palabras_detectadas}
-
-    return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "transcription": out}
+    return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "batch_id": batch_id, "transcription": out}
 
 
+def to_stored_segments(out: list[dict]) -> list[dict]:
+    """Return the segments as they are stored: start and end as numbers (spec 005 AC-1.1).
+
+    The response keeps Whisper's strings ("2.40"); the database stores floats, so later
+    specs can compare and sort times as numbers. Builds a new list: `out` is unchanged.
+    """
+    return [
+        {"start": float(segment["start"]), "end": float(segment["end"]), "text": segment["text"]}
+        for segment in out
+    ]
+
+def store_batch_transcription(db:Session, *, received_at: datetime, username: str, audio_duration_ms: int, segments: list[dict]) -> str:
+    """Store one batch transcription and return its new batch_id (spec 005 AC-1.1).
+
+    Called only after Whisper succeeded, so a failed transcription stores nothing (AC-1.2).
+    The batch_id is a random UUID4. `segments` must already be in stored form (see
+    to_stored_segments). The new row starts as ingestion_status "pending" with 0 attempts
+    (model defaults). Commits, so the batch is saved even if a later step fails.
+    """
+    b_id = str(uuid.uuid4())
+    batch = BatchTranscription(
+        batch_id=b_id,
+        received_at=received_at,
+        username=username,
+        audio_duration_ms=audio_duration_ms,
+        segments=segments
+    )
+
+    db.add(batch)
+    db.commit()
+
+    return b_id
+
+def iword_detection(db:Session, out:list[dict], user:User) -> list[str]:
+    """Return the important words found in the segments' texts and log each detection.
+
+    Matches the cached IWords (lowercase) inside each segment's text. For each match that
+    still exists in the database, adds a WordDetectionLog row and updates the word's
+    lastDetectedAt and lastDetectedBy with the requesting user. Each word appears once in
+    the returned list, in the order it was first found.
+    """
+    palabras_detectadas = []
+    with IWORDS_LOCK:
+        palabras_cache = IWORDS_CACHE
+
+    for segment in out:
+        for palabra in palabras_cache:
+            if palabra in segment["text"].lower():
+                if palabra not in palabras_detectadas:
+                    palabras_detectadas.append(palabra)
+
+                palabra_db = db.query(IWord).filter_by(word=palabra).first()
+                if palabra_db:   # user: the request's user, loaded by require_user
+                    # log
+                    log = WordDetectionLog(
+                        word=palabra_db.word,
+                        detectedAt=datetime.now(),
+                        detectedBy=user.username
+                    )
+                    db.add(log)
+                    palabra_db.lastDetectedAt = datetime.now()
+                    palabra_db.lastDetectedBy = user.username
+
+    db.commit()   # one commit for the whole loop; get_db closes the session
+    return palabras_detectadas
     
 def transcription_worker(model):
     while True:
@@ -571,9 +623,9 @@ async def addIWords(uploaded_file: UploadFile, admin: User = Depends(require_adm
     load_iwords(db)
 
     if added == []:
-        return {"add": "csv_file", "status": "failed", "detail": "all words already in database"}
+        return {"add": uploaded_file.filename, "status": "failed", "detail": "all words already in database"}
     else:
-        return{"add": "csv_file", "status": "success","added words": added}
+        return{"add": uploaded_file.filename, "status": "success","added words": added}
 
 @app.post("/deleteIWordsCsv")
 async def deleteIWords(deleteAll: int,uploaded_file: UploadFile, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
@@ -612,9 +664,9 @@ async def deleteIWords(deleteAll: int,uploaded_file: UploadFile, admin: User = D
 
         load_iwords(db)
         if deleted == []:
-            return {"delete": "csv_file", "status": "failed", "detail": "all words already deleted or not added yet."}
+            return {"delete": uploaded_file.filename, "status": "failed", "detail": "all words already deleted or not added yet."}
         else:
-            return{"delete": "csv_file", "status": "success","deleted words": deleted}
+            return{"delete": uploaded_file.filename, "status": "success","deleted words": deleted}
 
 
 

@@ -1,10 +1,12 @@
 import time
+import uuid
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import pytest
 from app.auth import create_access_token
-from app.models import IWord
+from app.models import BatchTranscription, IWord
 from jiwer import (
     wer, Compose, ToLowerCase, RemovePunctuation, RemoveMultipleSpaces, Strip,
     ReduceToListOfListOfWords,
@@ -12,6 +14,7 @@ from jiwer import (
 import app.main as main
 from conftest import REPO_ROOT
 from tests.helpers import bearer
+import csv
 
 VANILLA_WAV = REPO_ROOT / "test_audio" / "vanilla.wav"
 VANILLA_MP3 = REPO_ROOT / "test_audio" / "vanilla.mp3"
@@ -19,6 +22,9 @@ VANILLA_MP3 = REPO_ROOT / "test_audio" / "vanilla.mp3"
 # scratch folder: /broadcast writes and deletes files there).
 CHUNKS_DIR = REPO_ROOT / "audio_chopeado"
 NON_WAV_DETAIL = {"detail": "Solo se permiten archivos .wav"}
+
+ADD_IWORDS_CSV = REPO_ROOT / "assets" / "add.csv"
+DELETE_IWORDS_CSV = REPO_ROOT / "assets" / "delete.csv"
 # Spec 004 AC-4.4: what vanilla.wav says. The app forces language="es", so Whisper
 # drops the English sentence at the end; the threshold below includes that loss.
 WER_REFERENCE = (
@@ -42,6 +48,17 @@ WER_TRANSFORM = Compose([
 WER_THRESHOLD = 0.42 + 0.10
 WER_RUNS = 100  # benchmark only; about 7 s per transcription on CPU (100 runs: 12 min)
 
+# Length of vanilla.wav, measured with pydub (len() of an AudioSegment is in ms):
+# 33120 before and after the conversion to 16 kHz mono that /upload does.
+VANILLA_MS = 33120
+
+# What the fake transcription returns: Whisper's format, times as strings with two
+# decimals (spec 005 section 3.3), one segment judged invalid ("...").
+FAKE_SEGMENTS = [
+    {"start": "0.00", "end": "2.40", "text": "Probando, probando."},
+    {"start": "2.40", "end": "5.10", "text": "..."},
+    {"start": "5.10", "end": "9.75", "text": "En un lugar de la mancha."},
+]
 
 @pytest.fixture
 def user_headers(user):
@@ -61,6 +78,20 @@ def send_wav(client, endpoint, path, headers, **params):
     with open(path, "rb") as file:
         files = {"uploaded_file": (path.name, file, "audio/x-wav")}
         return client.put(endpoint, headers=headers, params=params, files=files)
+
+def send_csv(client, endpoint, path, headers, **params):
+    """Supports spec 005 R5: POSTs a file to an IWords endpoint as the "uploaded_file" form
+    field, with **params as query parameters (e.g. deleteAll=0)."""
+    with open(path, "rb") as file:
+        files = {"uploaded_file": (path.name, file, "text/csv")}
+        return client.post(endpoint, headers=headers, params=params, files=files)
+
+
+def csv_words(path):
+    """Supports spec 005 R5: the words the IWords endpoints read from a CSV file: every
+    cell of every row, stripped and lowercased, without repeats."""
+    with open(path, newline="", encoding="utf-8") as file:
+        return {cell.strip().lower() for row in csv.reader(file) for cell in row}
 
 
 def create_session(client, headers):
@@ -422,43 +453,14 @@ def test_battlefield(transcribing_client, user_headers):
     for responses in results:
         assert [r.status_code for r in responses] == [200] * len(responses)
 
-
-@pytest.mark.skip(reason="spec 005: IWord(word=...) fails until the lastDetectedBy default is fixed; rewrite with an admin token in the header (spec 003 removed adminUname/adminpswd)")
-def test_admin_add_not_csv_iWords():
-    csv = "../assets/controlador_gpu.py"
-
-    with open(csv, "rb") as file:
-        files = {"uploaded_file": (csv, file, "type=text/csv")}
-        response = client.post("/addIWordsCsv", params={"adminUname": "Marco", "adminpswd": "12345"}, files = files)
-
-
-    print(response.json())
-    assert response.status_code == 400
-    assert response.json() == {"detail": "csv file required"}
-
-@pytest.mark.skip(reason="spec 005: IWord(word=...) fails until the lastDetectedBy default is fixed; rewrite with an admin token in the header (spec 003 removed adminUname/adminpswd)")
-def test_admin_add_iWords():
-    csv = "../assets/add.csv"
-
-    with open(csv, "rb") as file:
-        files = {"uploaded_file": (csv, file, "type=text/csv")}
-        response = client.post("/addIWordsCsv", params={"adminUname": "Marco", "adminpswd": "12345"}, files = files)
-
-
-    print(response.json())
-    assert response.status_code == 200
-    assert response.json()["add"] == "csv_file"
-
-
 @pytest.mark.benchmark
 def test_subir_archivo_async_word_detection(transcribing_client, user, user_headers,
                                             db_session, monkeypatch):
     """Spec 004 AC-6.2: DETECTION_UPLOADS uploads with iWordDetection=true at the same
     time; each finds "astillero" (it is in vanilla.wav); prints the total time.
-    The IWord row sets lastDetectedBy itself: its default (0) points at no user, the
-    spec 005 bug. The cache is set by hand: lifespan's load_iwords reads through
+    The cache is set by hand: lifespan's load_iwords reads through
     another connection, which can't see the test's uncommitted rows."""
-    db_session.add(IWord(word="astillero", lastDetectedBy=user.username))
+    db_session.add(IWord(word="astillero"))
     db_session.commit()
     monkeypatch.setattr(main, "IWORDS_CACHE", ["astillero"])
 
@@ -474,43 +476,169 @@ def test_subir_archivo_async_word_detection(transcribing_client, user, user_head
         assert response.json()["aviso_terminos_detectados"] == ["astillero"]
 
 
-@pytest.mark.skip(reason="spec 005: IWord(word=...) fails until the lastDetectedBy default is fixed; rewrite with an admin token in the header (spec 003 removed adminUname/adminpswd)")
-def test_admin_delete_not_csv_iWords():
-    csv = "../assets/controlador_gpu.py"
-
-    with open(csv, "rb") as file:
-        files = {"uploaded_file": (csv, file, "type=text/csv")}
-        response = client.post("/deleteIWordsCsv", params={"deleteAll": 0,"adminUname": "Marco", "adminpswd": "12345"}, files = files)
+def stored_words(db_session):
+    """Supports spec 005 R5: the words in the iwords table, as a set."""
+    return {iword.word for iword in db_session.query(IWord).all()}
 
 
-    print(response.json())
+def test_admin_add_not_csv_iWords(transcribing_client, admin_headers):
+    """Spec 005 AC-5.2: /addIWordsCsv rejects a file that is not .csv with 400."""
+    response = send_csv(transcribing_client, "/addIWordsCsv", VANILLA_WAV, admin_headers)
+
     assert response.status_code == 400
     assert response.json() == {"detail": "csv file required"}
 
-@pytest.mark.skip(reason="spec 005: IWord(word=...) fails until the lastDetectedBy default is fixed; rewrite with an admin token in the header (spec 003 removed adminUname/adminpswd)")
-def test_admin_delete_iWords():
-    csv = "../assets/delete.csv"
 
-    with open(csv, "rb") as file:
-        files = {"uploaded_file": (csv, file, "type=text/csv")}
-        response = client.post("/deleteIWordsCsv", params={"deleteAll": 0,"adminUname": "Marco", "adminpswd": "12345"}, files = files)
+def test_admin_add_iWords(transcribing_client, admin_headers, db_session):
+    """Spec 005 AC-5.1, AC-5.2: an admin adds the words of a CSV file; they are stored with
+    no lastDetectedBy (NULL), because nobody has detected them yet."""
+    response = send_csv(transcribing_client, "/addIWordsCsv", ADD_IWORDS_CSV, admin_headers)
 
-    print(f"\nDELETE {response.json()}\n")
     assert response.status_code == 200
-    assert response.json()["delete"] == "csv_file"
-
-@pytest.mark.skip(reason="spec 005: IWord(word=...) fails until the lastDetectedBy default is fixed; rewrite with an admin token in the header (spec 003 removed adminUname/adminpswd)")
-def test_admin_delete_all_iWords():
-    csv = "../assets/delete.csv"
-
-    with open(csv, "rb") as file:
-        files = {"uploaded_file": (csv, file, "type=text/csv")}
-        response = client.post("/deleteIWordsCsv", params={"deleteAll": 1,"adminUname": "Marco", "adminpswd": "12345"}, files = files)
-
-
-    print(response.json())
-    assert response.status_code == 200
+    assert response.json()["add"] == ADD_IWORDS_CSV.name
     assert response.json()["status"] == "success"
+    assert stored_words(db_session) == csv_words(ADD_IWORDS_CSV)
+    assert all(iword.lastDetectedBy is None for iword in db_session.query(IWord).all())
+    assert set(main.IWORDS_CACHE) == csv_words(ADD_IWORDS_CSV)   # the cache was reloaded
 
 
+def test_admin_delete_not_csv_iWords(transcribing_client, admin_headers):
+    """Spec 005 AC-5.2: /deleteIWordsCsv with deleteAll=0 rejects a file that is not .csv
+    with 400."""
+    response = send_csv(transcribing_client, "/deleteIWordsCsv", VANILLA_WAV, admin_headers, deleteAll=0)
 
+    assert response.status_code == 400
+    assert response.json() == {"detail": "csv file required"}
+
+
+def test_admin_delete_iWords(transcribing_client, admin_headers, db_session):
+    """Spec 005 AC-5.2: with deleteAll=0, only the words of the CSV file are deleted."""
+    send_csv(transcribing_client, "/addIWordsCsv", ADD_IWORDS_CSV, admin_headers)
+
+    response = send_csv(transcribing_client, "/deleteIWordsCsv", DELETE_IWORDS_CSV, admin_headers,
+                        deleteAll=0)
+
+    assert response.status_code == 200
+    assert response.json()["delete"] == DELETE_IWORDS_CSV.name
+    assert response.json()["status"] == "success"
+    remaining = csv_words(ADD_IWORDS_CSV) - csv_words(DELETE_IWORDS_CSV)
+    assert stored_words(db_session) == remaining
+    assert set(main.IWORDS_CACHE) == remaining
+
+
+def test_admin_delete_all_iWords(transcribing_client, admin_headers, db_session):
+    """Spec 005 AC-5.2: with deleteAll=1, every word is deleted, whatever the file says."""
+    send_csv(transcribing_client, "/addIWordsCsv", ADD_IWORDS_CSV, admin_headers)
+
+    response = send_csv(transcribing_client, "/deleteIWordsCsv", DELETE_IWORDS_CSV, admin_headers,
+                        deleteAll=1)
+
+    assert response.status_code == 200
+    assert response.json() == {"delete": "all", "status": "success"}
+    assert stored_words(db_session) == set()
+    assert main.IWORDS_CACHE == []
+
+@pytest.fixture
+def fake_transcription(monkeypatch):
+    """Supports spec 005 AC-1.1, AC-1.3: replaces generar_transcripcion with a fake that
+    returns FAKE_SEGMENTS (a new copy each call), so storage tests take milliseconds
+    instead of a Whisper run, and know exactly what was "transcribed"."""
+    async def transcribe(*args, **kwargs):
+        return [dict(segment) for segment in FAKE_SEGMENTS]
+
+    monkeypatch.setattr(main, "generar_transcripcion", transcribe)
+
+
+def stored_batches(db_session):
+    """Supports spec 005 T3: every batch_transcription row, read again from the database
+    (expire_all drops the copies the session keeps of objects the endpoint created)."""
+    db_session.expire_all()
+    return db_session.query(BatchTranscription).all()
+
+
+def test_upload_stores_batch(api_client, db_session, user, user_headers, fake_transcription):
+    """Spec 005 AC-1.1: a successful /upload stores one batch_transcription row with a new
+    batch_id (a UUID4, also returned in the response), the user's username, the time the
+    request was received (timezone-aware), the audio duration in ms, and ingestion status
+    pending (ingestion comes in T5)."""
+    before = datetime.now(timezone.utc)
+    response = send_wav(api_client, "/upload", VANILLA_WAV, user_headers)
+    after = datetime.now(timezone.utc)
+
+    assert response.status_code == 200, response.text
+    rows = stored_batches(db_session)
+    assert len(rows) == 1
+    row = rows[0]
+    assert response.json()["batch_id"] == row.batch_id
+    assert uuid.UUID(row.batch_id).version == 4
+    assert row.username == user.username
+    assert row.received_at.tzinfo is not None
+    assert before <= row.received_at <= after
+    assert row.audio_duration_ms == VANILLA_MS
+    assert row.ingestion_status == "pending"
+
+
+def test_upload_stores_numeric_segments(api_client, db_session, user, user_headers,
+                                        fake_transcription):
+    """Spec 005 AC-1.1 (plan P3): the stored segments have start and end as numbers, the
+    response keeps them as strings, as before, so no client breaks. The "..." segment is
+    stored too: the chunker skips it later (AC-3.4)."""
+    response = send_wav(api_client, "/upload", VANILLA_WAV, user_headers)
+
+    assert response.json()["transcription"] == FAKE_SEGMENTS
+    assert stored_batches(db_session)[0].segments == [
+        {"start": 0.0, "end": 2.4, "text": "Probando, probando."},
+        {"start": 2.4, "end": 5.1, "text": "..."},
+        {"start": 5.1, "end": 9.75, "text": "En un lugar de la mancha."},
+    ]
+
+
+def test_each_upload_gets_its_own_batch_id(api_client, db_session, user, user_headers,
+                                           fake_transcription):
+    """Spec 005 AC-1.1: two uploads of the same file are two rows with different
+    batch_ids (a new one per request, not derived from the file)."""
+    first = send_wav(api_client, "/upload", VANILLA_WAV, user_headers).json()["batch_id"]
+    second = send_wav(api_client, "/upload", VANILLA_WAV, user_headers).json()["batch_id"]
+
+    assert first != second
+    assert {row.batch_id for row in stored_batches(db_session)} == {first, second}
+
+
+def test_failed_transcription_stores_no_batch(api_client, db_session, user, user_headers,
+                                              failing_transcription):
+    """Spec 005 AC-1.2: if transcription fails, no batch_transcription row is stored.
+    TestClient re-raises the server's exception, so the test sees the error itself."""
+    with pytest.raises(RuntimeError, match="transcription failed"):
+        send_wav(api_client, "/upload", VANILLA_WAV, user_headers)
+
+    assert stored_batches(db_session) == []
+
+
+def test_stored_segments_equal_returned(transcribing_client, db_session, user, user_headers):
+    """Spec 005 AC-1.3 (plan P3): with the real Whisper model, the stored segments have the
+    same texts and times as the ones returned to the client, times compared as numbers
+    ("2.40" in the response, 2.4 in the database)."""
+    response = send_wav(transcribing_client, "/upload", VANILLA_WAV, user_headers)
+
+    assert response.status_code == 200, response.text
+    returned = [(float(s["start"]), float(s["end"]), s["text"])
+                for s in response.json()["transcription"]]
+    stored = [(s["start"], s["end"], s["text"]) for s in stored_batches(db_session)[0].segments]
+    assert stored == returned
+
+
+def test_to_stored_segments_converts_times():
+    """Spec 005 AC-1.1 (plan section 3.3): to_stored_segments() turns Whisper's string
+    times into numbers, keeps the texts as they are (including "..."), and returns a new
+    list: the response still needs the strings."""
+    out = [dict(segment) for segment in FAKE_SEGMENTS]
+
+    stored = main.to_stored_segments(out)
+
+    assert stored == [
+        {"start": 0.0, "end": 2.4, "text": "Probando, probando."},
+        {"start": 2.4, "end": 5.1, "text": "..."},
+        {"start": 5.1, "end": 9.75, "text": "En un lugar de la mancha."},
+    ]
+    assert out == FAKE_SEGMENTS   # the input is not changed
+    assert main.to_stored_segments([]) == []
