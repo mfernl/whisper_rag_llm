@@ -26,6 +26,7 @@ from contextlib import asynccontextmanager
 import threading
 from app.auth import (check_logout, check_refresh_token, create_access_token, create_refresh_token,
                       require_admin, require_user, revoke_family)
+from app.embeddings import load_embedding_model
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
@@ -64,6 +65,7 @@ async def lifespan(app: FastAPI):
         load_iwords(db)
 
     app.state.model = load_whisper_model()
+    app.state.embedder = load_embedding_model()
     app.state.worker = Thread(target=transcription_worker, args=(app.state.model,), daemon=True)
     app.state.worker.start()
     try:

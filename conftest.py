@@ -42,6 +42,8 @@ import warnings
 from app.models import User, RealTimeSession, BatchTranscription
 from app.security import hash_password
 from fastapi.testclient import TestClient
+import hashlib
+import numpy as np
 
 # The repo root (this file's folder). Tests build file paths from it, so they work
 # from any working directory, on Windows and on Linux (spec 004 AC-3.1).
@@ -222,10 +224,11 @@ def api_client(db_session):
 # session's Whisper model and starts the transcription worker, so /upload and
 # /broadcast really transcribe.
 @pytest.fixture
-def transcribing_client(db_session, whisper_model, monkeypatch):
+def transcribing_client(db_session, whisper_model, monkeypatch, fake_embedder):
     """Supports spec 004 R4: an HTTP client on the test database whose app has the
     Whisper model and a running worker. Teardown stops the worker (lifespan's shutdown)
-    and monkeypatch puts back every global changed here."""
+    and monkeypatch puts back every global changed here. The embedder is the fake
+    (spec 005), so MiniLM is not loaded for every test."""
     import app.main as main
     from app.database import get_db
 
@@ -253,3 +256,38 @@ def transcribing_client(db_session, whisper_model, monkeypatch):
             yield client
     finally:
         main.app.dependency_overrides = {}
+
+class FakeEmbedder:
+    """Supports spec 005: stands in for MiniLM in tests (no download, fast, predictable)."""
+
+    def __init__(self):
+        self.calls = []      # (texts, options) of each encode() call; len() is the call count
+        self.fail = False    # a test sets this to True to simulate a failure
+
+    def encode(self, texts, **kwargs):
+        self.calls.append((texts, kwargs))
+        if self.fail:
+            raise RuntimeError("FakeEmbedder.fail is set")
+        if not texts:
+            return np.array([])   # what the real encode() returns for no texts
+        # One vector of 384 numbers per text. shake_256 (unlike hash()) gives the same
+        # bytes in every process, so the same text always gets the same vector.
+        vectors = []
+        for text in texts:
+            vectors.append(np.frombuffer(hashlib.shake_256(text.encode()).digest(384), dtype=np.uint8).astype(np.float32))
+
+        vectors = np.array(vectors)
+        unitv = vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+        return unitv
+
+
+@pytest.fixture
+def fake_embedder(monkeypatch):
+    """Supports spec 005 AC-3.6: lifespan gets a FakeEmbedder instead of loading MiniLM,
+    and the test gets the same object, to read its calls or set fail."""
+    fake = FakeEmbedder()
+    # Patched where it is used: app.main did "from app.embeddings import
+    # load_embedding_model", so it has its own copy of the name.
+    import app.main as main
+    monkeypatch.setattr(main, "load_embedding_model", lambda: fake)
+    return fake
