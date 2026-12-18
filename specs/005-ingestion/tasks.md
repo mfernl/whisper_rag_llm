@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/005-ingestion/spec.md` · **Plan:** `specs/005-ingestion/plan.md`
 - **Issue:** #9 · **Branch:** `005-ingestion` (the pull request says `Closes #9`)
-- **Last updated:** 2026-12-17 (T3 done; T3 and T6: no migration guard)
+- **Last updated:** 2026-12-18 (T4 done)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 005 AC-x.y: ...`, and each task names the criteria (AC) and gaps (G) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. Every push to `005-ingestion` runs in CI once the pull request is open (from T1 on).
@@ -62,8 +62,9 @@
 - **Steps:**
   - `app/ingestion.py`: `TimedSegment`, `Chunk`, `build_chunks()`, and the batch adapter (seconds → int ms) (plan section 5.1).
   - Unit tests first, one per case: no segments; only `"..."` or empty segments; one segment; boundary at or after 30 s; one segment of overlap; a single segment longer than 30 s (no endless repeat); a short last chunk; ms rounding.
-- **Done when:** the unit tests pass without Docker (`python -m pytest tests\test_ingestion.py -k build_chunks`).
+- **Done when:** the unit tests pass without Docker (`python -m pytest tests\test_ingestion.py `).
 - **Commit:** `feat(ingestion): split segments into 30-second chunks`
+- **Done 2026-12-18.** 13 unit tests in `tests/test_ingestion.py`, no Docker (the `-k build_chunks` filter first written here selected none: the classes are `TestBuildChunks...`). Full suite locally: 157 passed, 1 skipped (T6), 5 deselected. The batch adapter is `batch_to_segments()`; its input is the stored form (float seconds, `to_stored_segments`), not Whisper's strings, and it rounds (`2.01 * 1000` is `2009.999...`). Two rules decided (plan section 5.1): a chunk after the first holds the overlap plus at least one new segment, and only a new segment can end it (a long overlap segment never makes a chunk alone; no chunk of only the overlap at the end); whitespace-only text counts as empty. Extra test beyond the list: a source ending in invalid segments right after a boundary gives no overlap-only chunk and no `"..."` in the text.
 
 ### T5. Ingest batch transcriptions
 - **Closes:** AC-3.1, AC-3.5 (status; retry comes in T9) · **Depends on:** T2, T3, T4.

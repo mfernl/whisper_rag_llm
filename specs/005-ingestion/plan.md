@@ -2,7 +2,7 @@
 
 - **Status:** Approved 2026-12-16 (open points in section 10 answered). Next: `tasks.md`
 - **Spec:** `specs/005-ingestion/spec.md` (approved 2026-12-16). This file is the **how**; it can change without changing the spec.
-- **Last updated:** 2026-12-17 (section 2.2: no migration guard; P1-P5 answered 2026-12-16)
+- **Last updated:** 2026-12-18 (section 5.1: two chunking rules decided in T4)
 
 ---
 
@@ -157,9 +157,9 @@ class Chunk:
 
 def build_chunks(segments: list[TimedSegment], target_ms: int = 30_000) -> list[Chunk]: ...
 ```
-- Drops `"..."` and empty texts first (AC-3.4).
+- Drops `"..."` and empty texts first (AC-3.4); whitespace-only text counts as empty (decided in T4).
 - A chunk ends at the first segment whose end is ≥ `target_ms` after the chunk's start; the next chunk starts with that last segment (one segment of overlap, Q5). Text = segment texts joined with spaces.
-- Edge cases for the tests: no segments; one segment; a single segment longer than 30 s (one chunk with only it; the next chunk must not repeat it forever, so the overlap is skipped when the chunk has one segment); the last chunk shorter than 30 s.
+- Edge cases for the tests: no segments; one segment; a single segment longer than 30 s (one chunk with only it; the next chunk must not repeat it forever, so the overlap is skipped when the chunk has one segment); the last chunk shorter than 30 s. A chunk after the first holds the overlap plus at least one new segment, and only a new segment can end it: a long overlap segment never makes a chunk on its own, and no chunk is made of only the overlap (decided in T4).
 - No database, no model: plain unit tests, fast.
 
 Two adapters build the `TimedSegment` list:
