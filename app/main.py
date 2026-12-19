@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, HTTPException, Depends, Body
+from fastapi import FastAPI, UploadFile, HTTPException, Depends, Body, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -27,7 +27,8 @@ import threading
 import uuid
 from app.auth import (check_logout, check_refresh_token, create_access_token, create_refresh_token,
                       require_admin, require_user, revoke_family)
-from app.embeddings import load_embedding_model
+from app.embeddings import Embedder, load_embedding_model
+from app.ingestion import ingest_batch
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
@@ -247,7 +248,7 @@ async def save_temp_audio(audio_bytes,DIR):
 
 
 @app.put("/upload")
-async def upload_archivo(uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
+async def upload_archivo(request: Request, uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
 
     received_at = datetime.now(timezone.utc)
 
@@ -297,6 +298,8 @@ async def upload_archivo(uploaded_file: UploadFile, iWordDetection: bool, user: 
 
     b_transcription = to_stored_segments(out)
     batch_id = store_batch_transcription(db,received_at=received_at,username=user.username,audio_duration_ms=audio_duration,segments=b_transcription)
+    # In a thread, so the event loop keeps serving other requests while the model runs
+    await asyncio.to_thread(ingest_batch_in_own_session, request.app.state.embedder, batch_id)
 
     global TIME_SPENT_TRANSCRIPTING
     TIME_SPENT_TRANSCRIPTING = TIME_SPENT_TRANSCRIPTING + spentTranscripting
@@ -318,6 +321,17 @@ def to_stored_segments(out: list[dict]) -> list[dict]:
         {"start": float(segment["start"]), "end": float(segment["end"]), "text": segment["text"]}
         for segment in out
     ]
+
+def ingest_batch_in_own_session(embedder: Embedder, batch_id: str) -> None:
+    """Run ingest_batch() with a new session (spec 005 plan section 5.3).
+
+    Runs in a worker thread (asyncio.to_thread), and a SQLAlchemy Session must not be
+    shared across threads, so it opens its own instead of using the request's. The batch
+    was already committed by store_batch_transcription(), so this session can see it.
+    """
+    with SessionLocal() as db:   # closed when the "with" ends (spec 003 AC-5.2)
+        ingest_batch(db, embedder, batch_id)
+
 
 def store_batch_transcription(db:Session, *, received_at: datetime, username: str, audio_duration_ms: int, segments: list[dict]) -> str:
     """Store one batch transcription and return its new batch_id (spec 005 AC-1.1).

@@ -229,11 +229,13 @@ def api_client(db_session):
 # session's Whisper model and starts the transcription worker, so /upload and
 # /broadcast really transcribe.
 @pytest.fixture
-def transcribing_client(db_session, whisper_model, monkeypatch, fake_embedder):
+def transcribing_client(db_session, whisper_model, monkeypatch, fake_embedder,
+                        ingestion_on_test_db):
     """Supports spec 004 R4: an HTTP client on the test database whose app has the
     Whisper model and a running worker. Teardown stops the worker (lifespan's shutdown)
     and monkeypatch puts back every global changed here. The embedder is the fake
-    (spec 005), so MiniLM is not loaded for every test."""
+    (spec 005), so MiniLM is not loaded for every test, and /upload's ingestion works
+    on the test database (ingestion_on_test_db)."""
     import app.main as main
     from app.database import get_db
 
@@ -296,3 +298,36 @@ def fake_embedder(monkeypatch):
     import app.main as main
     monkeypatch.setattr(main, "load_embedding_model", lambda: fake)
     return fake
+
+
+@pytest.fixture
+def ingestion_on_test_db(db_session, monkeypatch):
+    """Supports spec 005 T5: code that opens its own SessionLocal() (the ingestion thread
+    of /upload, plan section 5.3; also lifespan's load_iwords) gets a session on
+    db_session's connection instead of a new connection.
+    """
+    import app.main as main
+    from sqlalchemy.orm import sessionmaker
+
+    # Patched where it is used: app.main did "from app.database import SessionLocal".
+    # get_bind() gives back the connection db_session was built on.
+    monkeypatch.setattr(main, "SessionLocal", sessionmaker(
+        bind=db_session.get_bind(), join_transaction_mode="create_savepoint"))
+
+
+@pytest.fixture
+def app_embedder(fake_embedder, monkeypatch):
+    """Supports spec 005 T5: puts the FakeEmbedder on app.state for clients that don't run
+    lifespan (which is what normally sets app.state.embedder). raising=False because the
+    attribute may not exist yet; monkeypatch removes it again (or puts back the old one)
+    at teardown, so no test leaks it into the next."""
+    import app.main as main
+    monkeypatch.setattr(main.app.state, "embedder", fake_embedder, raising=False)
+    return fake_embedder
+
+
+@pytest.fixture
+def ingesting_client(api_client, app_embedder, ingestion_on_test_db):
+    """Supports spec 005 T5: api_client whose /upload can ingest: the app has the fake
+    embedder, and the ingestion thread's own session works on the test database."""
+    return api_client

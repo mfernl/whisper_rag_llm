@@ -907,7 +907,8 @@ def committed_rows(pg_engine):
     used: its rows are never committed. Everything is deleted afterwards, including the
     batches /upload stores (spec 005 AC-1.1)."""
     from app.database import SessionLocal
-    from app.models import BatchTranscription, IWord, User, WordDetectionLog
+    from app.models import (BatchTranscription, IWord, TranscriptionEmbeddings, User,
+                            WordDetectionLog)
 
     with SessionLocal() as db:
         db.add(User(username="moltres", password=hash_password("12345")))
@@ -918,7 +919,12 @@ def committed_rows(pg_engine):
     finally:
         with SessionLocal() as db:
             db.query(WordDetectionLog).filter_by(detectedBy="moltres").delete()
-            # /upload stores a batch since spec 005 AC-1.1; it references the user.
+            # /upload stores a batch since spec 005 AC-1.1; it references the user. Its
+            # chunks (spec 005 T5) reference the batch, so they go first.
+            batch_ids = db.query(BatchTranscription.batch_id).filter_by(username="moltres")
+            db.query(TranscriptionEmbeddings).filter(
+                TranscriptionEmbeddings.batch_id.in_(batch_ids.scalar_subquery())
+            ).delete(synchronize_session=False)
             db.query(BatchTranscription).filter_by(username="moltres").delete()
             db.query(IWord).filter_by(word="hola").delete()
             db.query(User).filter_by(username="moltres").delete()
@@ -927,7 +933,7 @@ def committed_rows(pg_engine):
 
 class TestDbSessions:
 
-    def test_upload_detection_uses_request_session(self, user, iword_hola, api_client,
+    def test_upload_detection_uses_request_session(self, user, iword_hola, ingesting_client,
                                                    db_session, transcribes_hola):
         """
         Spec 003 AC-5.1: /upload's word detection uses the request's session (Depends(get_db)),
@@ -937,7 +943,7 @@ class TestDbSessions:
         """
         from app.models import WordDetectionLog
 
-        response = api_client.put("/upload", params={"iWordDetection": True}, files=real_wav(),
+        response = ingesting_client.put("/upload", params={"iWordDetection": True}, files=real_wav(),
                                   headers=bearer(create_access_token(user.username)))
 
         assert response.status_code == 200
@@ -963,11 +969,13 @@ class TestDbSessions:
         logs = db_session.query(WordDetectionLog).filter_by(detectedBy=user.username).all()
         assert [log.transcriptionType for log in logs] == ["broadcast:" + rt_session_id]
 
-    def test_requests_return_connections_to_pool(self, pg_engine, committed_rows, transcribes_hola):
+    def test_requests_return_connections_to_pool(self, pg_engine, committed_rows, transcribes_hola,
+                                                 app_embedder):
         """
         Spec 003 AC-5.1: after requests that succeed and requests that fail, every connection
         is back in the pool (checkedout() == 0). Uses the real get_db (no api_client, no
-        override), because the point is that get_db's "finally: db.close()" runs.
+        override), because the point is that get_db's "finally: db.close()" runs. Since
+        spec 005 T5 this also covers the session /upload's ingestion opens in its thread.
         """
         from fastapi.testclient import TestClient
         from app.main import app

@@ -1,11 +1,20 @@
-"""Unit tests of the chunker and the batch adapter (spec 005 T4, plan section 5.1).
+"""Tests of ingestion (spec 005, plan sections 5.1 and 5.3).
 
-Pure code: no database, no model, no Docker. Times in TimedSegment and Chunk are
-integer milliseconds from the start of the source (AC-3.3).
+T4: the chunker and the batch adapter, pure code (no database, no model, no Docker).
+T5: ingest_batch() on the test database (Docker) with the fake embedder.
+Times in TimedSegment and Chunk are integer milliseconds from the start of the
+source (AC-3.3).
 """
-from app.ingestion import Chunk, TimedSegment, batch_to_segments, build_chunks
+from datetime import datetime, timezone
 
-# Don Quixote, chapter 1, as eight-second segments. Times in ms.
+import numpy as np
+import pytest
+
+from app.ingestion import (Chunk, TimedSegment, batch_to_segments, build_chunks,
+                           ingest_batch)
+from app.models import BatchTranscription, TranscriptionEmbeddings
+
+# Don Quijote, chapter 1, as eight-second segments. Times in ms.
 S1 = TimedSegment(4_000, 12_000, "En un lugar de la mancha, de cuyo nombre no quiero acordarme")
 S2 = TimedSegment(13_000, 21_000, "no ha mucho tiempo que vivía, un hidalgo de los de lanza en astillero")
 S3 = TimedSegment(22_300, 30_500, "adarga antigua, rocín flaco y galgo corredor. Una olla de algo más")
@@ -14,6 +23,16 @@ S5 = TimedSegment(40_000, 48_000, "los sábados, lentejas los viernes, y algún 
 S6 = TimedSegment(49_000, 57_000, "los domingos, consumían las tres partes de su hacienda.")
 S7 = TimedSegment(58_000, 66_000, "El resto della concluían sayo de velarte, calzas de velludo para las fiestas")
 SEGMENTS = [S1, S2, S3, S4, S5, S6, S7]
+
+# Stored form (floats in seconds, as to_stored_segments() writes them). Long enough
+# for two chunks; the "..." segment must never reach a chunk (AC-3.4).
+STORED_SEGMENTS = [
+    {"start": 0.0, "end": 12.0, "text": "En un lugar de la mancha"},
+    {"start": 12.0, "end": 13.0, "text": "..."},
+    {"start": 13.0, "end": 25.0, "text": "de cuyo nombre no quiero acordarme"},
+    {"start": 25.0, "end": 37.0, "text": "no ha mucho tiempo que vivía un hidalgo"},
+    {"start": 37.0, "end": 45.0, "text": "de los de lanza en astillero"},
+]
 
 
 def join(*segments: TimedSegment) -> str:
@@ -157,3 +176,145 @@ class TestBatchToSegments:
         assert segment == TimedSegment(2_010, 4_020, "x")
         assert isinstance(segment.start_ms, int)
         assert isinstance(segment.end_ms, int)
+
+
+@pytest.fixture
+def stored_batch(db_session, user):
+    """Supports spec 005 T5: a stored batch as /upload leaves it (status pending,
+    0 attempts), with STORED_SEGMENTS."""
+    batch = BatchTranscription(batch_id="articuno#T5", username=user.username,
+                               received_at=datetime(2026, 12, 18, tzinfo=timezone.utc),
+                               audio_duration_ms=45_000, segments=STORED_SEGMENTS)
+    db_session.add(batch)
+    db_session.commit()
+    return batch
+
+
+def chunk_rows(db_session, batch_id):
+    """Supports spec 005 T5: the trcpt_embedding rows of one batch, in time order, read
+    again from the database (expire_all drops the session's cached copies)."""
+    db_session.expire_all()
+    return (db_session.query(TranscriptionEmbeddings)
+            .filter_by(batch_id=batch_id)
+            .order_by(TranscriptionEmbeddings.start_time)
+            .all())
+
+
+def ingest(db_session, embedder, batch):
+    """Supports spec 005 T5: the ONE place the tests call ingest_batch(), so a change of
+    its signature changes only this line."""
+    ingest_batch(db_session, embedder, batch.batch_id)
+
+
+def expected_chunks():
+    """Supports spec 005 T5: the chunks of STORED_SEGMENTS, from the T4 functions."""
+    return build_chunks(batch_to_segments(STORED_SEGMENTS))
+
+
+def as_tuples(rows):
+    """Supports spec 005 T5: (text, start_time, end_time) of each row, to compare rows
+    with chunks or with other rows."""
+    return [(row.text, row.start_time, row.end_time) for row in rows]
+
+
+class TestIngestBatch:
+
+    def test_one_row_per_chunk_with_text_times_and_source(self, db_session, fake_embedder,
+                                                         stored_batch):
+        """Spec 005 AC-3.1, AC-3.3: ingest_batch() stores one trcpt_embedding row per chunk
+        of the batch, with the chunk's text, start and end in ms, the batch_id, and no
+        session_id."""
+        ingest(db_session, fake_embedder, stored_batch)
+
+        rows = chunk_rows(db_session, stored_batch.batch_id) # the embeddings TranscriptionEmbeddings
+        chunks = expected_chunks()
+        assert len(chunks) == 2   # guard: the data really gives two chunks
+        assert as_tuples(rows) == [(c.text, c.start_ms, c.end_ms) for c in chunks]
+        assert all(row.batch_id == stored_batch.batch_id for row in rows)
+        assert all(row.session_id is None for row in rows)
+        assert all("..." not in row.text for row in rows)
+
+    def test_each_row_stores_the_embedding_of_its_text(self, db_session, fake_embedder,
+                                                       stored_batch):
+        """Spec 005 AC-3.1: each row's vector is the embedding of that row's text (not of
+        another chunk's: a mix-up in the pairing would fail here)."""
+        ingest(db_session, fake_embedder, stored_batch)
+
+        rows = chunk_rows(db_session, stored_batch.batch_id)
+        assert len(rows) == 2
+        for row in rows:
+            # FakeEmbedder is deterministic: the same text gives the same vector again.
+            expected = fake_embedder.encode([row.text])[0]
+            assert np.allclose(row.embedding, expected, atol=1e-6)
+
+    def test_success_sets_done_and_counts_the_attempt(self, db_session, fake_embedder,
+                                                      stored_batch):
+        """Spec 005 AC-3.5: after a successful ingestion the batch's status is "done" and
+        ingestion_attempts is 1."""
+        ingest(db_session, fake_embedder, stored_batch)
+
+        db_session.refresh(stored_batch)
+        assert stored_batch.ingestion_status == "done"
+        assert stored_batch.ingestion_attempts == 1
+
+    def test_failure_sets_failed_and_keeps_the_transcription(self, db_session,
+                                                             fake_embedder, stored_batch):
+        """Spec 005 AC-3.5: if embedding fails, ingest_batch() does not raise; no chunk is
+        stored, the status is "failed", ingestion_attempts is 1, and the stored segments
+        are unchanged."""
+        fake_embedder.fail = True
+
+        ingest(db_session, fake_embedder, stored_batch)   # must not raise
+
+        assert len(fake_embedder.calls) == 1   # it failed in the embedder, not before
+        assert chunk_rows(db_session, stored_batch.batch_id) == []
+        db_session.refresh(stored_batch)
+        assert stored_batch.ingestion_status == "failed"
+        assert stored_batch.ingestion_attempts == 1
+        assert stored_batch.segments == STORED_SEGMENTS
+
+    def test_ingesting_twice_leaves_no_duplicates(self, db_session, fake_embedder,
+                                                  stored_batch):
+        """Spec 005 AC-3.5 (plan section 5.3, idempotent): ingesting the same batch twice
+        leaves the same chunks as once, and ingestion_attempts is 2."""
+        ingest(db_session, fake_embedder, stored_batch)
+        once = as_tuples(chunk_rows(db_session, stored_batch.batch_id))
+
+        ingest(db_session, fake_embedder, stored_batch)
+
+        assert as_tuples(chunk_rows(db_session, stored_batch.batch_id)) == once
+        db_session.refresh(stored_batch)
+        assert stored_batch.ingestion_status == "done"
+        assert stored_batch.ingestion_attempts == 2
+
+    def test_failed_retry_keeps_the_previous_chunks(self, db_session, fake_embedder,
+                                                    stored_batch):
+        """Spec 005 AC-3.5 (plan section 5.3, one transaction): if a second ingestion
+        fails, the delete of the old chunks is rolled back with it, so the chunks of the
+        first ingestion are still there; the status is "failed"."""
+        ingest(db_session, fake_embedder, stored_batch)
+        first_ids = [row.id for row in chunk_rows(db_session, stored_batch.batch_id)]
+        fake_embedder.fail = True
+
+        ingest(db_session, fake_embedder, stored_batch)
+
+        assert [row.id for row in chunk_rows(db_session, stored_batch.batch_id)] == first_ids
+        db_session.refresh(stored_batch)
+        assert stored_batch.ingestion_status == "failed"
+        assert stored_batch.ingestion_attempts == 2
+
+    def test_no_valid_segments_gives_no_rows_and_done(self, db_session, fake_embedder,
+                                                      stored_batch):
+        """Spec 005 AC-3.4, AC-3.5: a batch with only invalid segments stores no chunk; its
+        ingestion still ends as "done" (there was nothing to embed, nothing failed), and
+        the embedder is not called (decided in T5: no model call for nothing)."""
+        stored_batch.segments = [{"start": 0.0, "end": 2.0, "text": "..."}]
+        db_session.commit()
+
+        ingest(db_session, fake_embedder, stored_batch)
+
+        assert fake_embedder.calls == []
+        assert chunk_rows(db_session, stored_batch.batch_id) == []
+        db_session.refresh(stored_batch)
+        assert stored_batch.ingestion_status == "done"
+        assert stored_batch.ingestion_attempts == 1

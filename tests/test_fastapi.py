@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from app.auth import create_access_token
-from app.models import BatchTranscription, IWord
+from app.models import BatchTranscription, IWord, TranscriptionEmbeddings
 from jiwer import (
     wer, Compose, ToLowerCase, RemovePunctuation, RemoveMultipleSpaces, Strip,
     ReduceToListOfListOfWords,
@@ -556,13 +556,13 @@ def stored_batches(db_session):
     return db_session.query(BatchTranscription).all()
 
 
-def test_upload_stores_batch(api_client, db_session, user, user_headers, fake_transcription):
+def test_upload_stores_batch(ingesting_client, db_session, user, user_headers, fake_transcription):
     """Spec 005 AC-1.1: a successful /upload stores one batch_transcription row with a new
     batch_id (a UUID4, also returned in the response), the user's username, the time the
-    request was received (timezone-aware), the audio duration in ms, and ingestion status
-    pending (ingestion comes in T5)."""
+    request was received (timezone-aware), the audio duration in ms. Its ingestion status
+    is done, because /upload ingests it before answering (T5)."""
     before = datetime.now(timezone.utc)
-    response = send_wav(api_client, "/upload", VANILLA_WAV, user_headers)
+    response = send_wav(ingesting_client, "/upload", VANILLA_WAV, user_headers)
     after = datetime.now(timezone.utc)
 
     assert response.status_code == 200, response.text
@@ -575,15 +575,15 @@ def test_upload_stores_batch(api_client, db_session, user, user_headers, fake_tr
     assert row.received_at.tzinfo is not None
     assert before <= row.received_at <= after
     assert row.audio_duration_ms == VANILLA_MS
-    assert row.ingestion_status == "pending"
+    assert row.ingestion_status == "done"
 
 
-def test_upload_stores_numeric_segments(api_client, db_session, user, user_headers,
+def test_upload_stores_numeric_segments(ingesting_client, db_session, user, user_headers,
                                         fake_transcription):
     """Spec 005 AC-1.1 (plan P3): the stored segments have start and end as numbers, the
     response keeps them as strings, as before, so no client breaks. The "..." segment is
     stored too: the chunker skips it later (AC-3.4)."""
-    response = send_wav(api_client, "/upload", VANILLA_WAV, user_headers)
+    response = send_wav(ingesting_client, "/upload", VANILLA_WAV, user_headers)
 
     assert response.json()["transcription"] == FAKE_SEGMENTS
     assert stored_batches(db_session)[0].segments == [
@@ -593,12 +593,12 @@ def test_upload_stores_numeric_segments(api_client, db_session, user, user_heade
     ]
 
 
-def test_each_upload_gets_its_own_batch_id(api_client, db_session, user, user_headers,
+def test_each_upload_gets_its_own_batch_id(ingesting_client, db_session, user, user_headers,
                                            fake_transcription):
     """Spec 005 AC-1.1: two uploads of the same file are two rows with different
     batch_ids (a new one per request, not derived from the file)."""
-    first = send_wav(api_client, "/upload", VANILLA_WAV, user_headers).json()["batch_id"]
-    second = send_wav(api_client, "/upload", VANILLA_WAV, user_headers).json()["batch_id"]
+    first = send_wav(ingesting_client, "/upload", VANILLA_WAV, user_headers).json()["batch_id"]
+    second = send_wav(ingesting_client, "/upload", VANILLA_WAV, user_headers).json()["batch_id"]
 
     assert first != second
     assert {row.batch_id for row in stored_batches(db_session)} == {first, second}
@@ -642,3 +642,50 @@ def test_to_stored_segments_converts_times():
     ]
     assert out == FAKE_SEGMENTS   # the input is not changed
     assert main.to_stored_segments([]) == []
+
+
+
+def chunk_rows(db_session, batch_id):
+    """Supports spec 005 T5: the trcpt_embedding rows of one batch, ordered by start."""
+    return (db_session.query(TranscriptionEmbeddings).filter_by(batch_id=batch_id)
+            .order_by(TranscriptionEmbeddings.start_time).all())
+
+
+def test_upload_ingests_the_batch(ingesting_client, db_session, user, user_headers,
+                                  fake_transcription, fake_embedder):
+    """Spec 005 AC-3.1, AC-3.5: after a successful /upload the batch has its chunks in
+    trcpt_embedding (text, times in ms, a 384-number vector, the batch_id) and its status
+    is "done" after 1 attempt. FAKE_SEGMENTS last 9.75 s, so they make one chunk, and
+    the "..." segment is not in its text (AC-3.4)."""
+    response = send_wav(ingesting_client, "/upload", VANILLA_WAV, user_headers)
+
+    assert response.status_code == 200, response.text
+    row = stored_batches(db_session)[0]
+    assert row.ingestion_status == "done"
+    assert row.ingestion_attempts == 1
+    chunks = chunk_rows(db_session, row.batch_id)
+    assert [(c.start_time, c.end_time, c.text) for c in chunks] == [
+        (0, 9750, "Probando, probando. En un lugar de la mancha."),
+    ]
+    assert len(chunks[0].embedding) == 384
+    assert len(fake_embedder.calls) == 1   # the model runs once per batch
+
+
+def test_upload_answers_200_when_embedding_fails(ingesting_client, db_session, user,
+                                                 user_headers, fake_transcription,
+                                                 fake_embedder):
+    """Spec 005 AC-3.5 (Q10): if embedding fails, /upload still answers 200 with the
+    transcription and the batch_id; the batch stays stored with status "failed" after 1
+    attempt, and no chunk is stored."""
+    fake_embedder.fail = True
+
+    response = send_wav(ingesting_client, "/upload", VANILLA_WAV, user_headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["transcription"] == FAKE_SEGMENTS
+    row = stored_batches(db_session)[0]
+    assert body["batch_id"] == row.batch_id
+    assert row.ingestion_status == "failed"
+    assert row.ingestion_attempts == 1
+    assert chunk_rows(db_session, row.batch_id) == []
