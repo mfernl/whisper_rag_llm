@@ -1,8 +1,8 @@
 """Tests of ingestion (spec 005, plan sections 5.1 and 5.3).
 
 T4: the chunker and the batch adapter, pure code (no database, no model, no Docker).
-T5: ingest_batch() on the test database (Docker) with the fake embedder.
-T8: the session adapter (pure) and ingest_session() (Docker, fake embedder).
+T5: ingest() of a batch on the test database (Docker) with the fake embedder.
+T8: the session adapter (pure) and ingest() of a session (Docker, fake embedder).
 Times in TimedSegment and Chunk are integer milliseconds from the start of the
 source (AC-3.3).
 """
@@ -11,8 +11,8 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pytest
 
-from app.ingestion import (Chunk, TimedSegment, batch_to_segments, build_chunks,
-                           ingest_batch, ingest_session, session_to_segments)
+from app.ingestion import (BatchSource, Chunk, SessionSource, TimedSegment,
+                           batch_to_segments, build_chunks, ingest, session_to_segments)
 from app.models import BatchTranscription, RealTimeSession, RealTimeTranscription
 from tests.helpers import chunk_rows
 
@@ -192,10 +192,10 @@ def stored_batch(db_session, user):
     return batch
 
 
-def ingest(db_session, embedder, batch):
-    """Supports spec 005 T5: the ONE place the tests call ingest_batch(), so a change of
-    its signature changes only this line."""
-    ingest_batch(db_session, embedder, batch.batch_id)
+def ingest_stored(db_session, embedder, batch):
+    """Supports spec 005 T5: the ONE place the batch tests call ingest(), so a change of
+    its signature changes only this line (it did: ingest_batch() became ingest())."""
+    ingest(db_session, embedder, BatchSource(batch.batch_id))
 
 
 def expected_chunks():
@@ -213,10 +213,10 @@ class TestIngestBatch:
 
     def test_one_row_per_chunk_with_text_times_and_source(self, db_session, fake_embedder,
                                                          stored_batch):
-        """Spec 005 AC-3.1, AC-3.3: ingest_batch() stores one trcpt_embedding row per chunk
+        """Spec 005 AC-3.1, AC-3.3: ingest() stores one trcpt_embedding row per chunk
         of the batch, with the chunk's text, start and end in ms, the batch_id, and no
         session_id."""
-        ingest(db_session, fake_embedder, stored_batch)
+        ingest_stored(db_session, fake_embedder, stored_batch)
 
         rows = chunk_rows(db_session, stored_batch.batch_id) # the embeddings TranscriptionEmbeddings
         chunks = expected_chunks()
@@ -230,7 +230,7 @@ class TestIngestBatch:
                                                        stored_batch):
         """Spec 005 AC-3.1: each row's vector is the embedding of that row's text (not of
         another chunk's: a mix-up in the pairing would fail here)."""
-        ingest(db_session, fake_embedder, stored_batch)
+        ingest_stored(db_session, fake_embedder, stored_batch)
 
         rows = chunk_rows(db_session, stored_batch.batch_id)
         assert len(rows) == 2
@@ -243,7 +243,7 @@ class TestIngestBatch:
                                                       stored_batch):
         """Spec 005 AC-3.5: after a successful ingestion the batch's status is "done" and
         ingestion_attempts is 1."""
-        ingest(db_session, fake_embedder, stored_batch)
+        ingest_stored(db_session, fake_embedder, stored_batch)
 
         db_session.refresh(stored_batch)
         assert stored_batch.ingestion_status == "done"
@@ -251,12 +251,12 @@ class TestIngestBatch:
 
     def test_failure_sets_failed_and_keeps_the_transcription(self, db_session,
                                                              fake_embedder, stored_batch):
-        """Spec 005 AC-3.5: if embedding fails, ingest_batch() does not raise; no chunk is
+        """Spec 005 AC-3.5: if embedding fails, ingest() does not raise; no chunk is
         stored, the status is "failed", ingestion_attempts is 1, and the stored segments
         are unchanged."""
         fake_embedder.fail = True
 
-        ingest(db_session, fake_embedder, stored_batch)   # must not raise
+        ingest_stored(db_session, fake_embedder, stored_batch)   # must not raise
 
         assert len(fake_embedder.calls) == 1   # it failed in the embedder, not before
         assert chunk_rows(db_session, stored_batch.batch_id) == []
@@ -269,10 +269,10 @@ class TestIngestBatch:
                                                   stored_batch):
         """Spec 005 AC-3.5 (plan section 5.3, idempotent): ingesting the same batch twice
         leaves the same chunks as once, and ingestion_attempts is 2."""
-        ingest(db_session, fake_embedder, stored_batch)
+        ingest_stored(db_session, fake_embedder, stored_batch)
         once = as_tuples(chunk_rows(db_session, stored_batch.batch_id))
 
-        ingest(db_session, fake_embedder, stored_batch)
+        ingest_stored(db_session, fake_embedder, stored_batch)
 
         assert as_tuples(chunk_rows(db_session, stored_batch.batch_id)) == once
         db_session.refresh(stored_batch)
@@ -284,11 +284,11 @@ class TestIngestBatch:
         """Spec 005 AC-3.5 (plan section 5.3, one transaction): if a second ingestion
         fails, the delete of the old chunks is rolled back with it, so the chunks of the
         first ingestion are still there; the status is "failed"."""
-        ingest(db_session, fake_embedder, stored_batch)
+        ingest_stored(db_session, fake_embedder, stored_batch)
         first_ids = [row.id for row in chunk_rows(db_session, stored_batch.batch_id)]
         fake_embedder.fail = True
 
-        ingest(db_session, fake_embedder, stored_batch)
+        ingest_stored(db_session, fake_embedder, stored_batch)
 
         assert [row.id for row in chunk_rows(db_session, stored_batch.batch_id)] == first_ids
         db_session.refresh(stored_batch)
@@ -303,7 +303,7 @@ class TestIngestBatch:
         stored_batch.segments = [{"start": 0.0, "end": 2.0, "text": "..."}]
         db_session.commit()
 
-        ingest(db_session, fake_embedder, stored_batch)
+        ingest_stored(db_session, fake_embedder, stored_batch)
 
         assert fake_embedder.calls == []
         assert chunk_rows(db_session, stored_batch.batch_id) == []
@@ -380,10 +380,10 @@ class TestIngestSession:
 
     def test_chunks_span_requests_with_the_session_id(self, db_session, fake_embedder,
                                                       closed_session):
-        """Spec 005 AC-3.2, AC-3.3: ingest_session() chunks all the session's requests in
+        """Spec 005 AC-3.2, AC-3.3: ingest() chunks all the session's requests in
         received order, as one source: a chunk can hold segments of two requests, times
         are ms from the session's creation, rows carry the session_id and no batch_id."""
-        ingest_session(db_session, fake_embedder, closed_session.session_id)
+        ingest(db_session, fake_embedder, SessionSource(closed_session.session_id))
 
         rows = chunk_rows(db_session, session_id=closed_session.session_id)
         expected = build_chunks(session_to_segments(T0, SESSION_REQUESTS))
@@ -400,9 +400,9 @@ class TestIngestSession:
                                                       closed_session):
         """Spec 005 AC-3.5: after a successful ingestion the session's status is "done"
         and ingestion_attempts is 1; ingesting again replaces the chunks (no duplicates)."""
-        ingest_session(db_session, fake_embedder, closed_session.session_id)
+        ingest(db_session, fake_embedder, SessionSource(closed_session.session_id))
         once = [r.text for r in chunk_rows(db_session, session_id=closed_session.session_id)]
-        ingest_session(db_session, fake_embedder, closed_session.session_id)
+        ingest(db_session, fake_embedder, SessionSource(closed_session.session_id))
 
         again = [r.text for r in chunk_rows(db_session, session_id=closed_session.session_id)]
         assert again == once
@@ -412,11 +412,12 @@ class TestIngestSession:
 
     def test_failure_sets_failed_and_keeps_the_requests(self, db_session, fake_embedder,
                                                         closed_session):
-        """Spec 005 AC-3.5: if embedding fails, ingest_session() does not raise; no chunk
+        """Spec 005 AC-3.5: if embedding fails, ingest() does not raise; no chunk
         is stored, the status is "failed" after 1 attempt, and the stored requests stay."""
         fake_embedder.fail = True
 
-        ingest_session(db_session, fake_embedder, closed_session.session_id)   # must not raise
+        # must not raise
+        ingest(db_session, fake_embedder, SessionSource(closed_session.session_id))
 
         assert chunk_rows(db_session, session_id=closed_session.session_id) == []
         db_session.refresh(closed_session)
@@ -429,7 +430,7 @@ class TestIngestSession:
                                                                  fake_embedder, rt):
         """Spec 005 AC-3.4, AC-3.5: a session with no requests stores no chunk, does not
         call the embedder, and ends as "done" (nothing failed)."""
-        ingest_session(db_session, fake_embedder, rt.session_id)
+        ingest(db_session, fake_embedder, SessionSource(rt.session_id))
 
         assert fake_embedder.calls == []
         db_session.refresh(rt)

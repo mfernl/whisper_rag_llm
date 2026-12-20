@@ -3,12 +3,13 @@ sections 5.1 and 5.3).
 
 Functional core, imperative shell: the adapters (batch_to_segments, session_to_segments)
 and build_chunks() are pure functions, no database and no model, so their rules are tested
-without Docker; ingest_batch() and ingest_session() are the shell that embeds the chunks
-and writes them to the database.
+without Docker; ingest() is the shell that embeds the chunks and writes them to the
+database, for any IngestionSource (BatchSource, SessionSource).
 """
 import logging
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Protocol
 
 from sqlalchemy.orm import Session
 
@@ -112,89 +113,114 @@ def build_chunks(segments: list[TimedSegment], target_ms: int = 30_000) -> list[
         ))
     return chunks
 
-def ingest_batch(db: Session, embedder: Embedder, b_id: str) -> None:
-    """Chunk, embed and store one batch transcription (spec 005 AC-3.1, AC-3.5).
+class IngestionRow(Protocol):
+    """What ingest() needs from a source's row: its ingestion status columns (AC-3.5).
+    BatchTranscription and RealTimeSession both have them."""
+    ingestion_status: str
+    ingestion_attempts: int
 
-    Takes the batch_id, not the row: the row is loaded here with this session, so the
-    caller can run this in another thread with its own session (plan section 5.3).
 
-    - Success, in one transaction: delete the batch's old trcpt_embedding rows, insert
-      one row per chunk (text, start and end in ms, vector), set ingestion_status
-      "done" and add 1 to ingestion_attempts, commit. Deleting first makes it
-      idempotent: ingesting again never leaves duplicate chunks.
+class IngestionSource(Protocol):
+    """One thing to ingest: a batch, or a closed real-time session (spec 005 R3).
+
+    The parts that differ between sources live here; everything they share (chunking,
+    embedding, the transaction, the status) lives in ingest(). Strategy pattern: ingest()
+    takes any object with these three methods.
+    """
+
+    def key(self) -> dict[str, str]:
+        """The trcpt_embedding column that links a chunk to this source, with its value:
+        {"batch_id": ...} or {"session_id": ...}."""
+        ...
+
+    def load(self, db: Session) -> IngestionRow:
+        """The source's row (it holds the ingestion status)."""
+        ...
+
+    def segments(self, db: Session, row: IngestionRow) -> list[TimedSegment]:
+        """The source's segments, in ms from the start of the source (AC-3.3)."""
+        ...
+
+
+@dataclass(frozen=True)
+class BatchSource:
+    """A batch transcription (AC-3.1): its stored segments are already one timeline."""
+    batch_id: str
+
+    def key(self) -> dict[str, str]:
+        return {"batch_id": self.batch_id}
+
+    def load(self, db: Session) -> BatchTranscription:
+        return db.query(BatchTranscription).filter_by(batch_id=self.batch_id).one()
+
+    def segments(self, db: Session, row: BatchTranscription) -> list[TimedSegment]:
+        return batch_to_segments(row.segments)
+
+
+@dataclass(frozen=True)
+class SessionSource:
+    """A closed real-time session (AC-3.2): its requests, in received order (the id
+    breaks ties, as in sessions.full_transcription()), become one timeline."""
+    session_id: str
+
+    def key(self) -> dict[str, str]:
+        return {"session_id": self.session_id}
+
+    def load(self, db: Session) -> RealTimeSession:
+        return db.query(RealTimeSession).filter_by(session_id=self.session_id).one()
+
+    def segments(self, db: Session, row: RealTimeSession) -> list[TimedSegment]:
+        requests = (db.query(RealTimeTranscription)
+                    .filter_by(session_id=self.session_id)
+                    .order_by(RealTimeTranscription.received_at, RealTimeTranscription.id)
+                    .all())
+        return session_to_segments(row.created_at,
+                                   [(r.received_at, r.segments) for r in requests])
+
+
+def ingest(db: Session, embedder: Embedder, source: IngestionSource) -> None:
+    """Chunk, embed and store one source: a batch or a session (spec 005 AC-3.1, AC-3.2,
+    AC-3.5).
+
+    Takes a source that names the row by id, not the row itself: the row is loaded here
+    with this session, so the caller can run this in another thread with its own session
+    (plan section 5.3).
+
+    - Success, in one transaction: delete the source's old trcpt_embedding rows, insert
+      one row per chunk (text, start and end in ms, vector, the source's id), set
+      ingestion_status "done" and add 1 to ingestion_attempts, commit. Deleting first
+      makes it idempotent: ingesting again never leaves duplicate chunks.
     - Any error (e.g. the embedder fails): log it, roll back (the old chunks stay), set
       "failed", add 1 to ingestion_attempts, commit. The error is not raised again, so
       the endpoint still answers with the transcription (Q10).
-    - A batch with no valid segment stores no rows, does not call the embedder, and ends
-      as "done".
+    - A source with no valid segment stores no rows, does not call the embedder, and
+      ends as "done".
     If the database itself fails, the recovery in the except branch raises too: that is
-    not an embedding failure, and the batch keeps its last committed status.
+    not an embedding failure, and the source keeps its last committed status.
     """
     try:
-        b_transcription = db.query(BatchTranscription).filter_by(batch_id=b_id).one()
-        chunks = build_chunks(batch_to_segments(b_transcription.segments))
+        row = source.load(db)
+        chunks = build_chunks(source.segments(db, row))
         # The slow part (the model) runs before any change to the database. No chunks
         # (only invalid segments): no model call; the delete below still clears old chunks.
-        embeddings = embed_texts(embedder, [t.text for t in chunks]) if chunks else []
+        embeddings = embed_texts(embedder, [c.text for c in chunks]) if chunks else []
         # Idempotent: a re-ingestion replaces the old chunks instead of adding to them.
-        db.query(TranscriptionEmbeddings).filter_by(batch_id=b_id).delete()
-        for c,v in zip(chunks, embeddings, strict=True):
-            t_emb = TranscriptionEmbeddings(
-                batch_id = b_id,
-                embedding = v,
-                start_time = c.start_ms,
-                end_time = c.end_ms,
-                text = c.text
-            )
-            db.add(t_emb)
-        b_transcription.ingestion_status = "done"
-        b_transcription.ingestion_attempts += 1
+        db.query(TranscriptionEmbeddings).filter_by(**source.key()).delete()
+        for chunk, vector in zip(chunks, embeddings, strict=True):
+            db.add(TranscriptionEmbeddings(**source.key(), embedding=vector,
+                                           start_time=chunk.start_ms, end_time=chunk.end_ms,
+                                           text=chunk.text))
+        row.ingestion_status = "done"
+        row.ingestion_attempts += 1
         db.commit()
     except Exception:
         # Logged first, so the original error is recorded even if the lines below fail.
         # logger.exception() adds the traceback; it is meant to be called in an except.
-        logger.exception("Ingestion of batch %s failed", b_id)
-        # The rollback undoes the delete and the inserts, and expires the row, so the
-        # query below reads ingestion_attempts again as last committed.
+        logger.exception("Ingestion of %s failed", source)
+        # The rollback undoes the delete and the inserts, and expires the row, so loading
+        # it again reads ingestion_attempts as last committed.
         db.rollback()
-        b_transcription = db.query(BatchTranscription).filter_by(batch_id=b_id).one()
-        b_transcription.ingestion_status = "failed"
-        b_transcription.ingestion_attempts += 1
-        db.add(b_transcription)
-        db.commit()
-
-
-def ingest_session(db: Session, embedder: Embedder, s_id: str) -> None:
-    """Chunk, embed and store one closed real-time session (spec 005 AC-3.2, AC-3.5).
-
-    Same steps and same error handling as ingest_batch(): delete the session's old chunks
-    and insert the new ones in one transaction, status "done" or "failed", attempts + 1,
-    never raises for an embedding error (the close still answers, Q10). The requests are
-    read in received order (id breaks ties, as in sessions.full_transcription()) and
-    become one timeline (session_to_segments), so a chunk can span requests.
-    """
-    try:
-        session = db.query(RealTimeSession).filter_by(session_id=s_id).one()
-        requests = (db.query(RealTimeTranscription)
-                    .filter_by(session_id=s_id)
-                    .order_by(RealTimeTranscription.received_at, RealTimeTranscription.id)
-                    .all())
-        segments = session_to_segments(session.created_at,
-                                       [(r.received_at, r.segments) for r in requests])
-        chunks = build_chunks(segments)
-        embeddings = embed_texts(embedder, [c.text for c in chunks]) if chunks else []
-        db.query(TranscriptionEmbeddings).filter_by(session_id=s_id).delete()
-        for chunk, vector in zip(chunks, embeddings, strict=True):
-            db.add(TranscriptionEmbeddings(session_id=s_id, embedding=vector,
-                                           start_time=chunk.start_ms, end_time=chunk.end_ms,
-                                           text=chunk.text))
-        session.ingestion_status = "done"
-        session.ingestion_attempts += 1
-        db.commit()
-    except Exception:
-        logger.exception("Ingestion of session %s failed", s_id)
-        db.rollback()
-        session = db.query(RealTimeSession).filter_by(session_id=s_id).one()
-        session.ingestion_status = "failed"
-        session.ingestion_attempts += 1
+        row = source.load(db)
+        row.ingestion_status = "failed"
+        row.ingestion_attempts += 1
         db.commit()

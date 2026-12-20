@@ -11,7 +11,7 @@
 ```
 app/
   embeddings.py    NEW  load_embedding_model(), Embedder protocol, embed_texts() (R3, AC-3.6)
-  ingestion.py     NEW  build_chunks() (pure), ingest_batch(), ingest_session(), retry_ingestion() (R3)
+  ingestion.py     NEW  build_chunks() (pure), ingest() with BatchSource / SessionSource, retry_ingestion() (R3)
   sessions.py      NEW  session deadline, close_session(), close_expired_sessions(), sweeper loop (R2)
   limits.py        NEW  size limits, audio duration, daily quota (R4)
   config.py        + get_embeddings_cache_dir() (optional, like get_whisper_cache_dir())
@@ -174,7 +174,7 @@ Two adapters build the `TimedSegment` list:
 - `Embedder` is a `typing.Protocol` with one method, `encode(...)`. `ingestion.py` depends on the protocol, so the fake in tests needs no inheritance ([Python: `typing.Protocol`](https://docs.python.org/3/library/typing.html#typing.Protocol)).
 
 ### 5.3 Ingest, status and retry (AC-3.5)
-- `ingest_batch(db, embedder, batch)` / `ingest_session(db, embedder, session)`: build chunks → embed → in **one transaction**: delete the source's old `trcpt_embedding` rows, insert the new ones, set status `done`, `ingestion_attempts += 1`. Deleting first makes a retry **idempotent**: re-ingesting a source never leaves duplicate chunks.
+- `ingest(db, embedder, source)`, with `source` a `BatchSource(batch_id)` or a `SessionSource(session_id)` (one function since 2026-12-20, after T8): build chunks → embed → in **one transaction**: delete the source's old `trcpt_embedding` rows, insert the new ones, set status `done`, `ingestion_attempts += 1`. Deleting first makes a retry **idempotent**: re-ingesting a source never leaves duplicate chunks.
 - On any exception: roll back, set status `failed`, `ingestion_attempts += 1`, commit, log it. The endpoint still answers (Q10).
 - **Retry** (not implemented: spec G5, decided 2026-12-20; the design stays here for later) (`retry_ingestion(db, embedder, now)`, run by the sweeper each pass): ingest again every source with status `failed` and `ingestion_attempts < MAX_INGESTION_ATTEMPTS = 4` (P2). Also sources stuck in `pending` (a batch received more than 10 minutes ago, or a closed session), which happens when the process dies between storing and ingesting.
 - Ingestion runs inside the request for `/upload` and `/cerrarRTsession` (spec G1) through `await asyncio.to_thread(...)`, so the event loop isn't blocked while MiniLM runs. It gets its own `SessionLocal()`, because a SQLAlchemy `Session` must not be shared across threads ([SQLAlchemy: is the Session thread-safe?](https://docs.sqlalchemy.org/en/20/orm/session_basics.html#is-the-session-thread-safe-is-asyncsession-safe-to-share-in-concurrent-tasks)).
@@ -198,8 +198,9 @@ Two adapters build the `TimedSegment` list:
 | **Unit of Work** (SQLAlchemy `Session`) | ingestion: delete old chunks + insert new + status, one commit | All or nothing; a failure leaves the old state | [SQLAlchemy, Session Basics](https://docs.sqlalchemy.org/en/20/orm/session_basics.html) |
 | **Idempotent operations** | `close_session` (`WHERE closed_at IS NULL`), re-ingestion (delete then insert) | The sweeper, retries and requests can overlap; doing an operation twice must equal doing it once | [Microsoft, Transient fault handling (retries need idempotent operations)](https://learn.microsoft.com/en-us/azure/architecture/best-practices/transient-faults) |
 | **Clock injection** | `now` parameter in expiry, quota, retry | Time-based rules become deterministic tests | [Fowler, ClockWrapper](https://martinfowler.com/bliki/ClockWrapper.html) |
+| **Strategy** (added 2026-12-20, after T8) | `ingest(db, embedder, source)` with `BatchSource` / `SessionSource` (`IngestionSource` protocol: `key()`, `load()`, `segments()`) | Batches and sessions differ only in how their segments are loaded and which column links a chunk to them; the transaction and the status rules are written once | [Refactoring Guru, Strategy](https://refactoring.guru/design-patterns/strategy) |
 
-**Not needed:** Repository (as in spec 003, the `Session` already plays that role); a Strategy for chunkers (one chunking rule; a second one would come with RAGAS tuning in spec 008, and could be added then); a job queue for ingestion (spec 009).
+**Not needed:** Repository (as in spec 003, the `Session` already plays that role); a Strategy for chunkers (one chunking rule, unlike the two sources above; a second one would come with RAGAS tuning in spec 008, and could be added then); a job queue for ingestion (spec 009).
 
 ## 8. SOLID check
 - **S:** HTTP in `main.py`; session rules in `sessions.py`; chunking and embedding in `ingestion.py`; limits in `limits.py`. Each changes for one reason (e.g. RAGAS tuning only touches `build_chunks`). *Matters most here.*

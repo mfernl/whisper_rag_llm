@@ -33,7 +33,7 @@ import uuid
 from app.auth import (check_logout, check_refresh_token, create_access_token, create_refresh_token,
                       require_admin, require_user, revoke_family)
 from app.embeddings import Embedder, load_embedding_model
-from app.ingestion import ingest_batch, ingest_session
+from app.ingestion import BatchSource, IngestionSource, SessionSource, ingest
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
@@ -96,21 +96,24 @@ app = FastAPI(docs_url=None, redoc_url=None, lifespan=lifespan)
 def sweep_once(embedder: Embedder) -> list[str]:
     """One sweeper pass (spec 005 AC-2.6, AC-3.2): close the expired sessions, ingest each
     one, and return their ids. Runs in a worker thread, so it opens its own SessionLocal()
-    (a Session must not be shared between threads). ingest_session() handles an embedding
-    error itself (status "failed"), so one bad session doesn't stop the others."""
+    (a Session must not be shared between threads). ingest() handles an embedding error
+    itself (status "failed"), so one bad session doesn't stop the others."""
     with SessionLocal() as db:
         closed = close_expired_sessions(db, time_now())
         for session_id in closed:
-            ingest_session(db, embedder, session_id)
+            ingest(db, embedder, SessionSource(session_id))
         return closed
 
 
-def ingest_session_in_own_session(embedder: Embedder, session_id: str) -> None:
-    """Run ingest_session() with a new database session (spec 005 AC-3.2, plan section
-    5.3), like ingest_batch_in_own_session(). The close was committed before, so this
-    session can see it."""
-    with SessionLocal() as db:
-        ingest_session(db, embedder, session_id)
+def ingest_in_own_session(embedder: Embedder, source: IngestionSource) -> None:
+    """Run ingest() with a new database session (spec 005 plan section 5.3).
+
+    Runs in a worker thread (asyncio.to_thread, or a plain-def endpoint), and a SQLAlchemy
+    Session must not be shared across threads, so it opens its own instead of using the
+    request's. The caller commits the batch or the close first, so this session sees it.
+    """
+    with SessionLocal() as db:   # closed when the "with" ends (spec 003 AC-5.2)
+        ingest(db, embedder, source)
 
 def load_iwords(db:Session):
     global IWORDS_CACHE
@@ -174,14 +177,14 @@ def close_rt_session(RTsession_id, request: Request, user: User = Depends(requir
     session = get_owned_session(db, RTsession_id, user, lock=True)
     if close_if_expired(db, session, now):   # AC-2.7
         db.commit()   # keep the close: the 409 below makes get_db roll back the rest
-        ingest_session_in_own_session(request.app.state.embedder, RTsession_id)
+        ingest_in_own_session(request.app.state.embedder, SessionSource(RTsession_id))
     require_open(session)
     close_session(db, session, now)
     text = full_transcription(db, RTsession_id)
     db.commit()   # also releases the lock
     # After the commit, so the ingestion's own session sees the close. An embedding error
     # marks the session "failed" and the user still gets the text (AC-3.5).
-    ingest_session_in_own_session(request.app.state.embedder, RTsession_id)
+    ingest_in_own_session(request.app.state.embedder, SessionSource(RTsession_id))
     return {"session_id": RTsession_id, "full_transcription": text}
 
 
@@ -205,8 +208,8 @@ async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetecti
 
     if close_if_expired(db, session, received_at):   # AC-2.7: close it, ingest it, then 409
         db.commit()   # keep the close: the 409 below makes get_db roll back the rest
-        await asyncio.to_thread(ingest_session_in_own_session, request.app.state.embedder,
-                                RTsession_id)
+        await asyncio.to_thread(ingest_in_own_session, request.app.state.embedder,
+                                SessionSource(RTsession_id))
     require_open(session)
     db.commit()   # releases the lock: no lock is held while Whisper runs
 
@@ -338,7 +341,8 @@ async def upload_file(request: Request, uploaded_file: UploadFile, iWordDetectio
     b_transcription = to_stored_segments(out)
     batch_id = store_batch_transcription(db,received_at=received_at,username=user.username,audio_duration_ms=audio_duration,segments=b_transcription)
     # In a thread, so the event loop keeps serving other requests while the model runs
-    await asyncio.to_thread(ingest_batch_in_own_session, request.app.state.embedder, batch_id)
+    await asyncio.to_thread(ingest_in_own_session, request.app.state.embedder,
+                            BatchSource(batch_id))
 
     global TIME_SPENT_TRANSCRIPTING
     TIME_SPENT_TRANSCRIPTING = TIME_SPENT_TRANSCRIPTING + spentTranscripting
@@ -361,15 +365,6 @@ def to_stored_segments(out: list[dict]) -> list[dict]:
         for segment in out
     ]
 
-def ingest_batch_in_own_session(embedder: Embedder, batch_id: str) -> None:
-    """Run ingest_batch() with a new session (spec 005 plan section 5.3).
-
-    Runs in a worker thread (asyncio.to_thread), and a SQLAlchemy Session must not be
-    shared across threads, so it opens its own instead of using the request's. The batch
-    was already committed by store_batch_transcription(), so this session can see it.
-    """
-    with SessionLocal() as db:   # closed when the "with" ends (spec 003 AC-5.2)
-        ingest_batch(db, embedder, batch_id)
 
 
 def store_batch_transcription(db:Session, *, received_at: datetime, username: str, audio_duration_ms: int, segments: list[dict]) -> str:
