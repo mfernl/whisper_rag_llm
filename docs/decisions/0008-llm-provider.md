@@ -1,9 +1,9 @@
 # 0008 — LLM provider and model for `/ask`, the agent and RAGAS
 
-- Status: Proposed
+- Status: Accepted 2026-12-20 (proposed and answered the same day)
 - Date: 2026-12-20
-- Constitution: v4.1.0 → v4.2.0 proposed (MINOR: section 1 fills the "LLM: provider and model TODO"; no existing spec becomes non-compliant). To be confirmed by the developer (Q6).
-- Changes (once accepted): `specs/constitution.md` section 1 (the LLM row), `requirements.txt` (the LangChain integration package, pinned in spec 006), `.env` and the Cloud Run secrets (one more secret), `docs/architecture.md` (the `/ask` data flow), the notes for spec 010 in `CLAUDE.md` section 6
+- Constitution: v4.3.0 → v4.4.0 (MINOR: section 1 fills the "LLM: provider and model TODO"; no existing spec becomes non-compliant; confirmed in Q6)
+- Changes: `specs/constitution.md` section 1 (the LLM row), `requirements.txt` (the LangChain integration package, pinned in spec 006), `.env` and the Cloud Run secrets (one more secret), `docs/architecture.md` (the `/ask` data flow), the notes for spec 010 in `CLAUDE.md` section 6
 
 ## Context
 - Constitution section 1 leaves the LLM open: *"called through an external API. Provider and model version: TODO"*. Spec 006 (`/ask` with citations) needs it, then spec 007 (a LangGraph agent, which needs **tool calling** and, for citations, **structured output**) and spec 008 (RAGAS, where an LLM is also the **judge**).
@@ -94,20 +94,27 @@ Conflict of interest: Claude is made by Anthropic and option A is Anthropic's. T
    - Otherwise: **Haiku 5.5 as its own judge** (about 0.08 USD per run), with the developer reading a sample of its verdicts to check them. Sonnet 5.5 or paid Gemini 3.6 Flash only for one final run, accepting about 1.5 USD.
 3. **RAGAS embeddings: pass MiniLM explicitly** (the model the app already uses), so answer relevancy does not fall back to OpenAI embeddings: that would send text to a provider nobody chose.
 
-## Consequences (if the recommendation is accepted)
+## Decision (2026-12-20, the developer's answers in "Answered questions")
+1. **Generator and agent (specs 006 and 007): Claude Haiku 5.5** (`claude-haiku-5-5`) through `langchain-anthropic`, starting at `effort: "low"`.
+2. **RAGAS judge (spec 008): Gemini on the free tier**, a different model family from the generator. Gemini 3.6 Flash first, as recommended; spec 008 confirms the model against the free tier's rate limits (Gemini 3.1 Flash-Lite if 3.6 Flash's limits are too low). The key comes from a Google Cloud project without billing. The developer is in the EEA, so the free tier's data is not used for training.
+3. **RAGAS embeddings: MiniLM**, passed explicitly.
+4. **No EU data residency requirement.** Whoever runs the project uses their own Anthropic key; only the Cloud Run demo sends transcript chunks to Anthropic (inference "global"), and the README and the `/ask` description say so.
+5. **Budget:** the Anthropic account is a separate ceiling: 5 USD of prepaid credits (the minimum purchase, which is also the most that can be spent), targeting about 1 EUR a month. The 1 EUR Google budget (ADR 0007) stays for Google Cloud.
+
+## Consequences
 - One new paid account (Anthropic Console, 5 USD of credits), separate from the Google billing account. Possibly a second Google Cloud project, without billing, for the Gemini judge key.
 - Transcript chunks leave the EU: Anthropic's inference runs "global", and stored data (where any is kept) is in the US. The README and the `/ask` endpoint description say so (constitution section 5 already asks to name the third party).
 - Specs 006 and 007 code against LangChain's chat-model interface, so changing provider later means changing the package and one constructor, not the graph (Claude's judgment).
-- Constitution section 1 gets an LLM row: provider, model id and the `langchain-anthropic` version, pinned when spec 006 adds it (as the MiniLM row waits for spec 005).
+- Constitution section 1 gets LLM rows (v4.4.0): the generator (provider, model id; the `langchain-anthropic` version is pinned when spec 006 adds it, as the MiniLM row waited for spec 005) and the RAGAS judge (not in the image).
 
-## Open questions
-For the developer (Marco):
-- **Q1 Generator**: Claude Haiku 5.5 (recommended), GPT-6 Luna, or Mistral Small 4?
-- **Q2 Judge**: Gemini 3.6 Flash on the free tier, Haiku 5.5 judging itself, or a paid stronger model for the final run only?
-- **Q3 Free tier and training**: is a free tier whose data may be used for training acceptable for the evaluation set? Does it matter that the evaluation uses your own recordings only? Are you (and the Google account) in the EEA, Switzerland or the UK, where Gemini's free tier is not used for training?
-- **Q4 EU data residency**: is it a requirement for the demo (transcripts can contain personal data)? If yes, only Mistral (EU by default) or Gemini on Vertex AI regional endpoints qualify among these options.
-- **Q5 Budget**: does the 1 EUR monthly budget cover the LLM too, or does the LLM get its own ceiling (for example the 5 USD of prepaid credits)?
-- **Q6 Constitution version**: MINOR, v4.2.0?
+## Answered questions
+Answered by the developer (Marco) on 2026-12-20.
+- **Q1 Generator**: Claude Haiku 5.5 (recommended), GPT-6 Luna, or Mistral Small 4? → **Claude Haiku 5.5.**
+- **Q2 Judge**: Gemini 3.6 Flash on the free tier, Haiku 5.5 judging itself, or a paid stronger model for the final run only? → **Gemini on the free tier** (see Decision 2 for the model).
+- **Q3 Free tier and training**: is a free tier whose data may be used for training acceptable for the evaluation set? Does it matter that the evaluation uses your own recordings only? Are you (and the Google account) in the EEA, Switzerland or the UK, where Gemini's free tier is not used for training? → **The evaluation uses recordings the developer picks, and he is in the EEA**, so the free tier's paid-like data terms apply.
+- **Q4 EU data residency**: is it a requirement for the demo (transcripts can contain personal data)? If yes, only Mistral (EU by default) or Gemini on Vertex AI regional endpoints qualify among these options. → **No.** People who run the project use their own key; only the Cloud Run demo sends text to Anthropic, which the README must state.
+- **Q5 Budget**: does the 1 EUR monthly budget cover the LLM too, or does the LLM get its own ceiling (for example the 5 USD of prepaid credits)? → **Its own ceiling:** the 5 USD minimum purchase is fine; about 1 EUR a month is the target.
+- **Q6 Constitution version**: MINOR? → **Yes, MINOR:** v4.3.0 → v4.4.0 (the draft said v4.2.0, written before v4.2.0 and v4.3.0 were used by spec 005).
 
 ## Still to verify (before or during spec 006)
 - Real token counts from the `usage` field of the first calls; replace the estimate above.
