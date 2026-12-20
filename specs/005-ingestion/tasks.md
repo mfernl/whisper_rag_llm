@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/005-ingestion/spec.md` · **Plan:** `specs/005-ingestion/plan.md`
 - **Issue:** #9 · **Branch:** `005-ingestion` (the pull request says `Closes #9`)
-- **Last updated:** 2026-12-20 (T9 moved to known gap G5, to finish the project by mid-January)
+- **Last updated:** 2026-12-20 (T6 done; T9 moved to known gap G5, to finish the project by mid-January)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 005 AC-x.y: ...`, and each task names the criteria (AC) and gaps (G) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. Every push to `005-ingestion` runs in CI once the pull request is open (from T1 on).
@@ -88,6 +88,13 @@
   - Rewrite the last test skipped with "spec 005" (`tests/test_fastapi.py:122`) with the token in the header.
 - **Done when:** new tests pass; no test is skipped with "spec 005"; migration checks; `grep sesiones app` finds nothing.
 - **Commit:** `feat(sessions): keep real-time sessions in the database`
+- **Done 2026-12-20** (`8187742`): 10 tests in `tests/test_sessions.py`; full suite 177 passed, 0 skipped, 5 deselected. Notes:
+  - Migration `11f14ee0690e` written by hand (the dev database was down), in autogenerate's shape; `alembic check` and the downgrade test pass. Its downgrade refuses while `realtime_transcription` has rows, like `21954f26eb32`. Not yet applied to the dev database.
+  - `get_owned_session(..., lock=True)` does the owner check and the `SELECT ... FOR UPDATE` in one query, with `populate_existing()` so the object gets the row read under the lock.
+  - `test_broadcast_after_close_rejected` (spec 004) now expects 409, not 404: a closed session stays in the database.
+  - `full_transcription` joins segment texts with spaces (before: no separator, so sentences ran together).
+  - The expiry code in `/broadcast` is removed with the dict; T7 brings expiry back from the database.
+  - `sqlalchemy_json` is no longer imported anywhere; remove it from `requirements.txt` in T13.
 
 ### T7. Expiry and the sweeper
 - **Closes:** AC-2.6, AC-2.7, the `timedelta(RTSESSION_EXP)` bug · **Depends on:** T6.
