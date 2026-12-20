@@ -68,13 +68,8 @@ def stored_row(db_session, token):
 # normal user's token. /appstatus can't be used since T13: it is admin only (R7).
 USER_ENDPOINT = "/crearRTsession"
 
-
-@pytest.fixture
-def rt_sessions_isolated(monkeypatch):
-    """Supports spec 003 AC-3.1: USER_ENDPOINT creates a real-time session in the global
-    sesiones dict; the test gets an empty dict, and monkeypatch puts the real one back."""
-    import app.main as main
-    monkeypatch.setattr(main, "sesiones", {})
+# It creates an rt_session row (spec 005 AC-2.1) in the test's session, which the rollback
+# throws away: no clean-up needed.
 
 
 class TestSecretKey:
@@ -251,14 +246,11 @@ class TestAccessTokens:
         test above. It works because the endpoint gets its session from Depends(get_db),
         which api_client replaces with the test's session, where the user fixture lives.
         """
-        from app.main import sesiones   # /crearRTsession keeps its sessions in this dict
-
         token = create_access_token(user.username)
 
         response = api_client.get("/crearRTsession", headers=bearer(token))
 
         assert response.status_code == 200
-        sesiones.pop(response.json()["session_id"])   # don't leave the session for other tests
 
     def test_token_survives_restart(self, signing_key, monkeypatch):
         """
@@ -272,7 +264,7 @@ class TestAccessTokens:
 
         assert decode_access_token(token)["sub"] == "articuno"
 
-    def test_no_token_or_payload_printed(self, user, api_client, capsys, rt_sessions_isolated):
+    def test_no_token_or_payload_printed(self, user, api_client, capsys):
         """
         Spec 003 AC-4.1: logging in and calling a protected endpoint writes neither the token
         nor its payload to stdout. capsys captures everything printed during the test.
@@ -287,7 +279,7 @@ class TestAccessTokens:
 
 class TestBearerHeader:
 
-    def test_header_token_accepted(self, user, api_client, rt_sessions_isolated):
+    def test_header_token_accepted(self, user, api_client):
         """
         Spec 003 AC-3.1: a protected endpoint accepts the token from the
         "Authorization: Bearer <token>" header. Control case for the rejections below.
@@ -453,7 +445,7 @@ class TestRefreshTokens:
         assert db_session.query(RefreshToken).filter_by(token_hash=token).count() == 0
         assert stored_row(db_session, token) is not None
 
-    def test_refresh_rotates(self, user, api_client, db_session, rt_sessions_isolated):
+    def test_refresh_rotates(self, user, api_client, db_session):
         """
         Spec 003 AC-1.7: /refresh returns a new access token that works and a new refresh
         token with the same expiry as the old one (same login, same family); the old refresh
@@ -579,7 +571,7 @@ class TestLogout:
         assert stored_row(db_session, ref).revoked_at is not None
         assert refresh(api_client, ref).status_code == 401
 
-    def test_access_token_still_works_after_logout(self, user, api_client, rt_sessions_isolated):
+    def test_access_token_still_works_after_logout(self, user, api_client):
         """
         Spec 003 AC-1.5: logout doesn't revoke the access token; it keeps working until its
         exp (at most 30 minutes). Accepted risk, tested so nobody changes it by accident.
@@ -798,14 +790,10 @@ def other_user(db_session):
 @pytest.fixture
 def rt_session_id(user, api_client):
     """Supports spec 003 AC-3.5: a real-time session created through the API by "articuno".
-    Removed from the in-memory dict afterwards, in case the test didn't close it."""
-    from app.main import sesiones
-
+    Its row lives in the test's session (spec 005 AC-2.1), so the rollback removes it."""
     response = api_client.get("/crearRTsession", headers=bearer(create_access_token(user.username)))
     assert response.status_code == 200
-    session_id = response.json()["session_id"]
-    yield session_id
-    sesiones.pop(session_id, None)
+    return response.json()["session_id"]
 
 
 def fake_wav():
@@ -826,18 +814,21 @@ class TestSessionOwner:
         assert response.status_code == 200
         assert response.json()["session_id"] == rt_session_id
 
-    def test_other_user_cannot_close_session(self, other_user, api_client, rt_session_id):
+    def test_other_user_cannot_close_session(self, other_user, api_client, db_session,
+                                             rt_session_id):
         """
         Spec 003 AC-3.5: another logged-in user can't close the session: 403 (authenticated,
-        but not allowed, RFC 9110 section 15.5.4), and the session is still there.
+        but not allowed, RFC 9110 section 15.5.4), and the session is still open (spec 005:
+        its row has no close time).
         """
-        from app.main import sesiones
+        from app.models import RealTimeSession
 
         response = api_client.get("/cerrarRTsession", params={"RTsession_id": rt_session_id},
                                   headers=bearer(create_access_token(other_user.username)))
 
         assert response.status_code == 403
-        assert rt_session_id in sesiones
+        session = db_session.query(RealTimeSession).filter_by(session_id=rt_session_id).one()
+        assert session.closed_at is None
 
     def test_other_user_cannot_broadcast(self, other_user, api_client, rt_session_id):
         """

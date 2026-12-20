@@ -136,10 +136,6 @@ def test_get_openapi(api_client):
 
     assert response.status_code == 200
 
-def mock_create_idRT(data):
-    # Forzar un valor estático para id_RT
-    return "0#articuno"  
-
 def test_transcribing_client_starts_model_and_worker(transcribing_client, whisper_model):
     """Spec 004 R4 (support for AC-4.1 to AC-4.4): the transcribing_client fixture runs
     lifespan with the session's Whisper model (the same object, not a second load) and
@@ -150,25 +146,20 @@ def test_transcribing_client_starts_model_and_worker(transcribing_client, whispe
     assert state.worker.is_alive()
 
 
-@pytest.mark.skip(reason="spec 005: real-time sessions move to the database (ADR 0002); rewrite then with the token in the Authorization header")
-def test_duplicated_session(user):
-
-    # Login para obtener el token de acceso
-    response = client.post("/login", params={"username": "articuno", "password": "12345"})
-    assert response.status_code == 200  
-    access_token = response.json()
-    
-    #Mock fuerza que el idRT se comporte siempre igual
-    with patch('app.main.create_idRT', side_effect=mock_create_idRT):
-
-        response1 = client.get("/crearRTsession", params={"access_token": access_token})
+def test_duplicated_session(api_client, user_headers):
+    """Spec 005 AC-5.2 (the last test skipped with "spec 005", rewritten with the token in
+    the Authorization header) and plan section 4.2: when the new id is already taken, the
+    unique constraint on rt_session catches it and /crearRTsession answers 400. The id
+    generator is patched to always give the same id."""
+    with patch("app.main.new_session_id", return_value="0#articuno"):
+        response1 = api_client.get("/crearRTsession", headers=user_headers)
         assert response1.status_code == 200
-        assert "session_id" in response1.json()
+        assert response1.json() == {"session_id": "0#articuno"}
 
-        response2 = client.get("/crearRTsession", params={"access_token": access_token})
-        
-        assert response2.status_code == 400
-        assert response2.json() == {"detail": "Sesión duplicada"}
+        response2 = api_client.get("/crearRTsession", headers=user_headers)
+
+    assert response2.status_code == 400
+    assert response2.json() == {"detail": "Sesión duplicada"}
 
 
 def test_upload_wav_returns_transcription(transcribing_client, user_headers):
@@ -200,7 +191,7 @@ def test_upload_rejects_non_wav(api_client, user_headers, no_transcription):
 def test_broadcast_rejects_non_wav(transcribing_client, user_headers, no_transcription):
     """Spec 004 AC-4.2: /broadcast rejects vanilla.mp3 with 400 and transcribes nothing.
     The session must exist first, or the session check answers 404 before the extension
-    check runs. transcribing_client gives a fresh sesiones dict, restored afterwards."""
+    check runs."""
     session_id = create_session(transcribing_client, user_headers)
 
     response = send_wav(transcribing_client, "/broadcast", VANILLA_MP3, user_headers,
@@ -232,18 +223,18 @@ def test_realtime_session_flow(transcribing_client, user_headers):
     assert body["full_transcription"].strip()
 
 
-def test_broadcast_after_close_rejected(transcribing_client, user_headers):
-    """Spec 004 AC-4.3: a chunk sent after the session is closed gets 404 (spec 003
-    AC-3.5: the session no longer exists). The session check runs before the audio is
-    read, so any .wav works and nothing is transcribed."""
+def test_broadcast_after_close_rejected(transcribing_client, user_headers, no_transcription):
+    """Spec 004 AC-4.3, changed by spec 005 AC-2.5: a chunk sent after the session is
+    closed gets 409 Conflict (the closed session is still in the database, so it is no
+    longer a 404). The check runs before the audio is read: nothing is transcribed."""
     session_id = create_session(transcribing_client, user_headers)
     assert close_session(transcribing_client, user_headers, session_id).status_code == 200
 
     response = send_wav(transcribing_client, "/broadcast", VANILLA_WAV, user_headers,
                         RTsession_id=session_id)
 
-    assert response.status_code == 404
-    assert response.json() == {"detail": "No se ha encontrado la sesión"}
+    assert response.status_code == 409
+    assert response.json() == {"detail": "La sesión está cerrada"}
 
 
 def test_upload_deletes_temp_file_when_transcription_fails(

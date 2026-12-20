@@ -16,10 +16,12 @@ import psutil
 import asyncio
 from queue import Queue
 from threading import Thread
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.database import get_db, SessionLocal, get_engine
 from app.config import get_secret_key, get_whisper_cache_dir
-from app.models import User, IWord, WordDetectionLog, BatchTranscription
+from app.models import User, IWord, WordDetectionLog, BatchTranscription, RealTimeSession, time_now
+from app.sessions import close_session, full_transcription, get_owned_session, require_open, store_request
 from app.security import hash_password, verify_password
 import csv
 from contextlib import asynccontextmanager
@@ -47,8 +49,6 @@ IWORDS_CACHE = []
 IWORDS_LOCK = threading.Lock()
 
 server_start_time = datetime.now()
-
-sesiones = {}
 
 transcription_queue = Queue() #cola para manejar todas las peticiones
 
@@ -98,11 +98,10 @@ app.mount("/docs",StaticFiles(directory=path_swagger,html=True))
 def get_openapi():
     return app.openapi()
 
-async def create_idRT(data: list):
-    data_token = data.copy()
-    l = len(sesiones)
-    id = str(random.randint(1,1000000000000)) + "#" + data_token["user"]
-    return id
+def new_session_id(username: str) -> str:
+    """A new real-time session id, "<random>#<username>" (format kept, spec 005 plan
+    section 4.2). A repeated id is caught by the unique constraint on rt_session."""
+    return str(random.randint(1,1000000000000)) + "#" + username
 
 #carpeta donde almacenar el audio RT
 RT_DIR = "./temp_audio_RT"
@@ -113,77 +112,56 @@ TEMP_DIR = "./temp_audio"
 os.makedirs(TEMP_DIR, exist_ok=True)
 
 @app.get("/crearRTsession")
-async def crear_RTsession(user: User = Depends(require_user)):
-
-    id_RT = await create_idRT({"user": user.username})
-    expiracion = datetime.now(timezone.utc) + timedelta(seconds=RTSESSION_EXP) #sumarle a la hora actual el timedelta deseado
-    exp_iso = expiracion.isoformat()
-    if id_RT not in sesiones:
-        sesiones[id_RT] = {
-            "username": user.username,   # the owner; checked by check_session_owner()
-            "cierre_inactividad": exp_iso,
-            "transcription": []
-        }
-        #print(sesiones)
-        return {"session_id": id_RT}
-    else:
-        raise HTTPException(
-            status_code=400, detail="Sesión duplicada"
-        )
-    
-
-def check_session_owner(RTsession_id: str, user: User) -> None:
-    """404 if the real-time session doesn't exist; 403 if it belongs to another user
-    (spec 003 AC-3.5). Compares usernames, not tokens: the endpoint no longer sees the raw
-    token, and a user who logs in again still owns their session."""
-    if RTsession_id not in sesiones:
-        raise HTTPException(
-            status_code=404, detail="No se ha encontrado la sesión"
-        )
-    if sesiones[RTsession_id]["username"] != user.username:
-        raise HTTPException(
-            status_code=403, detail="No autorizado para operar en este canal"
-        )
+def crear_RTsession(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Opens a real-time session: one rt_session row (spec 005 AC-2.1). A plain def,
+    because its queries block (FastAPI runs it in a thread)."""
+    session_id = new_session_id(user.username)
+    db.add(RealTimeSession(session_id=session_id, username=user.username, created_at=time_now()))
+    try:
+        db.commit()
+    except IntegrityError:   # the unique constraint on session_id: the id is taken
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Sesión duplicada")
+    return {"session_id": session_id}
 
 
 @app.get("/cerrarRTsession")
-async def cerrar_RTsession(RTsession_id, user: User = Depends(require_user)):
-
-    check_session_owner(RTsession_id, user)
-
-    full_transcription = ""
-    for segment in sesiones[RTsession_id]["transcription"]:
-        for seg in segment:
-            full_transcription = full_transcription + seg["text"] #lo que devuelve whisper cuando transcribe está divido en segmentos con texto , voy iterando por esos segmentos para conseguir toda lo transcrito
-    del sesiones[RTsession_id]
-    return{ "session_id": RTsession_id, "full_transcription": full_transcription}
+def cerrar_RTsession(RTsession_id, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Closes the user's open session and returns its text in received order (spec 005
+    AC-2.3); a closed session gets 409 (plan section 4.2). The row lock makes a close and
+    a /broadcast of the same session wait for each other. A plain def (blocking queries)."""
+    session = get_owned_session(db, RTsession_id, user, lock=True)
+    require_open(session)
+    close_session(db, session, time_now())
+    text = full_transcription(db, RTsession_id)
+    db.commit()   # also releases the lock
+    return {"session_id": RTsession_id, "full_transcription": text}
 
 
 @app.put("/broadcast")
 async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Transcribes one chunk of an open session and stores it before answering (spec 005
+    AC-2.2). Plan section 4.2: lock the session and check it is open, release the lock
+    while Whisper runs (seconds), then lock and check again before storing, in case the
+    session was closed meanwhile. The queries are short; this stays async because of the
+    awaits."""
+    received_at = time_now()
 
-    check_session_owner(RTsession_id, user)
+    # An HTTPException below ends the request; get_db then closes the session, which rolls
+    # back and releases the lock.
+    session = get_owned_session(db, RTsession_id, user, lock=True)
 
     if not uploaded_file.filename.lower().endswith(".wav"):
         raise HTTPException(status_code=400, detail="Solo se permiten archivos .wav")
 
-    exp_iso = sesiones[RTsession_id]["cierre_inactividad"]
-    exp = datetime.fromisoformat(exp_iso)
-    #primer caso, se recibe una transmisión antes de que se cierre por inactividad => reseteo de la hora hasta cierre
-    if datetime.now(timezone.utc) < exp:
-        expiracion = datetime.now(timezone.utc) + timedelta(RTSESSION_EXP) 
-        exp_iso = expiracion.isoformat()    
-        sesiones[RTsession_id]["cierre_inactividad"] = exp_iso
-        print(f"nueva hora de cierre: {sesiones[RTsession_id]}")
-    #segundo caso, se recibe una transmisión cuando la sesión ha estado inactiva por 1h => devolvemos mensaje de que ha cerrado y llamamos a cerrarRTsession
-    if datetime.now(timezone.utc) > exp:
-        cerrada = await cerrar_RTsession(RTsession_id, user)   # a direct call: pass user, Depends doesn't run
-        return {"Detail": "Sesión cerrada por inactividad", "Session_contents": cerrada}
-    #chunk pequeño en teoria
+    require_open(session)
+    db.commit()   # releases the lock: no lock is held while Whisper runs
+
     chunk = await uploaded_file.read()
     wav_io = io.BytesIO(chunk)
     try:
         original_audio = AudioSegment.from_file(wav_io, format="wav")
+        audio_duration = len(original_audio)   # ms (pydub)
         pcm_audio = original_audio.set_channels(1).set_frame_rate(16000).set_sample_width(2)
 
         # Convertir a BytesIO para mantenerlo en memoria
@@ -200,9 +178,15 @@ async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetecti
     path_archivo = os.path.join(RT_DIR,audio)
     try:
         out = await generar_transcripcion(audio,RT_DIR)
-        sesiones[RTsession_id]["transcription"].append(out)
     finally:
         os.remove(path_archivo)
+
+    # Lock again: if the session was closed while Whisper ran, store nothing (409).
+    session = get_owned_session(db, RTsession_id, user, lock=True)
+    require_open(session)
+    store_request(db, RTsession_id, received_at=received_at,
+                  audio_duration_ms=audio_duration, segments=to_stored_segments(out))
+    db.commit()   # stored before answering (AC-2.2); releases the lock
 
     palabras_detectadas = []
 

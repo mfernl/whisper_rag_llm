@@ -1,9 +1,7 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Boolean, false
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Boolean, false, Index
 from datetime import datetime, timezone
 from sqlalchemy.orm import relationship, declarative_base
-from sqlalchemy_json import mutable_json_type
 from sqlalchemy import CheckConstraint
-from sqlalchemy import JSON
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -60,15 +58,45 @@ class WordDetectionLog(Base):
     user = relationship("User", backref="user_detections")
 
 class RealTimeSession(Base):
+    """One real-time session: only its identity and dates (ADR 0002, spec 005 plan section
+    2.1). Its transcriptions are RealTimeTranscription rows. No deadline column: the
+    deadline is derived from the last request (plan section 2.1), so it can never disagree
+    with the stored requests."""
     __tablename__ = "rt_session"
 
     id = Column(Integer, primary_key=True, index=True)
     session_id = Column(String, unique=True, nullable=False)
-    username = Column(String,ForeignKey("users.username"))
-    exp_date = Column(DateTime, default=datetime.now)
-    transcription = Column(mutable_json_type(dbtype=JSON, nested=True))
+    username = Column(String,ForeignKey("users.username"), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=time_now)
+    closed_at = Column(DateTime(timezone=True), nullable=True)   # NULL = open (AC-2.3)
+    ingestion_status = Column(String, nullable=False, default="pending")
+    ingestion_attempts = Column(Integer, nullable=False, default=0)
+
+    __table_args__ = (
+            # A CHECK constraint's name only has to be unique within its table; a different
+            # name from batch_transcription's still makes errors easier to read.
+            CheckConstraint("ingestion_status IN ('pending', 'done', 'failed')", name="check_rt_ingestion_status"),
+        )
 
     user = relationship("User", backref="user_session")
+
+
+class RealTimeTranscription(Base):
+    """One transcribed /broadcast request of a session (ADR 0002, spec 005 AC-2.2). Rows
+    are written once and never changed, so plain JSONB (no change tracking)."""
+    __tablename__ = "realtime_transcription"
+
+    id = Column(Integer, primary_key=True)
+    session_id = Column(String, ForeignKey("rt_session.session_id"), nullable=False)
+    received_at = Column(DateTime(timezone=True), nullable=False)
+    audio_duration_ms = Column(Integer, nullable=False)
+    segments = Column(JSONB, nullable=False)
+
+    __table_args__ = (
+            # The close, the deadline and the ingestion read one session's rows in received
+            # order (plan section 2.1).
+            Index("ix_realtime_transcription_session_received", "session_id", "received_at"),
+        )
 
 class BatchTranscription(Base):
     __tablename__ = "batch_transcription"

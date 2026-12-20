@@ -247,10 +247,8 @@ def transcribing_client(db_session, whisper_model, monkeypatch, fake_embedder,
     # original back at teardown, so no test leaks its cache into the next one.
     monkeypatch.setattr(main, "IWORDS_CACHE", [])
 
-    # Real-time sessions live in the global dict sesiones. Each test gets an empty one,
-    # and the real one comes back even if the test fails halfway (a .clear() at the end
-    # would be skipped then).
-    monkeypatch.setattr(main, "sesiones", {})
+    # Real-time sessions live in the database since spec 005 T6, so db_session's rollback
+    # throws them away: nothing to reset here.
 
     # Same as api_client: the endpoints use the test's db_session.
     def override_get_db():
