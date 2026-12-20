@@ -1,5 +1,4 @@
 import importlib
-import io
 import subprocess
 import sys
 
@@ -9,7 +8,6 @@ import bcrypt
 import pytest
 
 import time
-import wave
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
@@ -19,7 +17,7 @@ from app import config
 from app.auth import create_access_token, decode_access_token
 from app.models import RefreshToken
 from app.security import hash_password, verify_password
-from tests.helpers import bearer, login
+from tests.helpers import bearer, close_rt_session, create_rt_session, login, silent_wav
 
 
 @pytest.fixture
@@ -68,13 +66,8 @@ def stored_row(db_session, token):
 # normal user's token. /appstatus can't be used since T13: it is admin only (R7).
 USER_ENDPOINT = "/crearRTsession"
 
-
-@pytest.fixture
-def rt_sessions_isolated(monkeypatch):
-    """Supports spec 003 AC-3.1: USER_ENDPOINT creates a real-time session in the global
-    sesiones dict; the test gets an empty dict, and monkeypatch puts the real one back."""
-    import app.main as main
-    monkeypatch.setattr(main, "sesiones", {})
+# It creates an rt_session row (spec 005 AC-2.1) in the test's session, which the rollback
+# throws away: no clean-up needed.
 
 
 class TestSecretKey:
@@ -251,14 +244,11 @@ class TestAccessTokens:
         test above. It works because the endpoint gets its session from Depends(get_db),
         which api_client replaces with the test's session, where the user fixture lives.
         """
-        from app.main import sesiones   # /crearRTsession keeps its sessions in this dict
-
         token = create_access_token(user.username)
 
         response = api_client.get("/crearRTsession", headers=bearer(token))
 
         assert response.status_code == 200
-        sesiones.pop(response.json()["session_id"])   # don't leave the session for other tests
 
     def test_token_survives_restart(self, signing_key, monkeypatch):
         """
@@ -272,7 +262,7 @@ class TestAccessTokens:
 
         assert decode_access_token(token)["sub"] == "articuno"
 
-    def test_no_token_or_payload_printed(self, user, api_client, capsys, rt_sessions_isolated):
+    def test_no_token_or_payload_printed(self, user, api_client, capsys):
         """
         Spec 003 AC-4.1: logging in and calling a protected endpoint writes neither the token
         nor its payload to stdout. capsys captures everything printed during the test.
@@ -287,7 +277,7 @@ class TestAccessTokens:
 
 class TestBearerHeader:
 
-    def test_header_token_accepted(self, user, api_client, rt_sessions_isolated):
+    def test_header_token_accepted(self, user, api_client):
         """
         Spec 003 AC-3.1: a protected endpoint accepts the token from the
         "Authorization: Bearer <token>" header. Control case for the rejections below.
@@ -453,7 +443,7 @@ class TestRefreshTokens:
         assert db_session.query(RefreshToken).filter_by(token_hash=token).count() == 0
         assert stored_row(db_session, token) is not None
 
-    def test_refresh_rotates(self, user, api_client, db_session, rt_sessions_isolated):
+    def test_refresh_rotates(self, user, api_client, db_session):
         """
         Spec 003 AC-1.7: /refresh returns a new access token that works and a new refresh
         token with the same expiry as the old one (same login, same family); the old refresh
@@ -579,7 +569,7 @@ class TestLogout:
         assert stored_row(db_session, ref).revoked_at is not None
         assert refresh(api_client, ref).status_code == 401
 
-    def test_access_token_still_works_after_logout(self, user, api_client, rt_sessions_isolated):
+    def test_access_token_still_works_after_logout(self, user, api_client):
         """
         Spec 003 AC-1.5: logout doesn't revoke the access token; it keeps working until its
         exp (at most 30 minutes). Accepted risk, tested so nobody changes it by accident.
@@ -785,27 +775,10 @@ class TestAdminEndpoints:
 
 
 @pytest.fixture
-def other_user(db_session):
-    """Supports spec 003 AC-3.5: a second user, "zapdos", to try someone else's session."""
-    from app.models import User
-
-    zapdos = User(username="zapdos", password=hash_password("54321"))
-    db_session.add(zapdos)
-    db_session.commit()
-    return zapdos
-
-
-@pytest.fixture
-def rt_session_id(user, api_client):
+def rt_session_id(user_headers, api_client):
     """Supports spec 003 AC-3.5: a real-time session created through the API by "articuno".
-    Removed from the in-memory dict afterwards, in case the test didn't close it."""
-    from app.main import sesiones
-
-    response = api_client.get("/crearRTsession", headers=bearer(create_access_token(user.username)))
-    assert response.status_code == 200
-    session_id = response.json()["session_id"]
-    yield session_id
-    sesiones.pop(session_id, None)
+    Its row lives in the test's session (spec 005 AC-2.1), so the rollback removes it."""
+    return create_rt_session(api_client, user_headers)
 
 
 def fake_wav():
@@ -816,28 +789,31 @@ def fake_wav():
 
 class TestSessionOwner:
 
-    def test_owner_closes_own_session(self, user, api_client, rt_session_id):
+    def test_owner_closes_own_session(self, user_headers, ingesting_client, rt_session_id):
         """
         Spec 003 AC-3.5 (control case): the user who created a real-time session can close it.
+        (ingesting_client: closing also ingests the session, spec 005 T8.)
         """
-        response = api_client.get("/cerrarRTsession", params={"RTsession_id": rt_session_id},
-                                  headers=bearer(create_access_token(user.username)))
+        response = close_rt_session(ingesting_client, user_headers, rt_session_id)
 
         assert response.status_code == 200
         assert response.json()["session_id"] == rt_session_id
 
-    def test_other_user_cannot_close_session(self, other_user, api_client, rt_session_id):
+    def test_other_user_cannot_close_session(self, other_user, api_client, db_session,
+                                             rt_session_id):
         """
         Spec 003 AC-3.5: another logged-in user can't close the session: 403 (authenticated,
-        but not allowed, RFC 9110 section 15.5.4), and the session is still there.
+        but not allowed, RFC 9110 section 15.5.4), and the session is still open (spec 005:
+        its row has no close time).
         """
-        from app.main import sesiones
+        from app.models import RealTimeSession
 
-        response = api_client.get("/cerrarRTsession", params={"RTsession_id": rt_session_id},
-                                  headers=bearer(create_access_token(other_user.username)))
+        response = close_rt_session(api_client, bearer(create_access_token(other_user.username)),
+                                    rt_session_id)
 
         assert response.status_code == 403
-        assert rt_session_id in sesiones
+        session = db_session.query(RealTimeSession).filter_by(session_id=rt_session_id).one()
+        assert session.closed_at is None
 
     def test_other_user_cannot_broadcast(self, other_user, api_client, rt_session_id):
         """
@@ -851,28 +827,16 @@ class TestSessionOwner:
         assert response.status_code == 403
 
     @pytest.mark.parametrize("method, path", [("get", "/cerrarRTsession"), ("put", "/broadcast")])
-    def test_unknown_session_not_found(self, user, api_client, method, path):
+    def test_unknown_session_not_found(self, user_headers, api_client, method, path):
         """
         Spec 003 AC-3.5: a session id that doesn't exist gets 404, not a 500 from a KeyError.
         """
         response = api_client.request(method, path,
                                       params={"RTsession_id": "0#nobody", "iWordDetection": False},
                                       files=fake_wav() if method == "put" else None,
-                                      headers=bearer(create_access_token(user.username)))
+                                      headers=user_headers)
 
         assert response.status_code == 404
-
-
-def real_wav():
-    """Supports spec 003 AC-5.1: /upload and /broadcast decode the file before transcribing,
-    so word-detection tests need a real WAV: 0.1 s of silence, 16 kHz mono, 16-bit."""
-    buffer = io.BytesIO()
-    with wave.open(buffer, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(16000)
-        w.writeframes(b"\x00\x00" * 1600)
-    return {"uploaded_file": ("audio.wav", buffer.getvalue(), "audio/wav")}
 
 
 @pytest.fixture
@@ -882,7 +846,8 @@ def transcribes_hola(monkeypatch):
     import app.main as main
 
     async def fake_transcription(nombre, input_dir):
-        return [{"text": "Hola mundo"}]
+        # Whisper's real segment shape: /upload now stores the times too (spec 005 AC-1.1).
+        return [{"start": "0.00", "end": "1.20", "text": "Hola mundo"}]
 
     monkeypatch.setattr(main, "generar_transcripcion", fake_transcription)
     monkeypatch.setattr(main, "IWORDS_CACHE", ["hola"])
@@ -890,11 +855,10 @@ def transcribes_hola(monkeypatch):
 
 @pytest.fixture
 def iword_hola(db_session, user):
-    """Supports spec 003 AC-5.1: the IWord "hola" in the test's session. lastDetectedBy is
-    given because its default (0) breaks the foreign key to users (bug owned by spec 005)."""
+    """Supports spec 003 AC-5.1: the IWord "hola" in the test's session."""
     from app.models import IWord
 
-    word = IWord(word="hola", lastDetectedBy=user.username)
+    word = IWord(word="hola")
     db_session.add(word)
     db_session.commit()
     return word
@@ -904,9 +868,11 @@ def iword_hola(db_session, user):
 def committed_rows(pg_engine):
     """Supports spec 003 AC-5.1: a user "moltres" and the IWord "hola", COMMITTED, so the
     real get_db (a new session on its own connection) can see them. db_session can't be
-    used: its rows are never committed. Everything is deleted afterwards."""
+    used: its rows are never committed. Everything is deleted afterwards, including the
+    batches /upload stores (spec 005 AC-1.1)."""
     from app.database import SessionLocal
-    from app.models import IWord, User, WordDetectionLog
+    from app.models import (BatchTranscription, IWord, TranscriptionEmbeddings, User,
+                            WordDetectionLog)
 
     with SessionLocal() as db:
         db.add(User(username="moltres", password=hash_password("12345")))
@@ -917,6 +883,13 @@ def committed_rows(pg_engine):
     finally:
         with SessionLocal() as db:
             db.query(WordDetectionLog).filter_by(detectedBy="moltres").delete()
+            # /upload stores a batch since spec 005 AC-1.1; it references the user. Its
+            # chunks (spec 005 T5) reference the batch, so they go first.
+            batch_ids = db.query(BatchTranscription.batch_id).filter_by(username="moltres")
+            db.query(TranscriptionEmbeddings).filter(
+                TranscriptionEmbeddings.batch_id.in_(batch_ids.scalar_subquery())
+            ).delete(synchronize_session=False)
+            db.query(BatchTranscription).filter_by(username="moltres").delete()
             db.query(IWord).filter_by(word="hola").delete()
             db.query(User).filter_by(username="moltres").delete()
             db.commit()
@@ -924,8 +897,8 @@ def committed_rows(pg_engine):
 
 class TestDbSessions:
 
-    def test_upload_detection_uses_request_session(self, user, iword_hola, api_client,
-                                                   db_session, transcribes_hola):
+    def test_upload_detection_uses_request_session(self, user, user_headers, iword_hola,
+                                                   ingesting_client, db_session, transcribes_hola):
         """
         Spec 003 AC-5.1: /upload's word detection uses the request's session (Depends(get_db)),
         not one it opens itself, so the connection it uses is the one get_db gives back.
@@ -934,16 +907,17 @@ class TestDbSessions:
         """
         from app.models import WordDetectionLog
 
-        response = api_client.put("/upload", params={"iWordDetection": True}, files=real_wav(),
-                                  headers=bearer(create_access_token(user.username)))
+        response = ingesting_client.put("/upload", params={"iWordDetection": True},
+                                        files=silent_wav(), headers=user_headers)
 
         assert response.status_code == 200
         assert response.json()["aviso_terminos_detectados"] == ["hola"]
         logs = db_session.query(WordDetectionLog).filter_by(detectedBy=user.username).all()
         assert [log.word for log in logs] == ["hola"]
 
-    def test_broadcast_detection_uses_request_session(self, user, iword_hola, api_client,
-                                                      db_session, transcribes_hola, rt_session_id):
+    def test_broadcast_detection_uses_request_session(self, user, user_headers, iword_hola,
+                                                      api_client, db_session, transcribes_hola,
+                                                      rt_session_id):
         """
         Spec 003 AC-5.1: same as the /upload test, for /broadcast: the detection log is
         written in the request's session and names the real-time session.
@@ -952,19 +926,21 @@ class TestDbSessions:
 
         response = api_client.put("/broadcast",
                                   params={"RTsession_id": rt_session_id, "iWordDetection": True},
-                                  files=real_wav(),
-                                  headers=bearer(create_access_token(user.username)))
+                                  files=silent_wav(),
+                                  headers=user_headers)
 
         assert response.status_code == 200
         assert response.json()["aviso_terminos_detectados"] == ["hola"]
         logs = db_session.query(WordDetectionLog).filter_by(detectedBy=user.username).all()
         assert [log.transcriptionType for log in logs] == ["broadcast:" + rt_session_id]
 
-    def test_requests_return_connections_to_pool(self, pg_engine, committed_rows, transcribes_hola):
+    def test_requests_return_connections_to_pool(self, pg_engine, committed_rows, transcribes_hola,
+                                                 app_embedder):
         """
         Spec 003 AC-5.1: after requests that succeed and requests that fail, every connection
         is back in the pool (checkedout() == 0). Uses the real get_db (no api_client, no
-        override), because the point is that get_db's "finally: db.close()" runs.
+        override), because the point is that get_db's "finally: db.close()" runs. Since
+        spec 005 T5 this also covers the session /upload's ingestion opens in its thread.
         """
         from fastapi.testclient import TestClient
         from app.main import app
@@ -973,7 +949,7 @@ class TestDbSessions:
         token = login(client, committed_rows).json()["access_token"]
         headers = bearer(token)
 
-        assert client.put("/upload", params={"iWordDetection": True}, files=real_wav(),
+        assert client.put("/upload", params={"iWordDetection": True}, files=silent_wav(),
                           headers=headers).status_code == 200
         assert client.put("/upload", params={"iWordDetection": True},
                           files={"uploaded_file": ("a.txt", b"x", "text/plain")},

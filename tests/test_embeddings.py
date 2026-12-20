@@ -1,0 +1,50 @@
+"""Tests with the real all-MiniLM-L6-v2 model (spec 005 T2).
+
+Every other test uses FakeEmbedder (conftest.py); these are the only ones that load
+MiniLM, so a broken pin or a model change shows up here. The model is downloaded once
+into EMBEDDINGS_CACHE_DIR (CI restores it from actions/cache, plan P1).
+"""
+import numpy as np
+import pytest
+
+from app.embeddings import embed_texts, load_embedding_model
+
+
+@pytest.fixture(scope="module")
+def real_embedder():
+    """Supports spec 005 AC-3.6: the real MiniLM, loaded once for this file
+    (loading takes seconds)."""
+    return load_embedding_model()
+
+
+class TestRealEmbedder:
+
+    def test_two_texts_give_two_384_vectors(self, real_embedder):
+        """Spec 005 AC-3.1: embed_texts() gives one all-MiniLM-L6-v2 vector per text,
+        384 float32 numbers each, the size the trcpt_embedding column stores."""
+        vectors = embed_texts(real_embedder, ["the cat sleeps", "stock prices fell"])
+
+        assert isinstance(vectors, np.ndarray)
+        assert vectors.shape == (2, 384)
+        assert vectors.dtype == np.float32
+
+    def test_vectors_have_unit_length(self, real_embedder):
+        """Spec 005 AC-3.1 (plan section 5.2): the vectors are normalized to length 1,
+        so cosine similarity equals the dot product in the search (spec 006)."""
+        vectors = embed_texts(real_embedder, ["the cat sleeps", "stock prices fell"])
+
+        assert np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-5)
+
+
+class TestEmbedTexts:
+
+    def test_asks_for_normalized_vectors(self, fake_embedder):
+        """Spec 005 AC-3.1 (plan section 5.2): embed_texts() passes the texts as they are
+        and asks for normalize_embeddings=True. Checked on the call, not on the result:
+        all-MiniLM-L6-v2 has its own Normalize layer, so its vectors have length 1 even
+        without the flag, and the real-model test above could not notice it missing."""
+        embed_texts(fake_embedder, ["a", "b"])
+
+        assert fake_embedder.calls == [
+            (["a", "b"], {"batch_size": 32, "normalize_embeddings": True})
+        ]

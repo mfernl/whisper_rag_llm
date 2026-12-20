@@ -42,6 +42,9 @@ import warnings
 from app.models import User, RealTimeSession, BatchTranscription
 from app.security import hash_password
 from fastapi.testclient import TestClient
+import hashlib
+import numpy as np
+from datetime import datetime, timezone
 
 # The repo root (this file's folder). Tests build file paths from it, so they work
 # from any working directory, on Windows and on Linux (spec 004 AC-3.1).
@@ -160,6 +163,26 @@ def user(db_session):
      return user1
 
 @pytest.fixture
+def other_user(db_session):
+    """Supports spec 003 AC-3.5 and spec 005 AC-2.4: a second user, "zapdos", to try
+    someone else's session. In conftest.py because test_auth.py and test_sessions.py
+    both use it."""
+    zapdos = User(username="zapdos", password=hash_password("54321"))
+    db_session.add(zapdos)
+    db_session.commit()
+    return zapdos
+
+@pytest.fixture
+def user_headers(user):
+    """Supports spec 004 R4 and spec 005 R2: the Authorization header of the `user` fixture
+    (articuno). The token is signed directly, not obtained through /login, so this fixture
+    needs no client and works with api_client and transcribing_client alike. /login itself
+    is tested in test_auth.py (spec 003). In conftest.py so every test file can use it."""
+    from app.auth import create_access_token
+    from tests.helpers import bearer
+    return bearer(create_access_token(user.username))
+
+@pytest.fixture
 def admin(db_session):
     """Supports spec 003 AC-3.4, AC-7.1, AC-7.2 and spec 004 AC-4.5: an admin, "lugia",
     stored as the create-admin script stores one (a users row with is_admin true,
@@ -178,7 +201,11 @@ def rt(db_session, user):
 
 @pytest.fixture(scope="function")
 def btch(db_session, user):
-    batch = BatchTranscription(batch_id = "articuno#B1", context = "batch prueba", username = user.username)
+    # Spec 005 model: no context (AC-1.4); received_at, audio_duration_ms and segments are
+    # not null. Fixed values: no test of spec 001 reads them.
+    batch = BatchTranscription(batch_id = "articuno#B1", username = user.username,
+                               received_at = datetime(2026, 12, 17, tzinfo=timezone.utc),
+                               audio_duration_ms = 1000, segments = [])
     db_session.add(batch)
     db_session.commit()
     return batch
@@ -222,10 +249,13 @@ def api_client(db_session):
 # session's Whisper model and starts the transcription worker, so /upload and
 # /broadcast really transcribe.
 @pytest.fixture
-def transcribing_client(db_session, whisper_model, monkeypatch):
+def transcribing_client(db_session, whisper_model, monkeypatch, fake_embedder,
+                        ingestion_on_test_db):
     """Supports spec 004 R4: an HTTP client on the test database whose app has the
     Whisper model and a running worker. Teardown stops the worker (lifespan's shutdown)
-    and monkeypatch puts back every global changed here."""
+    and monkeypatch puts back every global changed here. The embedder is the fake
+    (spec 005), so MiniLM is not loaded for every test, and /upload's ingestion works
+    on the test database (ingestion_on_test_db)."""
     import app.main as main
     from app.database import get_db
 
@@ -237,10 +267,12 @@ def transcribing_client(db_session, whisper_model, monkeypatch):
     # original back at teardown, so no test leaks its cache into the next one.
     monkeypatch.setattr(main, "IWORDS_CACHE", [])
 
-    # Real-time sessions live in the global dict sesiones. Each test gets an empty one,
-    # and the real one comes back even if the test fails halfway (a .clear() at the end
-    # would be skipped then).
-    monkeypatch.setattr(main, "sesiones", {})
+    # Real-time sessions live in the database since spec 005 T6, so db_session's rollback
+    # throws them away: nothing to reset here.
+
+    # The sweeper (spec 005 T7) would use db_session's connection from another thread,
+    # at the same time as the requests: off. tests/test_sessions.py tests it.
+    monkeypatch.setattr(main, "sweep_once", lambda embedder: [])
 
     # Same as api_client: the endpoints use the test's db_session.
     def override_get_db():
@@ -253,3 +285,71 @@ def transcribing_client(db_session, whisper_model, monkeypatch):
             yield client
     finally:
         main.app.dependency_overrides = {}
+
+class FakeEmbedder:
+    """Supports spec 005: stands in for MiniLM in tests (no download, fast, predictable)."""
+
+    def __init__(self):
+        self.calls = []      # (texts, options) of each encode() call; len() is the call count
+        self.fail = False    # a test sets this to True to simulate a failure
+
+    def encode(self, texts, **kwargs):
+        self.calls.append((texts, kwargs))
+        if self.fail:
+            raise RuntimeError("FakeEmbedder.fail is set")
+        if not texts:
+            return np.array([])   # what the real encode() returns for no texts
+        # One vector of 384 numbers per text. shake_256 (unlike hash()) gives the same
+        # bytes in every process, so the same text always gets the same vector.
+        vectors = []
+        for text in texts:
+            vectors.append(np.frombuffer(hashlib.shake_256(text.encode()).digest(384), dtype=np.uint8).astype(np.float32))
+
+        vectors = np.array(vectors)
+        unitv = vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+        return unitv
+
+
+@pytest.fixture
+def fake_embedder(monkeypatch):
+    """Supports spec 005 AC-3.6: lifespan gets a FakeEmbedder instead of loading MiniLM,
+    and the test gets the same object, to read its calls or set fail."""
+    fake = FakeEmbedder()
+    # Patched where it is used: app.main did "from app.embeddings import
+    # load_embedding_model", so it has its own copy of the name.
+    import app.main as main
+    monkeypatch.setattr(main, "load_embedding_model", lambda: fake)
+    return fake
+
+
+@pytest.fixture
+def ingestion_on_test_db(db_session, monkeypatch):
+    """Supports spec 005 T5: code that opens its own SessionLocal() (the ingestion thread
+    of /upload, plan section 5.3; also lifespan's load_iwords) gets a session on
+    db_session's connection instead of a new connection.
+    """
+    import app.main as main
+    from sqlalchemy.orm import sessionmaker
+
+    # Patched where it is used: app.main did "from app.database import SessionLocal".
+    # get_bind() gives back the connection db_session was built on.
+    monkeypatch.setattr(main, "SessionLocal", sessionmaker(
+        bind=db_session.get_bind(), join_transaction_mode="create_savepoint"))
+
+
+@pytest.fixture
+def app_embedder(fake_embedder, monkeypatch):
+    """Supports spec 005 T5: puts the FakeEmbedder on app.state for clients that don't run
+    lifespan (which is what normally sets app.state.embedder). raising=False because the
+    attribute may not exist yet; monkeypatch removes it again (or puts back the old one)
+    at teardown, so no test leaks it into the next."""
+    import app.main as main
+    monkeypatch.setattr(main.app.state, "embedder", fake_embedder, raising=False)
+    return fake_embedder
+
+
+@pytest.fixture
+def ingesting_client(api_client, app_embedder, ingestion_on_test_db):
+    """Supports spec 005 T5: api_client whose /upload can ingest: the app has the fake
+    embedder, and the ingestion thread's own session works on the test database."""
+    return api_client

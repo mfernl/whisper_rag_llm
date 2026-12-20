@@ -1,7 +1,7 @@
 # CLAUDE.md — whisper_rag_llm
 
 > Loaded at the start of every session: **how we work** and **where to pick up**. Keep it short; history lives in `specs/*/tasks.md` and git.
-> Last updated: 2026-12-15.
+> Last updated: 2026-12-20.
 
 ## 1. How Claude works in this project
 
@@ -13,12 +13,14 @@
   - **Claude does on its own, Marco reviews:** drafts of `spec.md`/`plan.md`/`tasks.md`, ADRs, docs, CLAUDE.md, the cheat sheet, commit messages, PR descriptions, closing specs; **boilerplate** (known patterns Marco already did once, e.g. env-var settings, `with SessionLocal()`, removing prints, Pydantic schemas); **config** (CI YAML, compose, Dockerfile, `render.yaml`, requirement pins, pytest options); mechanical tests; consistency checks and code review.
   - **Marco decides:** scope and non-goals, trade-offs, answers to open questions, approving each spec before implementation, merging.
   - **Marco implements, Claude mentors** (hints, guiding questions, skeletons with `TODO`s, criteria to check; diagnose from pasted code/output): the core learning features (auth/JWT design, test DB setup, chunking and embeddings, retrieval, the agent, RAGAS) and their tests.
-  - **Marco may take any C task he finds interesting** (decided 2026-12-01): he tries it, Claude reviews it, corrects it, adds what's missing, and then explains the finished task in full, as if Claude had written it (what each part does and why), pointing out what Marco's version got right and what changed.
+  - **Marco may take any C task he finds interesting** (decided 2026-12-01): he tries it and Claude reviews it. **Claude does not edit Marco's code** (changed 2026-12-16): it says what is right, what is wrong and why, with hints, and Marco fixes it; Claude reviews again until it's done, then explains the finished task in full (what each part does and why). Same for any "check the files".
   - **First time a pattern or tool appears** (e.g. the first GitHub Actions workflow): Claude writes it and explains each block; Marco asks questions.
+  - **Until 2027-01-15 (decided 2026-12-20, to finish the project):** the backend plumbing moves to "Claude does, Marco reviews": spec 005 T6, T7, T8, T10, T12, T13, the RAGAS harness, Dockerfile and Cloud Run config, README drafts. Marco implements (mentored) the retrieval eval, retrieval, the prompt with citations, the prompt-injection guardrail, the agent, and reads the RAGAS results. Docs and config run in a parallel session on its own git worktree while Marco implements. Still ask before each task, in one line.
   - Lighter process: no separate clarify/analyze rounds; Claude's drafts carry an "Open questions" section that Marco answers. If a task's category is unclear, Claude asks in one line.
 - **Design patterns + SOLID**: at each new feature's `plan.md` (Phase 5 on, and 003), suggest fitting patterns with *why* and a source link; say so when none is needed. Point out the SOLID principles that matter.
 - **Always cite sources** for claims about techniques and tools, and explain *why* for proposals about how Marco should work. Mark Claude's own judgment as such. SDD background and references: `docs/sdd.md`.
 - LangChain, LangGraph and RAGAS change fast: **check the current docs** before guiding those phases.
+- **Interview notes**: when a task teaches a good practice (pattern, SOLID, concurrency, testing, a bug and its lesson), add a case to `docs/theory/good-practices.md` (git-ignored, Marco's own notes; problem, what we did, why, where, source, questions it answers) and say so in one line (asked 2026-12-20).
 - **Tests**: every test has a docstring `"Spec NNN AC-x.y: ..."` (constitution section 3).
 - **Context**: read files only when a task needs them; don't re-read what's already in the conversation.
 
@@ -27,7 +29,7 @@
 - Windows, **cmd.exe**, venv `.venv`, **Python 3.11.9** (torch CPU build). Dockerfile uses `python:3.11-slim-bookworm` (patch differs on purpose).
 - Commands: `chuleta_comandos_rag_llm.md` (Spanish, git-ignored; update it with every new command). Tests: `python -m pytest -v tests\test_db.py` **from the repo root** (`conftest.py` lives there). `pytest.ini` adds `-rs -m "not benchmark" --strict-markers`.
 - Tests that transcribe need **ffmpeg** on the PATH (pydub). `WHISPER_CACHE_DIR` is optional locally (default `/user_home/.cache/whisper`, on Windows `C:\user_home\.cache\whisper`). Shared plain test helpers: `tests/helpers.py`; fixtures: `conftest.py`.
-- Not in git, copy by hand to a new computer: `.env` (secrets), the cheat sheet, Claude's memory folder (`%USERPROFILE%\.claude\projects\<project path>\memory`). Rebuild `.venv` as CI does: `py -3.11 -m venv .venv`, then torch CPU (`--index-url https://download.pytorch.org/whl/cpu`), then `requirements-dev.txt` (an older venv: `pip uninstall -y httpx httpcore` first, ADR 0006) (the default `python` may not be 3.11). `.env` is not needed for the tests.
+- Not in git, copy by hand to a new computer: `.env` (secrets), the cheat sheet, `docs/theory/good-practices.md` (interview notes), Claude's memory folder (`%USERPROFILE%\.claude\projects\<project path>\memory`). Rebuild `.venv` as CI does: `py -3.11 -m venv .venv`, then torch CPU (`--index-url https://download.pytorch.org/whl/cpu`), then `requirements-dev.txt` (an older venv: `pip uninstall -y httpx httpcore` first, ADR 0006) (the default `python` may not be 3.11). `.env` is not needed for the tests.
 - Outside compose use `POSTGRES_HOST=127.0.0.1`, not `localhost` (`::1` hangs).
 - **Never run `docker compose down -v` on the real project** (deletes the dev volume). Use a throwaway project (`-p name`) for such checks.
 - Tests need Docker running (testcontainers fixture fails, doesn't skip).
@@ -39,40 +41,49 @@
 ## 3. Workflow (SDD, spec-anchored)
 
 Per spec: issue + branch `NNN-name` → `spec.md` (EARS criteria) → `plan.md` (new work only) → `tasks.md` → implement (test first, one commit per task) → update the spec → PR (+ green CI from spec 004 on) → merge with a merge commit.
-Shared rules: `specs/constitution.md` (v4.1.0). Decisions: `docs/decisions/` (next: 0008). Architecture: `docs/architecture.md`.
+Shared rules: `specs/constitution.md` (v4.3.0: no permanent tests for removed code). Decisions: `docs/decisions/` (next: 0008). Architecture: `docs/architecture.md`.
 
 ## 4. Current state
 
 - **Phase 1** (data model, `specs/001-data-model`) and **Phase 2** (Postgres + pgvector + Alembic, `specs/002-postgres-pgvector`): **closed**. PR #1 merged 2026-11-29 (`2fcc8b3`). `tests\test_db.py`: 18 passed.
 - **Phase 3** (security fixes and session handling, `specs/003-security-fixes`): **closed**. PR #4 merged 2026-12-05 (`0821cb5`), closes issue #3. Full suite: 109 passed, 20 skipped (each skip names spec 004 or 005). Auth design: `docs/architecture.md` section 8.
 - **Phase 4** (CI, `specs/004-ci`, issue #5): **closed**. PR #6 merged 2026-12-14 (`0712329`), CI green on `main`; branches `004-ci` and `003-security-fixes` deleted. T1 to T14 done (workflow, `pytest.ini`, `WHISPER_CACHE_DIR`, audio fixtures, upload and real-time tests; AC-4.6 added for a temp-file bug fixed in T5; T6 word error rate: threshold 0.52, measured 0.419 with `tiny`; measure again if the model changes; T7 `/appstatus` and `/appstatistics` bodies; T8 `/hoststatus` without a GPU, and spec Q8 renamed the `/hoststatus` and `/appstatistics` keys to English snake_case; T9 the 4 load tests as CPU benchmarks with threads, about 14 min with `-m benchmark`; T10 `httpx2==2.18.1`, ADR 0006; T11 ADR 0005 + constitution v4.0.0: every change through a pull request, benchmarks outside the Definition of Done; T12 ruleset on `main` checked: red CI blocks the merge, direct pushes rejected, `docs/architecture.md` section 9; T13 memory measured, constitution v4.0.1; T14 spec closed). Full suite locally: 124 passed, 6 skipped (all spec 005), 5 deselected (benchmarks).
-- **Branch now:** `spike-render-memory` (local only, from `main`). **Render memory spike done 2026-12-15** (`docs/spikes/render-memory-check.md`): OOM on Render too ("Ran out of memory (used over 512MB)", 502 after 241 s). **Memory decided: ADR 0007** (accepted 2026-12-15, constitution v4.1.0): the API moves to Google Cloud Run (`europe-west3`, 2 GiB, 1 vCPU, max 1 instance, Whisper baked into the image, secrets in Secret Manager, 1 EUR budget or spend cap); the database stays on Render's free Postgres `whisper-rag-db` (expires about 2027-01-14, then recreated, data lost). **Deployment postponed to spec 010** (decided 2026-12-15): finish the local implementation of specs 005-009 first; before the setup, check whether Google asks for a validation prepayment (ADR 0007, "When"). Render clean-up: Marco deletes the spike web service `whisper-rag-llm` and database `whisper-rag-db`; then delete `.env.render`. **Next:** PR this branch to `main` (spike results + ADR 0007), then spec 005. Every change to `main`, even a typo, now needs a branch and a PR (ADR 0005).
-- Roadmap (`specs/000-vision.md` section 7): 3 security fixes · 4 CI · 5 storage + ingestion · 6 `/ask` with citations · 7 LangGraph agent · 8 RAGAS · 9 worker + multi-service compose · 10 README + CD to Render.
-- Still TODO in constitution section 1: sentence-transformers version (Phase 5), LLM provider and model.
-- **Memory (T13, 2026-12-14; Render spike, 2026-12-15): the API does NOT fit in 512 MiB without swap, nor on Render's free plan** (OOM kill while transcribing `vanilla.wav`; `docs/architecture.md` section 10). Decided by ADR 0007: Cloud Run with 2 GiB; measure again in spec 005 with MiniLM. Measure with swap off (`memswap_limit`), never trust `memory.peak` or `anon` alone. Theory notes: `docs/theory/`.
+- **Render spike and memory decision: done** (PR #8 merged 2026-12-15, `2e638a7`). The API with Whisper tiny does not fit in Render's free 512 MB; **ADR 0007** (constitution v4.1.0): deploy on Google Cloud Run (`europe-west3`, 2 GiB, 1 vCPU, max 1 instance, Whisper baked into the image, Secret Manager, 1 EUR budget or spend cap), database on Render's free Postgres (recreated every 30 days, data lost). **Deployment postponed to spec 010**: specs 005-009 are implemented locally first; before the setup, check whether Google asks for a validation prepayment (ADR 0007, "When"). Render resources and `.env.render` deleted.
+- **Phase 5** (storage and ingestion, `specs/005-ingestion`, issue #9): **spec Done 2026-12-20**, branch `005-ingestion`, **PR #10 still a draft: Marco pushes, checks CI, marks it ready and merges**. Per-task details (decisions, test counts, commits) are in `specs/005-ingestion/tasks.md`.
+  - Done: T1-T8, T10-T13 (T9 retry moved to spec gap G5). T6 sessions in the database; T7 expiry + background sweeper (`app/sessions.py`); T8 sessions ingested wherever they close; after T8 one `ingest(db, embedder, source)` with `BatchSource` / `SessionSource` (Strategy); T10 size limits in `app/limits.py` (413; `/upload` 30 MB since 2026-12-20, `/broadcast` 2 MB); T11 daily audio quota (429, 60 min per UTC day, summed from the stored rows; race = gap G6).
+  - T12 memory on 2 GiB without swap: idle 577 MiB, `vanilla.wav` peak 695 MiB, 30 MB upload (15.6 min) peak 1379 MiB in about 75 s; no leak; `docs/architecture.md` section 10. T13: spec 001 and `docs/architecture.md` sections 1-3 updated, traceability all Yes, `sqlalchemy_json` removed.
+  - Full suite: **212 passed, 0 skipped, 5 deselected** (2026-12-20). Pushed up to `b48f125`; **not pushed yet: T11, T12, T13 commits** (check with `git log origin/005-ingestion..HEAD`). CI not yet run on them.
+  - Test users `memcheck_t12` and `memcheck_t12b` (no known password) and their batches are in the dev database.
+  - `tests/test.py` is Marco's local scratch file, excluded via `.git/info/exclude`.
+- **Parallel branches (not pushed, wait for spec 005 to merge, then rebase on `main`):**
+  - `claude/fervent-austin-454540` (`64446ee`): ADR 0008 LLM provider, status Proposed. Marco answered: Claude Haiku 5.5 for `/ask`, a Gemini free-tier model as the RAGAS judge, in the EEA, no EU residency needed, about 1 EUR a month. After the rebase: fix the constitution version line, add the answers, Accepted, PR; the constitution's LLM row in its own commit.
+  - `claude/006-ask-9f1088` (`8bee0c0`): draft `specs/006-ask/spec.md`, Q1-Q13 open for Marco. Finding: Whisper runs with `language="es"` (`app/main.py`) but MiniLM is an English model; measure with the retrieval evaluation first (spec 006 Q6).
+- Roadmap (`specs/000-vision.md` section 7): 3 security fixes · 4 CI · 5 storage + ingestion · 6 `/ask` with citations · 7 LangGraph agent · 8 RAGAS · ~~9 worker~~ (cut 2026-12-20) · 10 README + CD to Cloud Run.
+- Still TODO in constitution section 1: LLM provider and model (ADR 0008 drafted, see the parallel branches above).
+- **Memory (T13, 2026-12-14; Render spike, 2026-12-15): the API does NOT fit in 512 MiB without swap, nor on Render's free plan** (OOM kill while transcribing `vanilla.wav`; `docs/architecture.md` section 10). Decided by ADR 0007: Cloud Run with 2 GiB. **Spec 005 T12 (2026-12-20): with MiniLM it fits in 2 GiB** (peak 1379 MiB on a 30 MB upload); for spec 010, add about 60 MB of in-memory files on Cloud Run, set a low request concurrency, check the request timeout with 1 vCPU. Measure with swap off (`memswap_limit`), never trust `memory.peak` or `anon` alone. Theory notes: `docs/theory/`.
 
 ## 5. Next steps
+
+**Plan to finish by 2027-01-15 (decided 2026-12-20; vision section 7 has the order of cuts):**
+- [ ] Week 1 (to 12-27): spec 005 ~~T6-T13~~ (done 2026-12-20), push + CI + merge PR #10 (Marco), then rebase the two parallel branches. ~~ADR 0008 draft~~ (done, waiting for the rebase). Marco: answer spec 006 Q1-Q13, check the Google Cloud prepayment, write 15-20 question/answer pairs on 3-4 transcripts (expected fragment and timestamp).
+- [ ] Week 2 (to 01-03): spec 006 `/ask` with citations: retrieval eval first (right chunk in top k), then retrieval + prompt, prompt-injection test. In parallel: Dockerfile with Whisper baked in, Cloud Run config.
+- [ ] Week 3 (to 01-10): spec 007 agent (two tools, at most 3 days), spec 008 RAGAS (2 days). In parallel: README draft.
+- [ ] Week 4 (buffer, to 01-15): spec 010 deploy (Marco: Google Cloud account, billing, budget), README with RAGAS numbers and the demo link, first public post.
+- Never cut: the evaluation set, citations, the injection test, the live demo.
 
 - [x] ADR 0003 keep SQLAlchemy (2026-12-01; supersedes `razonamiento.md`).
 - [ ] Decide what to do with `instrucciones.txt` (git-ignored, out of date).
 - [x] **Spec 004 CI**: merged 2026-12-14. The skipped tests left in `tests/test_fastapi.py` all name spec 005 (IWords bug, real-time sessions in the DB).
 - [x] **Render memory spike** (2026-12-15, OOM on Render too).
 - [x] **Memory decision**: ADR 0007, Cloud Run (2026-12-15).
-- [ ] PR `spike-render-memory` to `main`.
-- [ ] Render clean-up: delete the web service and the database (Marco, dashboard), then `.env.render`.
-- [ ] Local memory limit: `compose.yaml` still sets `memory: 512M`; ADR 0007's target is 2 GiB. Decide in spec 005 whether compose mirrors it (lesson from T13: reproduce the target's constraints).
-- [ ] Cheat sheet (not on this computer): add the T13 commands (`memswap_limit` override, `docker exec ... cat /sys/fs/cgroup/...`, `docker inspect` for `OOMKilled`).
+- [x] PR #8 (spike + ADR 0007) merged; Render resources and `.env.render` deleted (2026-12-15).
+- [x] Cheat sheet: memory commands (override file, cgroup files, `docker inspect` for `OOMKilled`), `pip freeze` + `fc`, `pip check`, `--dry-run`, chunk queries (2026-12-20).
 - [ ] `python -m pytest tests\test_auth.py` alone fails `test_import_runs_no_commands` (`app` has no attribute `main` if nothing imported it first); the full suite passes. Small test fix, own commit.
-- [ ] **Spec 005 ingestion** and the rest of the roadmap.
+- [ ] **Spec 005**: done; push, green CI, merge PR #10. Then the rest of the roadmap.
 
 ## 6. Decisions already made for future specs
 
-**005-ingestion** (not implemented):
-- `batch_transcription` stores the date-time the request was received (2026-11-16).
-- ADR 0002: new table `RealTimeTranscription` (N:1 `RealTimeSession`; `id`, `session_id` FK, received date-time, full Whisper output). `RealTimeSession` keeps only `session_id`, `username`, create/close dates. Each `/broadcast` writes its row immediately.
-- Open: expiry after a restart (the in-memory owner check by `username` is done, spec 003 AC-3.5), ingestion at close or per request, JSONB vs JSON, timestamptz UTC, embedding `start_time`/`end_time` vs request times, bug `timedelta(RTSESSION_EXP)` = days in `/broadcast` (`app/main.py:227`).
-- Bug (found in spec 003 T4): `IWord.lastDetectedBy` has `default=0` on a foreign key to `users.username` (`app/models.py:29`), so `IWord(word=...)` in `/addIwords` fails unless a user `"0"` exists. Likely fix: `nullable=True`, no default (a word nobody has detected yet has no user); passing `None` is not enough, SQLAlchemy then applies the default (use `null()`). Needs a migration and a test.
-- When done, update spec 001 and `docs/architecture.md` section 2.
+**005-ingestion**: everything is decided in `specs/005-ingestion/spec.md` and `plan.md` (approved 2026-12-16).
 
 **010-readme-cd** (not implemented; target is now Cloud Run, ADR 0007; the notes below were written for Render):
 - Cloud Run setup (ADR 0007): check prices and the prepayment first; bake Whisper into the `Dockerfile`; Google Cloud project + billing + 1 EUR budget or spend cap; Secret Manager; deploy with `--port 8000`, `europe-west3`, 2 GiB, 1 vCPU, max 1 instance; verify the request timeout, how an OOM shows, spend caps. A new free Render database.

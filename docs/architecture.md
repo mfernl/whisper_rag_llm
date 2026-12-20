@@ -15,40 +15,53 @@ Each part is labelled **[current]** (already in the code), **[decided]** (agreed
 |---|---|---|
 | API (FastAPI + Uvicorn) | Auth, upload/real-time endpoints, `/ask` | [current] / `/ask` [planned, Phase 6] |
 | Whisper `tiny` (in-process, CPU) | Audio → text with timestamps | [current] |
-| MiniLM `all-MiniLM-L6-v2` (in-process) | Text → 384-dim vector | [planned, Phase 5] |
-| PostgreSQL + pgvector | Users, transcriptions, chunks and their vectors | [current] schema · data writes [decided] |
+| MiniLM `all-MiniLM-L6-v2` (in-process, CPU) | Text → 384-dim vector | [current, since spec 005] |
+| PostgreSQL + pgvector | Users, transcriptions, real-time sessions, chunks and their vectors | [current, written by the endpoints since spec 005] |
 | External LLM (API) | Writes the answer from the retrieved text | [planned, Phase 6] |
 | LangGraph agent | Picks between vector search and metadata (SQL) queries | [planned, Phase 7] |
-| Worker | Moves transcription/ingestion off the request path | [planned, Phase 9] |
+| Worker | Moves transcription/ingestion off the request path | [not planned: phase 9 cut on 2026-12-20] |
 
 ---
 
-## 2. Transcription pipeline
+## 2. Transcription pipeline [current, since spec 005]
 
 **Batch** — `PUT /upload`
 ```
-.wav upload → validate format/size → convert to PCM → temp file → Whisper → result
-                                                         └─ temp file deleted
+.wav upload → format (400) → size ≤ 30 MB (413) → decode, convert to PCM
+  → daily quota (429) → temp file → Whisper → store batch_transcription (commit)
+  → ingest (section 3) → response with batch_id
+                                       └─ temp file deleted
 ```
-- [current] Result returned to the caller; nothing is stored in the database.
-- [decided] Store the result in `batch_transcription` with the owner's `username`, a `context` label (see `notas.txt`) and the **date and time the request was received**.
+- The batch is stored with the owner's `username`, the **date and time the request was received** (`received_at`, UTC), the decoded audio's duration and Whisper's segments (`start`/`end` as numbers, JSONB). It is committed before ingestion starts, so a failed ingestion never loses the transcription (spec 005 R1).
+- A failed transcription stores nothing (spec 005 AC-1.2).
 
 **Real-time** — `/crearRTsession` → `/broadcast` (chunks) → `/cerrarRTsession`
-- [current] Partial transcriptions are kept in an in-memory dict (`sesiones`) and are lost on restart.
-- [decided] `rt_session` stores the owner's `username` and the session's **create and close date and time**. Each `/broadcast` request is stored **as soon as it is transcribed** as a row of a new table `RealTimeTranscription` (N:1 to `rt_session`): the **date and time it was received** and Whisper's full output, segments included. See ADR `docs/decisions/0002-store-each-realtime-request.md`. [planned, Phase 5]
+- `rt_session` stores the owner's `username` and the session's **create and close date and time** (`closed_at` empty = open). Each `/broadcast` request is stored **as soon as it is transcribed** as a `realtime_transcription` row (N:1 to `rt_session`): the date and time it was received, its duration and Whisper's segments. See ADR `docs/decisions/0002-store-each-realtime-request.md`. Sessions survive a restart: nothing is kept in memory.
+- `/broadcast`: owner check (404/403 from the database) → format → size ≤ 2 MB → lock the session row (`SELECT ... FOR UPDATE`): closed → 409, expired → close it, ingest, 409 → release the lock → decode → daily quota (429) → Whisper **without** the lock → lock again: closed meanwhile → 409, nothing stored; otherwise store the row.
+- **Expiry (sliding):** a session's deadline is its last request (or `created_at`) + `RTSESSION_EXP` (3600 s). It is derived, not stored, so it can't disagree with the stored requests. A background **sweeper** (`app/sessions.py`, an asyncio task started in `lifespan`) runs once at startup and then every 60 s: it closes idle sessions with `closed_at` = deadline and ingests them. Closing is idempotent (`UPDATE ... WHERE closed_at IS NULL`), so the sweeper and a request can't close or ingest a session twice.
+- `/cerrarRTsession`: closes the session, returns the texts in received order and ingests it.
 - Real time of a segment ≈ the request's received time + the segment's `start` offset (Whisper's offsets count from the start of that chunk).
+
+**Limits** (`app/limits.py`, spec 005 R4): 30 MB per `/upload`, 2 MB per `/broadcast` request (413, checked before reading the file); at most **60 minutes of audio per user and UTC day**, batch and real-time together (429, checked after decoding and before Whisper). The used audio is summed from the stored rows, so the quota survives restarts and needs no reset (spec 005 gap G6: two simultaneous requests can go a little over).
 
 ---
 
-## 3. Ingestion pipeline (Phase 5) [planned]
-Runs once per stored transcription.
+## 3. Ingestion pipeline [current, since spec 005]
+Runs once per stored transcription: a batch right after it is stored, a session when it closes (by its owner, by a late request or by the sweeper). Inside the request, in a worker thread with its own database Session (spec 005 gap G1: it makes those requests slower).
 ```
-transcription (JSON with segments + timestamps)
-  → chunks by time window
-  → MiniLM → vector(384) per chunk
-  → trcpt_embedding: embedding + text + start_time + end_time
+stored segments (seconds) → timed segments in ms from the start of the source
+  → drop "..." and empty texts
+  → chunks of about 30 s, one segment of overlap        (app/ingestion.py, pure function)
+  → MiniLM → normalized vector(384) per chunk           (app/embeddings.py)
+  → one transaction: delete the source's old chunks, insert the new ones,
+    ingestion_status = done                             (idempotent: re-ingesting never duplicates)
+  → trcpt_embedding: embedding + text + start_time + end_time (ms)
                      + session_id XOR batch_id   (constraint check_one_source)
 ```
+- **Times:** a batch chunk's times are the segments' times in ms. A session chunk's times are each segment's time plus its request's offset from the session's `created_at`, so chunks can span requests (spec 005 AC-3.3).
+- **One `ingest(db, embedder, source)`** for both sources: `BatchSource` and `SessionSource` know how to load their segments and which key to store (Strategy pattern).
+- **Failure:** any error rolls back, sets `ingestion_status = failed` and counts the attempt; the transcription is kept and the endpoint still answers. There is no automatic retry yet (spec 005 gap G5).
+- MiniLM is loaded once at startup and kept on `app.state.embedder`, like Whisper.
 - The `text` column is stored next to the vector because **we search with the vector but send the text** (section 4).
 - Ownership is not stored on the chunk: it is reached through `session_id → rt_session.username` or `batch_id → batch_transcription.username`.
 
@@ -73,7 +86,7 @@ question
 ## 5. Agent (Phase 7) [planned]
 A LangGraph agent wraps the question pipeline as tools:
 - `search_transcript`: the vector search from section 4.
-- `query_metadata`: SQL over transcription metadata (dates, context labels…).
+- `query_metadata`: SQL over transcription metadata (dates, durations, sessions…).
 
 ---
 
@@ -185,7 +198,7 @@ checkout ─► Python 3.11 (pip cache) ─► ffmpeg ─► torch CPU ─► re
 - **Checked on 2026-12-14** (spec 004 T12): a pull request with a failing test showed "Merging is blocked"; a direct `git push` to `main` was rejected with `GH013: Repository rule violations` (required check `test`, changes must be made through a pull request).
 - **Renaming the job `test` breaks the rule**: pull requests would wait forever for a check that never comes. Rename it in the ruleset in the same change.
 
-## 10. Memory on the 512 MB limit [measured 2026-12-14 locally and 2026-12-15 on Render, Whisper tiny only]
+## 10. Memory [512 MB: measured 2026-12-14 locally and 2026-12-15 on Render, Whisper tiny only · 2 GiB with Whisper and MiniLM: measured 2026-12-20, spec 005 T12]
 
 **Result: the API does not fit in 512 MiB of RAM, locally or on Render's free plan.** Locally, with no swap, transcribing a 7-second file (`vanilla.wav`) makes the kernel kill the API (out-of-memory kill), with or without uvicorn's `--reload` (spec 004 R8, AC-8.1). Background on the terms (cgroups, anonymous memory, page cache, swap, exit code 137): `docs/theory/containers-and-memory.md`.
 
@@ -207,6 +220,27 @@ The same request (`PUT /upload` with `vanilla.wav`, Whisper `tiny`) on a Free we
 ### Decision
 
 **Decided 2026-12-15 (ADR 0007): the API moves to Google Cloud Run with 2 GiB and 1 vCPU per instance** (Frankfurt, at most 1 instance, Whisper baked into the image); the database stays on Render's free Postgres. Options that were weighed: transcribe in the Phase 9 worker, a lighter Whisper runtime, a paid Render plan, other free hosts (most also give 512 MB). On Cloud Run the container's writable file system is in memory, so uploaded audio counts against the 2 GiB. Measure again in spec 005, when MiniLM is added.
+
+### On the 2 GiB target with Whisper and MiniLM (spec 005 T12, 2026-12-20)
+
+**Result: it fits.** With both models loaded, 2 GiB and no swap, the highest anonymous memory over six uploads of a 30 MB file (the `/upload` limit) was **1379 MiB, about 670 MiB below the limit**; no out-of-memory kill. Same method as above (production command, no `--reload`; `memory.max` 2 GiB, `memory.swap.max` 0, checked in the container).
+
+| Moment | Anonymous memory (`anon`) | Page cache (`file`) | Notes |
+|---|---|---|---|
+| Idle, both models loaded | 577 MiB | 1021 MiB | MiniLM adds about 200 MiB to Whisper alone (375 MiB in run 3 above) |
+| `/upload` of `vanilla.wav` (33 s of audio, 6.4 MB), with ingestion | peak **695 MiB** | 1305 MiB | 200 in 7.3 s; 1 chunk stored, `ingestion_status` done |
+| `/upload` of a 30 MB WAV (29.99 MB: 15.6 min of speech, 16 kHz mono 16-bit), run 1 | peak **1083 MiB** | down to 762 MiB | 200 in 73.7 s; 238 segments, 33 chunks, `done` |
+| Same file, runs 2 to 6 (runs 2 and 3 as one user, 4 to 6 as a second user) | peaks 1259, **1379**, 1305, 1340, 1260 MiB | about 570 MiB | 200 in 75 to 82 s each |
+| Between requests, after the first big upload | about 951 MiB, stable | | |
+
+- **No leak:** after the first big upload the memory between requests stays at about 951 MiB, and the peaks stop rising (they vary by about 120 MiB from run to run). Python and its allocator keep memory they have used once instead of giving it back to the system, so the resting level after a big request is higher than at startup (my reading of the numbers; [Python docs: memory management](https://docs.python.org/3/c-api/memory.html) describes the allocator).
+- **`memory.current` sat at the 2 GiB limit** during every upload, and the kernel hit the limit 4659 times (`memory.events max`). That is page cache being reclaimed, not a problem: `oom` and `oom_kill` stayed 0. As learned in run 1 above, this is why `anon` is the number to compare, and why swap must be off.
+- **The quota works in the real app:** a fourth 15.6-minute upload by the same user got 429 in 0.14 s (spec 005 AC-4.2).
+- **For Cloud Run (spec 010):** add the in-memory file system: the uploaded file spooled by Starlette (about 30 MB) and the temp WAV for Whisper (about 30 MB), so about 1.45 GiB at the measured peak; still under 2 GiB. Only one request at a time was measured: Whisper runs one job at a time (worker queue), but decoding and ingestion of two big uploads could overlap. Spec 010 should set Cloud Run's request concurrency low and check the request timeout: here 15.6 min of audio took about 75 s on 8 host CPUs (no CPU limit); with 1 vCPU it will be slower.
+
+**Method:** `docker compose up` with a temporary override file (not committed) that runs `uvicorn app.main:app` without `--reload`; a shell loop in the container wrote `memory.current`, `memory.peak`, `anon` and `file` from `memory.stat`, `memory.swap.current` and `oom_kill` every 0.2 s; `docker inspect` showed `OOMKilled=false`. Two test users (`memcheck_t12`, `memcheck_t12b`) with their batches are left in the dev database; their tokens were signed with the app's `create_access_token`, so no password was used. The 30 MB file was `vanilla.wav` converted to 16 kHz mono 16-bit and repeated: the longest audio that fits in 30 MB, so the most work for Whisper and ingestion.
+
+**Limits:** Docker Desktop on WSL 2, not Cloud Run; speech repeated from one recording (Whisper's work is realistic, the chunk texts repeat); one request at a time.
 
 **Method:**
 - `docker compose up --build` on Docker Desktop 29.10.1 (WSL 2, cgroup v2), dev database migrated with `alembic upgrade head`. Runs 2 and 3 used a temporary override file (not committed) with `memswap_limit: 512m`, which sets RAM + swap = 512 MiB, so no swap; run 3 also replaced the command.

@@ -5,8 +5,9 @@ import threading
 
 import pytest
 import whisper
-from sqlalchemy import func, null, select
+from sqlalchemy import func, select
 
+import app.embeddings as embeddings
 import app.main as main
 from app.database import SessionLocal
 from app.models import IWord, User
@@ -38,9 +39,7 @@ def iword_rows(pg_engine):
     transaction. Deleted again afterwards, so other tests still start empty."""
     words = ["pikachu", "snorlax"]
     with SessionLocal() as db:
-        # null() and not None: with None, SQLAlchemy applies the column's
-        # default=0 to lastDetectedBy, a foreign key to a user "0" that doesn't exist.
-        db.add_all([IWord(word=w, lastDetectedBy=null()) for w in words])
+        db.add_all([IWord(word=w) for w in words])
         db.commit()
     try:
         yield words
@@ -92,7 +91,7 @@ class TestImport:
 
 class TestLifespan:
 
-    def test_startup_creates_no_accounts(self, pg_engine, fake_loader, iword_rows):
+    def test_startup_creates_no_accounts(self, pg_engine, fake_loader, fake_embedder, iword_rows):
         """Spec 003 AC-5.2: startup creates no user or admin (no seeding), still fills
         the IWords cache from the database, and leaves no connection checked out."""
         before = count_accounts()
@@ -103,14 +102,16 @@ class TestLifespan:
         assert sorted(main.IWORDS_CACHE) == sorted(iword_rows)
         assert pg_engine.pool.checkedout() == 0
 
-    def test_startup_loads_model_once_and_shutdown_stops_worker(self, pg_engine, fake_loader):
-        """Spec 003 AC-6.2: startup loads the model once into app.state and starts the
-        worker with it; shutdown stops the worker."""
+    def test_startup_loads_model_once_and_shutdown_stops_worker(self, pg_engine, fake_loader, fake_embedder):
+        """Spec 003 AC-6.2, spec 005 AC-3.6: startup loads the model once into app.state
+        and starts the worker with it, and puts the embedder in app.state; shutdown
+        stops the worker."""
         seen = {}
 
         def inside():
             seen["model"] = main.app.state.model
             seen["worker_alive"] = main.app.state.worker.is_alive()
+            seen["embedder"] = main.app.state.embedder
 
         run_lifespan(inside)
 
@@ -118,6 +119,7 @@ class TestLifespan:
         assert isinstance(seen["model"], FakeModel)
         assert seen["worker_alive"]
         assert not main.app.state.worker.is_alive()
+        assert seen["embedder"] is fake_embedder
 
 
 @pytest.fixture
@@ -165,3 +167,55 @@ class TestWhisperCacheDir:
         main.load_whisper_model()
 
         assert load_model_calls[0][0] == "tiny"
+
+
+@pytest.fixture
+def sentence_transformer_calls(monkeypatch):
+    """Supports spec 005 AC-3.6: replaces SentenceTransformer inside app.embeddings with a
+    fake that records its arguments (model name and keyword arguments), so the real
+    load_embedding_model() runs without loading or downloading MiniLM."""
+    calls = []
+
+    def fake_sentence_transformer(name, **kwargs):
+        calls.append((name, kwargs))
+        return object()  # no test uses the model, only the recorded call
+
+    # Patched where it is used: app.embeddings did "from sentence_transformers import
+    # SentenceTransformer", so it has its own copy of the name.
+    monkeypatch.setattr(embeddings, "SentenceTransformer", fake_sentence_transformer)
+    return calls
+
+
+class TestEmbeddingsCacheDir:
+
+    def test_load_embedder_uses_env_folder(self, monkeypatch, tmp_path, sentence_transformer_calls):
+        """Spec 005 AC-3.6: with EMBEDDINGS_CACHE_DIR set, load_embedding_model() asks
+        sentence-transformers to keep MiniLM in that folder (cache_folder), so CI and
+        Windows can choose it."""
+        monkeypatch.setenv("EMBEDDINGS_CACHE_DIR", str(tmp_path))
+
+        embeddings.load_embedding_model()
+
+        assert sentence_transformer_calls == [
+            ("sentence-transformers/all-MiniLM-L6-v2", {"device": "cpu", "cache_folder": str(tmp_path)})
+        ]
+
+    def test_load_embedder_default_folder(self, monkeypatch, sentence_transformer_calls):
+        """Spec 005 AC-3.6: without EMBEDDINGS_CACHE_DIR, MiniLM is kept next to Whisper's
+        model, in the folder the Docker image and the compose volume use."""
+        monkeypatch.delenv("EMBEDDINGS_CACHE_DIR", raising=False)
+
+        embeddings.load_embedding_model()
+
+        assert sentence_transformer_calls == [
+            ("sentence-transformers/all-MiniLM-L6-v2",
+             {"device": "cpu", "cache_folder": "/user_home/.cache/embeddings"})
+        ]
+
+    def test_model_is_minilm(self, sentence_transformer_calls):
+        """Spec 005 AC-3.6: the model is all-MiniLM-L6-v2 (384 numbers per vector). The CI
+        cache key (minilm-l6-v2-v1) and the size of the stored vectors assume it; change
+        them before changing this."""
+        embeddings.load_embedding_model()
+
+        assert sentence_transformer_calls[0][0] == "sentence-transformers/all-MiniLM-L6-v2"

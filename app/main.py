@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, HTTPException, Depends, Body
+from fastapi import FastAPI, UploadFile, HTTPException, Depends, Body, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -16,21 +16,29 @@ import psutil
 import asyncio
 from queue import Queue
 from threading import Thread
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.database import get_db, SessionLocal, get_engine
 from app.config import get_secret_key, get_whisper_cache_dir
-from app.models import User, IWord, WordDetectionLog
+from app.models import User, IWord, WordDetectionLog, BatchTranscription, RealTimeSession, time_now
+from app.sessions import (close_expired_sessions, close_if_expired, close_session,
+                          full_transcription, get_owned_session, require_open, store_request,
+                          sweep_forever)
 from app.security import hash_password, verify_password
 import csv
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+from functools import partial
 import threading
+import uuid
 from app.auth import (check_logout, check_refresh_token, create_access_token, create_refresh_token,
                       require_admin, require_user, revoke_family)
+from app.embeddings import Embedder, load_embedding_model
+from app.ingestion import BatchSource, IngestionSource, SessionSource, ingest
+from app.limits import MAX_BROADCAST_BYTES, MAX_UPLOAD_BYTES, check_quota, check_size
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
 LOAD_MODEL = "tiny"
-RTSESSION_EXP = 3600
 WHISPER_VERSION = "v20240930"
 CONNECTED_CLIENTS = 0
 QUERIES_RECEIVED = 0
@@ -44,8 +52,6 @@ IWORDS_CACHE = []
 IWORDS_LOCK = threading.Lock()
 
 server_start_time = datetime.now()
-
-sesiones = {}
 
 transcription_queue = Queue() #cola para manejar todas las peticiones
 
@@ -64,17 +70,51 @@ async def lifespan(app: FastAPI):
         load_iwords(db)
 
     app.state.model = load_whisper_model()
+    app.state.embedder = load_embedding_model()
     app.state.worker = Thread(target=transcription_worker, args=(app.state.model,), daemon=True)
     app.state.worker.start()
+    # The sweeper closes expired real-time sessions (spec 005 AC-2.6). Kept on app.state:
+    # the event loop holds only a weak reference to a task, so an unreferenced task can be
+    # garbage-collected mid-run (Python docs, asyncio.create_task). sweep_once is looked up
+    # here, at startup, so tests can replace it; partial() gives it the embedder (T8).
+    app.state.sweeper = asyncio.create_task(sweep_forever(partial(sweep_once, app.state.embedder)))
     try:
         yield
     finally:
+        # Cancel and wait: the loop stops at its next await. A pass already running in its
+        # thread finishes on its own; its commits are per session, so nothing is half done.
+        app.state.sweeper.cancel()
+        with suppress(asyncio.CancelledError):
+            await app.state.sweeper
         transcription_queue.put(None)   # the worker exits when it reads None
         app.state.worker.join(timeout=WORKER_STOP_TIMEOUT_SECS)
         print("Cierre de API completado.")
 
 
 app = FastAPI(docs_url=None, redoc_url=None, lifespan=lifespan)
+
+
+def sweep_once(embedder: Embedder) -> list[str]:
+    """One sweeper pass (spec 005 AC-2.6, AC-3.2): close the expired sessions, ingest each
+    one, and return their ids. Runs in a worker thread, so it opens its own SessionLocal()
+    (a Session must not be shared between threads). ingest() handles an embedding error
+    itself (status "failed"), so one bad session doesn't stop the others."""
+    with SessionLocal() as db:
+        closed = close_expired_sessions(db, time_now())
+        for session_id in closed:
+            ingest(db, embedder, SessionSource(session_id))
+        return closed
+
+
+def ingest_in_own_session(embedder: Embedder, source: IngestionSource) -> None:
+    """Run ingest() with a new database session (spec 005 plan section 5.3).
+
+    Runs in a worker thread (asyncio.to_thread, or a plain-def endpoint), and a SQLAlchemy
+    Session must not be shared across threads, so it opens its own instead of using the
+    request's. The caller commits the batch or the close first, so this session sees it.
+    """
+    with SessionLocal() as db:   # closed when the "with" ends (spec 003 AC-5.2)
+        ingest(db, embedder, source)
 
 def load_iwords(db:Session):
     global IWORDS_CACHE
@@ -94,11 +134,13 @@ app.mount("/docs",StaticFiles(directory=path_swagger,html=True))
 def get_openapi():
     return app.openapi()
 
-async def create_idRT(data: list):
-    data_token = data.copy()
-    l = len(sesiones)
-    id = str(random.randint(1,1000000000000)) + "#" + data_token["user"]
-    return id
+NON_WAV_DETAIL = "Only .wav files are allowed"   # /upload and /broadcast (spec 004 AC-4.2)
+
+
+def new_session_id(username: str) -> str:
+    """A new real-time session id, "<random>#<username>" (format kept, spec 005 plan
+    section 4.2). A repeated id is caught by the unique constraint on rt_session."""
+    return str(random.randint(1,1000000000000)) + "#" + username
 
 #carpeta donde almacenar el audio RT
 RT_DIR = "./temp_audio_RT"
@@ -109,125 +151,138 @@ TEMP_DIR = "./temp_audio"
 os.makedirs(TEMP_DIR, exist_ok=True)
 
 @app.get("/crearRTsession")
-async def crear_RTsession(user: User = Depends(require_user)):
-
-    id_RT = await create_idRT({"user": user.username})
-    expiracion = datetime.now(timezone.utc) + timedelta(seconds=RTSESSION_EXP) #sumarle a la hora actual el timedelta deseado
-    exp_iso = expiracion.isoformat()
-    if id_RT not in sesiones:
-        sesiones[id_RT] = {
-            "username": user.username,   # the owner; checked by check_session_owner()
-            "cierre_inactividad": exp_iso,
-            "transcription": []
-        }
-        #print(sesiones)
-        return {"session_id": id_RT}
-    else:
-        raise HTTPException(
-            status_code=400, detail="Sesión duplicada"
-        )
-    
-
-def check_session_owner(RTsession_id: str, user: User) -> None:
-    """404 if the real-time session doesn't exist; 403 if it belongs to another user
-    (spec 003 AC-3.5). Compares usernames, not tokens: the endpoint no longer sees the raw
-    token, and a user who logs in again still owns their session."""
-    if RTsession_id not in sesiones:
-        raise HTTPException(
-            status_code=404, detail="No se ha encontrado la sesión"
-        )
-    if sesiones[RTsession_id]["username"] != user.username:
-        raise HTTPException(
-            status_code=403, detail="No autorizado para operar en este canal"
-        )
+def create_rt_session(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Opens a real-time session: one rt_session row (spec 005 AC-2.1). A plain def,
+    because its queries block (FastAPI runs it in a thread)."""
+    session_id = new_session_id(user.username)
+    db.add(RealTimeSession(session_id=session_id, username=user.username, created_at=time_now()))
+    try:
+        db.commit()
+    except IntegrityError:   # the unique constraint on session_id: the id is taken
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Session already exists")
+    return {"session_id": session_id}
 
 
 @app.get("/cerrarRTsession")
-async def cerrar_RTsession(RTsession_id, user: User = Depends(require_user)):
+def close_rt_session(RTsession_id, request: Request, user: User = Depends(require_user),
+                     db: Session = Depends(get_db)):
+    """Closes the user's open session, ingests it, and returns its text in received order
+    (spec 005 AC-2.3, AC-3.2); a closed session gets 409 (plan section 4.2), and so does an
+    expired one, which is closed first at its deadline and ingested (AC-2.7). The row lock
+    makes a close and a /broadcast of the same session wait for each other.
 
-    check_session_owner(RTsession_id, user)
+    A plain def: FastAPI runs it in a worker thread, so the blocking queries and MiniLM
+    don't block the event loop, and the ingestion is called directly (no to_thread)."""
+    now = time_now()
+    session = get_owned_session(db, RTsession_id, user, lock=True)
+    if close_if_expired(db, session, now):   # AC-2.7
+        db.commit()   # keep the close: the 409 below makes get_db roll back the rest
+        ingest_in_own_session(request.app.state.embedder, SessionSource(RTsession_id))
+    require_open(session)
+    close_session(db, session, now)
+    text = full_transcription(db, RTsession_id)
+    db.commit()   # also releases the lock
+    # After the commit, so the ingestion's own session sees the close. An embedding error
+    # marks the session "failed" and the user still gets the text (AC-3.5).
+    ingest_in_own_session(request.app.state.embedder, SessionSource(RTsession_id))
+    return {"session_id": RTsession_id, "full_transcription": text}
 
-    full_transcription = ""
-    for segment in sesiones[RTsession_id]["transcription"]:
-        for seg in segment:
-            full_transcription = full_transcription + seg["text"] #lo que devuelve whisper cuando transcribe está divido en segmentos con texto , voy iterando por esos segmentos para conseguir toda lo transcrito
-    del sesiones[RTsession_id]
-    return{ "session_id": RTsession_id, "full_transcription": full_transcription}
 
+@app.put("/broadcast", description=(
+    "Transcribe one chunk of an open real-time session and store it. "
+    "Only .wav files (400). At most 2 MB per request (413; 1 MB = 10^6 bytes). "
+    "At most 60 minutes of audio per user and UTC day, batch and real-time together (429). "
+    "A closed or expired session answers 409."))
+async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetection: bool,
+                           request: Request, user: User = Depends(require_user),
+                           db: Session = Depends(get_db)):
+    """Transcribes one chunk of an open session and stores it before answering (spec 005
+    AC-2.2). Plan section 4.2: lock the session and check it is open, release the lock
+    while Whisper runs (seconds), then lock and check again before storing, in case the
+    session was closed meanwhile. The queries are short; this stays async because of the
+    awaits."""
+    received_at = time_now()
 
-@app.put("/broadcast")
-async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
-
-    check_session_owner(RTsession_id, user)
+    # An HTTPException below ends the request; get_db then closes the session, which rolls
+    # back and releases the lock.
+    session = get_owned_session(db, RTsession_id, user, lock=True)
 
     if not uploaded_file.filename.lower().endswith(".wav"):
-        raise HTTPException(status_code=400, detail="Solo se permiten archivos .wav")
+        raise HTTPException(status_code=400, detail=NON_WAV_DETAIL)
+    check_size(uploaded_file, MAX_BROADCAST_BYTES)   # 413 before reading (AC-4.1)
 
-    exp_iso = sesiones[RTsession_id]["cierre_inactividad"]
-    exp = datetime.fromisoformat(exp_iso)
-    #primer caso, se recibe una transmisión antes de que se cierre por inactividad => reseteo de la hora hasta cierre
-    if datetime.now(timezone.utc) < exp:
-        expiracion = datetime.now(timezone.utc) + timedelta(RTSESSION_EXP) 
-        exp_iso = expiracion.isoformat()    
-        sesiones[RTsession_id]["cierre_inactividad"] = exp_iso
-        print(f"nueva hora de cierre: {sesiones[RTsession_id]}")
-    #segundo caso, se recibe una transmisión cuando la sesión ha estado inactiva por 1h => devolvemos mensaje de que ha cerrado y llamamos a cerrarRTsession
-    if datetime.now(timezone.utc) > exp:
-        cerrada = await cerrar_RTsession(RTsession_id, user)   # a direct call: pass user, Depends doesn't run
-        return {"Detail": "Sesión cerrada por inactividad", "Session_contents": cerrada}
-    #chunk pequeño en teoria
+    if close_if_expired(db, session, received_at):   # AC-2.7: close it, ingest it, then 409
+        db.commit()   # keep the close: the 409 below makes get_db roll back the rest
+        await asyncio.to_thread(ingest_in_own_session, request.app.state.embedder,
+                                SessionSource(RTsession_id))
+    require_open(session)
+    db.commit()   # releases the lock: no lock is held while Whisper runs
+
     chunk = await uploaded_file.read()
     wav_io = io.BytesIO(chunk)
     try:
         original_audio = AudioSegment.from_file(wav_io, format="wav")
+        audio_duration = len(original_audio)   # ms (pydub)
         pcm_audio = original_audio.set_channels(1).set_frame_rate(16000).set_sample_width(2)
 
-        # Convertir a BytesIO para mantenerlo en memoria
+        # Export to an in-memory buffer (BytesIO), not to a file yet
         wav_buffer = io.BytesIO()
         pcm_audio.export(wav_buffer, format="wav")
         wav_buffer.seek(0)
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error procesando el audio: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error processing the audio: {str(e)}")
 
-    audio = await save_temp_audio(wav_buffer.getvalue(),RT_DIR)
+    # 429 before Whisper: a user over the quota costs no transcription (AC-4.2)
+    check_quota(db, user.username, audio_duration, received_at)
+
+    temp_name = await save_temp_audio(wav_buffer.getvalue(),RT_DIR)
     # Before the try: if transcription fails, finally still knows which file to delete
     # and the original error is not hidden by an UnboundLocalError (spec 004 AC-4.6).
-    path_archivo = os.path.join(RT_DIR,audio)
+    temp_path = os.path.join(RT_DIR,temp_name)
     try:
-        out = await generar_transcripcion(audio,RT_DIR)
-        sesiones[RTsession_id]["transcription"].append(out)
+        out = await generar_transcripcion(temp_name,RT_DIR)
     finally:
-        os.remove(path_archivo)
+        os.remove(temp_path)
 
-    palabras_detectadas = []
+    # Lock again: if the session was closed while Whisper ran (by its owner or by the
+    # sweeper), store nothing (409). No expiry check here: the request arrived before the
+    # deadline, and storing it moves the deadline forward.
+    session = get_owned_session(db, RTsession_id, user, lock=True)
+    require_open(session)
+    store_request(db, RTsession_id, received_at=received_at,
+                  audio_duration_ms=audio_duration, segments=to_stored_segments(out))
+    db.commit()   # stored before answering (AC-2.2); releases the lock
+
+    detected_words = []
 
     if(iWordDetection):
         with IWORDS_LOCK:
-                palabras_cache = IWORDS_CACHE
+                cached_words = IWORDS_CACHE
 
         for segment in out:
-            for palabra in palabras_cache:
-                if palabra in segment["text"].lower():
-                    if palabra not in palabras_detectadas:
-                        palabras_detectadas.append(palabra)
+            for word in cached_words:
+                if word in segment["text"].lower():
+                    if word not in detected_words:
+                        detected_words.append(word)
 
-                    palabra_db = db.query(IWord).filter_by(word=palabra).first()
-                    if palabra_db:   # user: the request's user, loaded by require_user
-                        # registrar log
+                    word_row = db.query(IWord).filter_by(word=word).first()
+                    if word_row:   # user: the request's user, loaded by require_user
+                        # log the detection
                         log = WordDetectionLog(
-                            word=palabra_db.word,
+                            word=word_row.word,
                             detectedAt=datetime.now(),
                             detectedBy=user.username,
                             transcriptionType="broadcast:" + RTsession_id
                         )
                         db.add(log)
-                        palabra_db.lastDetectedAt = datetime.now()
-                        palabra_db.lastDetectedBy = user.username
-                        palabra_db.transcriptionType = "broadcast:" + RTsession_id
+                        word_row.lastDetectedAt = datetime.now()
+                        word_row.lastDetectedBy = user.username
+                        word_row.transcriptionType = "broadcast:" + RTsession_id
 
         db.commit()   # one commit for the whole loop; get_db closes the session
-        return {"session": RTsession_id,"transcripcion": out, "aviso_terminos_detectados": palabras_detectadas}
+        return {"session": RTsession_id,"transcripcion": out, "aviso_terminos_detectados": detected_words}
 
 
     return {"session": RTsession_id,"transcripcion": out}
@@ -243,11 +298,17 @@ async def save_temp_audio(audio_bytes,DIR):
     return audio
 
 
-@app.put("/upload")
-async def upload_archivo(uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
+@app.put("/upload", description=(
+    "Transcribe one recording, store it and ingest it for search. "
+    "Only .wav files (400). At most 30 MB per request (413; 1 MB = 10^6 bytes). "
+    "At most 60 minutes of audio per user and UTC day, batch and real-time together (429)."))
+async def upload_file(request: Request, uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
+
+    received_at = datetime.now(timezone.utc)
 
     if not uploaded_file.filename.lower().endswith(".wav"):
-        raise HTTPException(status_code=400, detail="Solo se permiten archivos .wav")
+        raise HTTPException(status_code=400, detail=NON_WAV_DETAIL)
+    check_size(uploaded_file, MAX_UPLOAD_BYTES)   # 413 before reading (AC-4.1)
 
     startTranscription = datetime.now()
 
@@ -258,18 +319,19 @@ async def upload_archivo(uploaded_file: UploadFile, iWordDetection: bool, user: 
     FILE_TRANSCRIPTIONS += 1
 
     audioFile = await uploaded_file.read()
-    wav_io = io.BytesIO(audioFile) #convertir a un buffer en memoria
+    wav_io = io.BytesIO(audioFile) # buffer the bytes from the file
     try:
         original_audio = AudioSegment.from_file(wav_io, format="wav")
+        audio_duration = len(original_audio)
         pcm_audio = original_audio.set_channels(1).set_frame_rate(16000).set_sample_width(2)
 
-        # Convertir a BytesIO para mantenerlo en memoria
+        # Export to an in-memory buffer (BytesIO), not to a file yet
         wav_buffer = io.BytesIO()
         pcm_audio.export(wav_buffer, format="wav")
-        wav_buffer.seek(0) #mueve el puntero al inicio para leer el archivo 
+        wav_buffer.seek(0) # move to the start, so the buffer is read from the beginning
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error procesando el audio: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error processing the audio: {str(e)}")
 
     params = {
         "channels": pcm_audio.channels,
@@ -278,49 +340,103 @@ async def upload_archivo(uploaded_file: UploadFile, iWordDetection: bool, user: 
         "frame_count": len(pcm_audio.get_array_of_samples())
     }
 
-    nombre = await save_temp_audio(wav_buffer.getvalue(),TEMP_DIR)
+    # 429 before Whisper: a user over the quota costs no transcription (AC-4.2)
+    check_quota(db, user.username, audio_duration, received_at)
+
+    temp_name = await save_temp_audio(wav_buffer.getvalue(),TEMP_DIR)
     # Before the try, as in /broadcast (spec 004 AC-4.6).
-    path_archivo = os.path.join(TEMP_DIR,nombre)
+    temp_path = os.path.join(TEMP_DIR,temp_name)
     try:
-        out = await generar_transcripcion(nombre,TEMP_DIR) #Temp dir, archivos se eliminan despues de transcribir
+        out = await generar_transcripcion(temp_name,TEMP_DIR) # the temp file is deleted below
     finally:
-        os.remove(path_archivo)
+        os.remove(temp_path)
 
     endTranscription = datetime.now()
     spentTranscripting = endTranscription - startTranscription
-    palabras_detectadas = []
+
+    b_transcription = to_stored_segments(out)
+    batch_id = store_batch_transcription(db,received_at=received_at,username=user.username,audio_duration_ms=audio_duration,segments=b_transcription)
+    # In a thread, so the event loop keeps serving other requests while the model runs
+    await asyncio.to_thread(ingest_in_own_session, request.app.state.embedder,
+                            BatchSource(batch_id))
 
     global TIME_SPENT_TRANSCRIPTING
     TIME_SPENT_TRANSCRIPTING = TIME_SPENT_TRANSCRIPTING + spentTranscripting
 
     if(iWordDetection):
-        with IWORDS_LOCK:
-                palabras_cache = IWORDS_CACHE
+        detected_words = iword_detection(db,out,user)
+        return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "batch_id": batch_id, "transcription": out, "aviso_terminos_detectados": detected_words}
 
-        for segment in out:
-            for palabra in palabras_cache:
-                if palabra in segment["text"].lower():
-                    if palabra not in palabras_detectadas:
-                        palabras_detectadas.append(palabra)
-
-                    palabra_db = db.query(IWord).filter_by(word=palabra).first()
-                    if palabra_db:   # user: the request's user, loaded by require_user
-                        # registrar log
-                        log = WordDetectionLog(
-                            word=palabra_db.word,
-                            detectedAt=datetime.now(),
-                            detectedBy=user.username
-                        )
-                        db.add(log)
-                        palabra_db.lastDetectedAt = datetime.now()
-                        palabra_db.lastDetectedBy = user.username
-
-        db.commit()   # one commit for the whole loop; get_db closes the session
-        return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "transcription": out, "aviso_terminos_detectados": palabras_detectadas}
-
-    return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "transcription": out}
+    return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "batch_id": batch_id, "transcription": out}
 
 
+def to_stored_segments(out: list[dict]) -> list[dict]:
+    """Return the segments as they are stored: start and end as numbers (spec 005 AC-1.1).
+
+    The response keeps Whisper's strings ("2.40"); the database stores floats, so later
+    specs can compare and sort times as numbers. Builds a new list: `out` is unchanged.
+    """
+    return [
+        {"start": float(segment["start"]), "end": float(segment["end"]), "text": segment["text"]}
+        for segment in out
+    ]
+
+
+
+def store_batch_transcription(db:Session, *, received_at: datetime, username: str, audio_duration_ms: int, segments: list[dict]) -> str:
+    """Store one batch transcription and return its new batch_id (spec 005 AC-1.1).
+
+    Called only after Whisper succeeded, so a failed transcription stores nothing (AC-1.2).
+    The batch_id is a random UUID4. `segments` must already be in stored form (see
+    to_stored_segments). The new row starts as ingestion_status "pending" with 0 attempts
+    (model defaults). Commits, so the batch is saved even if a later step fails.
+    """
+    b_id = str(uuid.uuid4())
+    batch = BatchTranscription(
+        batch_id=b_id,
+        received_at=received_at,
+        username=username,
+        audio_duration_ms=audio_duration_ms,
+        segments=segments
+    )
+
+    db.add(batch)
+    db.commit()
+
+    return b_id
+
+def iword_detection(db:Session, out:list[dict], user:User) -> list[str]:
+    """Return the important words found in the segments' texts and log each detection.
+
+    Matches the cached IWords (lowercase) inside each segment's text. For each match that
+    still exists in the database, adds a WordDetectionLog row and updates the word's
+    lastDetectedAt and lastDetectedBy with the requesting user. Each word appears once in
+    the returned list, in the order it was first found.
+    """
+    detected_words = []
+    with IWORDS_LOCK:
+        cached_words = IWORDS_CACHE
+
+    for segment in out:
+        for word in cached_words:
+            if word in segment["text"].lower():
+                if word not in detected_words:
+                    detected_words.append(word)
+
+                word_row = db.query(IWord).filter_by(word=word).first()
+                if word_row:   # user: the request's user, loaded by require_user
+                    # log the detection
+                    log = WordDetectionLog(
+                        word=word_row.word,
+                        detectedAt=datetime.now(),
+                        detectedBy=user.username
+                    )
+                    db.add(log)
+                    word_row.lastDetectedAt = datetime.now()
+                    word_row.lastDetectedBy = user.username
+
+    db.commit()   # one commit for the whole loop; get_db closes the session
+    return detected_words
     
 def transcription_worker(model):
     while True:
@@ -571,9 +687,9 @@ async def addIWords(uploaded_file: UploadFile, admin: User = Depends(require_adm
     load_iwords(db)
 
     if added == []:
-        return {"add": "csv_file", "status": "failed", "detail": "all words already in database"}
+        return {"add": uploaded_file.filename, "status": "failed", "detail": "all words already in database"}
     else:
-        return{"add": "csv_file", "status": "success","added words": added}
+        return{"add": uploaded_file.filename, "status": "success","added words": added}
 
 @app.post("/deleteIWordsCsv")
 async def deleteIWords(deleteAll: int,uploaded_file: UploadFile, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
@@ -612,9 +728,9 @@ async def deleteIWords(deleteAll: int,uploaded_file: UploadFile, admin: User = D
 
         load_iwords(db)
         if deleted == []:
-            return {"delete": "csv_file", "status": "failed", "detail": "all words already deleted or not added yet."}
+            return {"delete": uploaded_file.filename, "status": "failed", "detail": "all words already deleted or not added yet."}
         else:
-            return{"delete": "csv_file", "status": "success","deleted words": deleted}
+            return{"delete": uploaded_file.filename, "status": "success","deleted words": deleted}
 
 
 

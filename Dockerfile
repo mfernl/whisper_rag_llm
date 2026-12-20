@@ -39,7 +39,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 USER appuser
 
-RUN mkdir -p /user_home/.cache/whisper
+RUN mkdir -p /user_home/.cache/whisper /user_home/.cache/embeddings
 
 COPY . .
 
