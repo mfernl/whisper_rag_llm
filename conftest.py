@@ -163,6 +163,16 @@ def user(db_session):
      return user1
 
 @pytest.fixture
+def other_user(db_session):
+    """Supports spec 003 AC-3.5 and spec 005 AC-2.4: a second user, "zapdos", to try
+    someone else's session. In conftest.py because test_auth.py and test_sessions.py
+    both use it."""
+    zapdos = User(username="zapdos", password=hash_password("54321"))
+    db_session.add(zapdos)
+    db_session.commit()
+    return zapdos
+
+@pytest.fixture
 def user_headers(user):
     """Supports spec 004 R4 and spec 005 R2: the Authorization header of the `user` fixture
     (articuno). The token is signed directly, not obtained through /login, so this fixture

@@ -6,14 +6,14 @@ from unittest.mock import patch
 
 import pytest
 from app.auth import create_access_token
-from app.models import BatchTranscription, IWord, TranscriptionEmbeddings
+from app.models import BatchTranscription, IWord
 from jiwer import (
     wer, Compose, ToLowerCase, RemovePunctuation, RemoveMultipleSpaces, Strip,
     ReduceToListOfListOfWords,
 )
 import app.main as main
 from conftest import REPO_ROOT
-from tests.helpers import bearer
+from tests.helpers import bearer, chunk_rows, close_rt_session, create_rt_session
 import csv
 
 VANILLA_WAV = REPO_ROOT / "test_audio" / "vanilla.wav"
@@ -83,18 +83,6 @@ def csv_words(path):
     cell of every row, stripped and lowercased, without repeats."""
     with open(path, newline="", encoding="utf-8") as file:
         return {cell.strip().lower() for row in csv.reader(file) for cell in row}
-
-
-def create_session(client, headers):
-    """Supports spec 004 AC-4.2, AC-4.3: opens a real-time session and returns its id."""
-    response = client.get("/crearRTsession", headers=headers)
-    assert response.status_code == 200
-    return response.json()["session_id"]
-
-
-def close_session(client, headers, session_id):
-    """Supports spec 004 AC-4.3: closes a real-time session; returns the response."""
-    return client.get("/cerrarRTsession", headers=headers, params={"RTsession_id": session_id})
 
 
 @pytest.fixture
@@ -183,7 +171,7 @@ def test_broadcast_rejects_non_wav(transcribing_client, user_headers, no_transcr
     """Spec 004 AC-4.2: /broadcast rejects vanilla.mp3 with 400 and transcribes nothing.
     The session must exist first, or the session check answers 404 before the extension
     check runs."""
-    session_id = create_session(transcribing_client, user_headers)
+    session_id = create_rt_session(transcribing_client, user_headers)
 
     response = send_wav(transcribing_client, "/broadcast", VANILLA_MP3, user_headers,
                         RTsession_id=session_id)
@@ -199,7 +187,7 @@ def test_realtime_session_flow(transcribing_client, user_headers):
     sends the chunks in the same order (full_transcription follows that order)."""
     chunks = sorted(CHUNKS_DIR.glob("*.wav"))
     assert chunks, f"no chunks in {CHUNKS_DIR}"   # otherwise the loop below checks nothing
-    session_id = create_session(transcribing_client, user_headers)
+    session_id = create_rt_session(transcribing_client, user_headers)
 
     for chunk in chunks:
         response = send_wav(transcribing_client, "/broadcast", chunk, user_headers,
@@ -207,7 +195,7 @@ def test_realtime_session_flow(transcribing_client, user_headers):
         assert response.status_code == 200, (chunk.name, response.text)
         assert response.json()["session"] == session_id
 
-    response = close_session(transcribing_client, user_headers, session_id)
+    response = close_rt_session(transcribing_client, user_headers, session_id)
     assert response.status_code == 200
     body = response.json()
     assert body["session_id"] == session_id
@@ -218,8 +206,8 @@ def test_broadcast_after_close_rejected(transcribing_client, user_headers, no_tr
     """Spec 004 AC-4.3, changed by spec 005 AC-2.5: a chunk sent after the session is
     closed gets 409 Conflict (the closed session is still in the database, so it is no
     longer a 404). The check runs before the audio is read: nothing is transcribed."""
-    session_id = create_session(transcribing_client, user_headers)
-    assert close_session(transcribing_client, user_headers, session_id).status_code == 200
+    session_id = create_rt_session(transcribing_client, user_headers)
+    assert close_rt_session(transcribing_client, user_headers, session_id).status_code == 200
 
     response = send_wav(transcribing_client, "/broadcast", VANILLA_WAV, user_headers,
                         RTsession_id=session_id)
@@ -246,7 +234,7 @@ def test_broadcast_deletes_temp_file_when_transcription_fails(
     """Spec 004 AC-4.6: the same for /broadcast: temp file deleted, original error
     raised."""
     monkeypatch.setattr(main, "RT_DIR", str(tmp_path))
-    session_id = create_session(transcribing_client, user_headers)
+    session_id = create_rt_session(transcribing_client, user_headers)
 
     with pytest.raises(RuntimeError, match="transcription failed"):
         send_wav(transcribing_client, "/broadcast", VANILLA_WAV, user_headers,
@@ -379,12 +367,12 @@ def run_concurrently(tasks):
 def realtime_session(client, headers):
     """Supports spec 004 AC-6.2: one real-time session: create it, send every chunk in
     audio_chopeado/ to /broadcast in order, close it. Returns the /broadcast responses."""
-    session_id = create_session(client, headers)
+    session_id = create_rt_session(client, headers)
     responses = [
         send_wav(client, "/broadcast", chunk, headers, RTsession_id=session_id)
         for chunk in sorted(CHUNKS_DIR.glob("*.wav"))
     ]
-    assert close_session(client, headers, session_id).status_code == 200
+    assert close_rt_session(client, headers, session_id).status_code == 200
     return responses
 
 
@@ -625,12 +613,6 @@ def test_to_stored_segments_converts_times():
     assert out == FAKE_SEGMENTS   # the input is not changed
     assert main.to_stored_segments([]) == []
 
-
-
-def chunk_rows(db_session, batch_id):
-    """Supports spec 005 T5: the trcpt_embedding rows of one batch, ordered by start."""
-    return (db_session.query(TranscriptionEmbeddings).filter_by(batch_id=batch_id)
-            .order_by(TranscriptionEmbeddings.start_time).all())
 
 
 def test_upload_ingests_the_batch(ingesting_client, db_session, user, user_headers,

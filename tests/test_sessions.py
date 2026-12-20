@@ -16,11 +16,10 @@ from sqlalchemy import update
 
 import app.main as main
 from app.auth import create_access_token
-from app.models import RealTimeSession, RealTimeTranscription, User, time_now
-from app.security import hash_password
+from app.models import RealTimeSession, RealTimeTranscription, time_now
 from app.sessions import (RTSESSION_EXP, close_expired_sessions, close_session,
                           session_deadline, sweep_forever)
-from tests.helpers import bearer, silent_wav
+from tests.helpers import bearer, close_rt_session, create_rt_session, silent_wav
 
 
 @pytest.fixture
@@ -41,22 +40,10 @@ def fake_transcription(monkeypatch):
     return calls
 
 
-def create(client, user_headers):
-    """Supports spec 005 R2: opens a session and returns its id."""
-    response = client.get("/crearRTsession", headers=user_headers)
-    assert response.status_code == 200, response.text
-    return response.json()["session_id"]
-
-
 def broadcast(client, user_headers, session_id, ms=100):
     """Supports spec 005 R2: sends one chunk of `ms` ms of silence to the session."""
     return client.put("/broadcast", headers=user_headers, files=silent_wav(ms),
                       params={"RTsession_id": session_id, "iWordDetection": False})
-
-
-def close(client, user_headers, session_id):
-    """Supports spec 005 R2: closes the session; returns the response."""
-    return client.get("/cerrarRTsession", headers=user_headers, params={"RTsession_id": session_id})
 
 
 def stored_requests(db_session, session_id):
@@ -70,7 +57,7 @@ def test_create_stores_session(api_client, db_session, user, user_headers):
     the user's username and the creation date-time in UTC; the session starts open and
     with its ingestion pending."""
     before = datetime.now(timezone.utc)
-    session_id = create(api_client, user_headers)
+    session_id = create_rt_session(api_client, user_headers)
     after = datetime.now(timezone.utc)
 
     row = db_session.query(RealTimeSession).filter_by(session_id=session_id).one()
@@ -84,7 +71,7 @@ def test_broadcast_stores_one_row_per_request(api_client, db_session, user_heade
     """Spec 005 AC-2.2: each /broadcast stores one realtime_transcription row linked to
     the session, with the received date-time (UTC), the audio duration in ms and the
     segments with numeric times, before answering."""
-    session_id = create(api_client, user_headers)
+    session_id = create_rt_session(api_client, user_headers)
     before = datetime.now(timezone.utc)
 
     assert broadcast(api_client, user_headers, session_id, ms=100).status_code == 200
@@ -103,11 +90,11 @@ def test_close_returns_texts_in_order_and_sets_closed_at(api_client, db_session,
                                                          fake_transcription):
     """Spec 005 AC-2.3: /cerrarRTsession records the close date-time and returns the
     text built from the stored rows, in received order."""
-    session_id = create(api_client, user_headers)
+    session_id = create_rt_session(api_client, user_headers)
     for _ in range(3):
         assert broadcast(api_client, user_headers, session_id).status_code == 200
 
-    response = close(api_client, user_headers, session_id)
+    response = close_rt_session(api_client, user_headers, session_id)
 
     assert response.status_code == 200
     assert response.json() == {"session_id": session_id, "full_transcription": "uno dos tres"}
@@ -115,25 +102,24 @@ def test_close_returns_texts_in_order_and_sets_closed_at(api_client, db_session,
     assert row.closed_at is not None
 
 
-def test_owner_and_404_read_from_database(api_client, db_session, user, user_headers):
+def test_owner_and_404_read_from_database(api_client, db_session, user, user_headers, other_user):
     """Spec 005 AC-2.4: the owner check reads rt_session, not memory. A row inserted
     straight into the database (never seen by the API) can be closed by its owner and
     gets 403 for another user; an unknown id gets 404."""
-    db_session.add(User(username="zapdos", password=hash_password("54321")))
     db_session.add(RealTimeSession(session_id="7#articuno", username=user.username))
     db_session.commit()
-    zapdos = bearer(create_access_token("zapdos"))
+    zapdos = bearer(create_access_token(other_user.username))
 
-    assert close(api_client, zapdos, "7#articuno").status_code == 403
-    assert close(api_client, user_headers, "0#nobody").status_code == 404
-    assert close(api_client, user_headers, "7#articuno").status_code == 200
+    assert close_rt_session(api_client, zapdos, "7#articuno").status_code == 403
+    assert close_rt_session(api_client, user_headers, "0#nobody").status_code == 404
+    assert close_rt_session(api_client, user_headers, "7#articuno").status_code == 200
 
 
 def test_broadcast_on_closed_session_rejected(api_client, db_session, user_headers, fake_transcription):
     """Spec 005 AC-2.5: /broadcast on a closed session answers 409 and stores nothing;
     the check runs before Whisper, so nothing is transcribed either."""
-    session_id = create(api_client, user_headers)
-    assert close(api_client, user_headers, session_id).status_code == 200
+    session_id = create_rt_session(api_client, user_headers)
+    assert close_rt_session(api_client, user_headers, session_id).status_code == 200
 
     response = broadcast(api_client, user_headers, session_id)
 
@@ -146,11 +132,11 @@ def test_broadcast_on_closed_session_rejected(api_client, db_session, user_heade
 def test_close_twice_rejected(api_client, db_session, user_headers):
     """Spec 005 plan section 4.2: closing a closed session answers 409 (same rule as
     /broadcast) and keeps the first close time."""
-    session_id = create(api_client, user_headers)
-    assert close(api_client, user_headers, session_id).status_code == 200
+    session_id = create_rt_session(api_client, user_headers)
+    assert close_rt_session(api_client, user_headers, session_id).status_code == 200
     first = db_session.query(RealTimeSession).filter_by(session_id=session_id).one().closed_at
 
-    response = close(api_client, user_headers, session_id)
+    response = close_rt_session(api_client, user_headers, session_id)
 
     assert response.status_code == 409
     db_session.expire_all()
@@ -162,7 +148,7 @@ def test_closed_during_transcription_stores_nothing(api_client, db_session, user
     (by the owner or by T7's sweeper), the second check finds it closed: 409, nothing
     stored. The fake transcription closes the session itself, through the request's
     database session (the test's db_session)."""
-    session_id = create(api_client, user_headers)
+    session_id = create_rt_session(api_client, user_headers)
 
     async def closes_meanwhile(nombre, input_dir):
         db_session.execute(update(RealTimeSession)
@@ -209,12 +195,12 @@ def test_session_survives_restart(restartable_app, db_session, user_headers, fak
     it, are still usable after it: /broadcast stores, /cerrarRTsession returns both
     texts."""
     with TestClient(restartable_app) as before_restart:
-        session_id = create(before_restart, user_headers)
+        session_id = create_rt_session(before_restart, user_headers)
         assert broadcast(before_restart, user_headers, session_id).status_code == 200
 
     with TestClient(restartable_app) as after_restart:
         assert broadcast(after_restart, user_headers, session_id).status_code == 200
-        response = close(after_restart, user_headers, session_id)
+        response = close_rt_session(after_restart, user_headers, session_id)
 
     assert response.status_code == 200
     assert response.json()["full_transcription"] == "uno dos"
@@ -316,7 +302,7 @@ def test_close_of_expired_session_rejected(api_client, db_session, user, user_he
     add_session(db_session, user.username, "late#articuno", created_at=created)
     add_request(db_session, "late#articuno", created + EXP / 2)
 
-    response = close(api_client, user_headers, "late#articuno")
+    response = close_rt_session(api_client, user_headers, "late#articuno")
 
     assert response.status_code == 409
     db_session.expire_all()

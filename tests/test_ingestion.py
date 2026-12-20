@@ -13,6 +13,7 @@ import pytest
 from app.ingestion import (Chunk, TimedSegment, batch_to_segments, build_chunks,
                            ingest_batch)
 from app.models import BatchTranscription, TranscriptionEmbeddings
+from tests.helpers import chunk_rows
 
 # Don Quijote, chapter 1, as eight-second segments. Times in ms.
 S1 = TimedSegment(4_000, 12_000, "En un lugar de la mancha, de cuyo nombre no quiero acordarme")
@@ -188,16 +189,6 @@ def stored_batch(db_session, user):
     db_session.add(batch)
     db_session.commit()
     return batch
-
-
-def chunk_rows(db_session, batch_id):
-    """Supports spec 005 T5: the trcpt_embedding rows of one batch, in time order, read
-    again from the database (expire_all drops the session's cached copies)."""
-    db_session.expire_all()
-    return (db_session.query(TranscriptionEmbeddings)
-            .filter_by(batch_id=batch_id)
-            .order_by(TranscriptionEmbeddings.start_time)
-            .all())
 
 
 def ingest(db_session, embedder, batch):
