@@ -168,7 +168,7 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 ## 6. Known gaps
 - **G1.** Ingestion inside the request makes `/upload` and `/cerrarRTsession` slower (MiniLM on CPU). No worker is planned (spec 009 was cut on 2026-12-20).
 - **G2.** No vector index on `trcpt_embedding.embedding`. With few rows an exact scan is fine; an index (HNSW) can come in spec 006 if search is slow ([pgvector: indexing](https://github.com/pgvector/pgvector#indexing)).
-- **G3.** `/upload` and `/broadcast` read the whole file into memory before any check; enforcing the size limit before reading needs care (plan).
+- **G3.** The size limit (AC-4.1) is checked before the endpoint reads the file, but the bytes are already received and spooled to disk by Starlette (at most 1 MB in memory) before the check (rewritten in T10, plan section 3.1). Rejecting them while they stream in would need a middleware that counts the body; on Cloud Run, the platform limits the request size first.
 - **G4.** Chunk size and overlap (Q5) and the limits (Q2) are first guesses, to be tuned with RAGAS (spec 008) and real use.
 - **G5.** No automatic retry (decided 2026-12-20, to finish the project by mid-January 2027): a source whose ingestion failed, or that stayed `pending` because the process died, keeps its transcription but has no chunks until it is ingested again by hand. The design is ready in `plan.md` section 5.3 and `tasks.md` T9 (`ingestion_attempts` already exists, and ingestion is idempotent).
 

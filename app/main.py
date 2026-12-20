@@ -34,6 +34,7 @@ from app.auth import (check_logout, check_refresh_token, create_access_token, cr
                       require_admin, require_user, revoke_family)
 from app.embeddings import Embedder, load_embedding_model
 from app.ingestion import BatchSource, IngestionSource, SessionSource, ingest
+from app.limits import MAX_BROADCAST_BYTES, MAX_UPLOAD_BYTES, check_size
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
@@ -188,7 +189,10 @@ def close_rt_session(RTsession_id, request: Request, user: User = Depends(requir
     return {"session_id": RTsession_id, "full_transcription": text}
 
 
-@app.put("/broadcast")
+@app.put("/broadcast", description=(
+    "Transcribe one chunk of an open real-time session and store it. "
+    "Only .wav files (400). At most 2 MB per request (413; 1 MB = 10^6 bytes). "
+    "A closed or expired session answers 409."))
 async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetection: bool,
                            request: Request, user: User = Depends(require_user),
                            db: Session = Depends(get_db)):
@@ -205,6 +209,7 @@ async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetecti
 
     if not uploaded_file.filename.lower().endswith(".wav"):
         raise HTTPException(status_code=400, detail=NON_WAV_DETAIL)
+    check_size(uploaded_file, MAX_BROADCAST_BYTES)   # 413 before reading (AC-4.1)
 
     if close_if_expired(db, session, received_at):   # AC-2.7: close it, ingest it, then 409
         db.commit()   # keep the close: the 409 below makes get_db roll back the rest
@@ -289,13 +294,16 @@ async def save_temp_audio(audio_bytes,DIR):
     return audio
 
 
-@app.put("/upload")
+@app.put("/upload", description=(
+    "Transcribe one recording, store it and ingest it for search. "
+    "Only .wav files (400). At most 25 MB per request (413; 1 MB = 10^6 bytes)."))
 async def upload_file(request: Request, uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
 
     received_at = datetime.now(timezone.utc)
 
     if not uploaded_file.filename.lower().endswith(".wav"):
         raise HTTPException(status_code=400, detail=NON_WAV_DETAIL)
+    check_size(uploaded_file, MAX_UPLOAD_BYTES)   # 413 before reading (AC-4.1)
 
     startTranscription = datetime.now()
 

@@ -21,6 +21,9 @@ VANILLA_MP3 = REPO_ROOT / "test_audio" / "vanilla.mp3"
 # Tracked in git, so CI has them (temp_audio_RT/ is git-ignored and is the app's own
 # scratch folder: /broadcast writes and deletes files there).
 CHUNKS_DIR = REPO_ROOT / "audio_chopeado"
+# One real chunk (524 KB) for /broadcast tests: a whole recording like vanilla.wav is over
+# the 2 MB limit of one chunk (spec 005 AC-4.1) and would get 413.
+CHUNK_WAV = CHUNKS_DIR / "373chop.wav"
 NON_WAV_DETAIL = {"detail": "Only .wav files are allowed"}
 
 ADD_IWORDS_CSV = REPO_ROOT / "assets" / "add.csv"
@@ -217,7 +220,7 @@ def test_broadcast_after_close_rejected(transcribing_client, user_headers, no_tr
     session_id = create_rt_session(transcribing_client, user_headers)
     assert close_rt_session(transcribing_client, user_headers, session_id).status_code == 200
 
-    response = send_wav(transcribing_client, "/broadcast", VANILLA_WAV, user_headers,
+    response = send_wav(transcribing_client, "/broadcast", CHUNK_WAV, user_headers,
                         RTsession_id=session_id)
 
     assert response.status_code == 409
@@ -245,7 +248,7 @@ def test_broadcast_deletes_temp_file_when_transcription_fails(
     session_id = create_rt_session(transcribing_client, user_headers)
 
     with pytest.raises(RuntimeError, match="transcription failed"):
-        send_wav(transcribing_client, "/broadcast", VANILLA_WAV, user_headers,
+        send_wav(transcribing_client, "/broadcast", CHUNK_WAV, user_headers,
                  RTsession_id=session_id)
 
     assert list(tmp_path.iterdir()) == []

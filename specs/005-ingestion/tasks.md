@@ -149,6 +149,11 @@
   - Spec: G3 rewritten as "bytes are received and spooled to disk before the check" (plan section 3.1).
 - **Done when:** new tests pass.
 - **Commit:** `feat(limits): reject uploads over the size limit`
+- **Done 2026-12-20:** 8 new tests in `tests/test_limits.py`; full suite 201 passed, 0 skipped, 5 deselected. Notes:
+  - `app/limits.py`: `MAX_UPLOAD_BYTES`, `MAX_BROADCAST_BYTES`, `check_size(upload, limit)` (413 if over the limit or the size is unknown; exactly the limit is allowed). Called right after the `.wav` check, before `read()`. In `/broadcast` it comes after the owner check and before the expiry check, so an oversized request changes no session state.
+  - `description=` on `/upload` and `/broadcast` (AC-4.3): it replaces the docstring in `/openapi.json`; the docstrings stay as notes for developers.
+  - Two spec 004 tests sent the whole `vanilla.wav` (over 2 MB) to `/broadcast` and got 413: they now send one real chunk, `CHUNK_WAV` (524 KB), as a client does.
+  - Spec gap G3 rewritten: the bytes are still received and spooled to disk before the check.
 
 ### T11. Daily audio quota
 - **Closes:** AC-4.2 · **Depends on:** T10.
