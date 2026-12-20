@@ -47,7 +47,7 @@ The tables exist since Phase 1 (`specs/001-data-model`), but no endpoint writes 
 | Deploying | `010-readme-cd` (ADR 0007) |
 | An absolute maximum lifetime for real-time sessions: a session lasts while it is used, and the daily quota (AC-4.2) bounds it | Not planned (Q4) |
 | A daily cap on uploaded bytes (only per request, AC-4.1) | Not planned (Q2) |
-| Renaming the existing Spanish endpoints (`/crearRTsession`, `/cerrarRTsession`) and messages | Not planned |
+| Renaming the existing Spanish endpoints (`/crearRTsession`, `/cerrarRTsession`) and response keys | Not planned. The error messages of the session endpoints and the two shared with `/upload` (non-`.wav` file, audio that can't be decoded) are in English since 2026-12-20 (T6) |
 
 ## 3. Components (current state)
 
