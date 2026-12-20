@@ -146,7 +146,7 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 | AC-2.6 | Tests: the close step closes only sessions idle longer than `RTSESSION_EXP` seconds, with close = last + `RTSESSION_EXP`; it runs at startup | No |
 | AC-2.7 | Test: a request to an expired, open session closes it and gets 409 | No |
 | AC-2.8 | Test: a session created, then a new app instance (restart), then `/broadcast` and `/cerrarRTsession` work | No |
-| AC-2.9 | Review of `app/main.py`; test: no transcription in `sesiones` after `/broadcast` | No |
+| AC-2.9 | Checked once in T6 (`grep sesiones app` found nothing); no permanent test (constitution v4.3.0: removed code) | No |
 | AC-3.1 | Unit tests of the chunker (boundary at or after 30 s, one-segment overlap) and a test of batch ingestion rows | No |
 | AC-3.2 | Test: a closed session spanning several requests produces chunks across requests, with the `session_id` | No |
 | AC-3.3 | Unit tests: batch times in ms; session times = segment time + request offset | No |
