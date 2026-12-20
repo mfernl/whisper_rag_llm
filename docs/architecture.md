@@ -19,7 +19,7 @@ Each part is labelled **[current]** (already in the code), **[decided]** (agreed
 | PostgreSQL + pgvector | Users, transcriptions, chunks and their vectors | [current] schema · data writes [decided] |
 | External LLM (API) | Writes the answer from the retrieved text | [planned, Phase 6] |
 | LangGraph agent | Picks between vector search and metadata (SQL) queries | [planned, Phase 7] |
-| Worker | Moves transcription/ingestion off the request path | [planned, Phase 9] |
+| Worker | Moves transcription/ingestion off the request path | [not planned: phase 9 cut on 2026-12-20] |
 
 ---
 

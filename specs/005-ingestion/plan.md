@@ -176,7 +176,7 @@ Two adapters build the `TimedSegment` list:
 ### 5.3 Ingest, status and retry (AC-3.5)
 - `ingest_batch(db, embedder, batch)` / `ingest_session(db, embedder, session)`: build chunks → embed → in **one transaction**: delete the source's old `trcpt_embedding` rows, insert the new ones, set status `done`, `ingestion_attempts += 1`. Deleting first makes a retry **idempotent**: re-ingesting a source never leaves duplicate chunks.
 - On any exception: roll back, set status `failed`, `ingestion_attempts += 1`, commit, log it. The endpoint still answers (Q10).
-- **Retry** (`retry_ingestion(db, embedder, now)`, run by the sweeper each pass): ingest again every source with status `failed` and `ingestion_attempts < MAX_INGESTION_ATTEMPTS = 4` (P2). Also sources stuck in `pending` (a batch received more than 10 minutes ago, or a closed session), which happens when the process dies between storing and ingesting.
+- **Retry** (not implemented: spec G5, decided 2026-12-20; the design stays here for later) (`retry_ingestion(db, embedder, now)`, run by the sweeper each pass): ingest again every source with status `failed` and `ingestion_attempts < MAX_INGESTION_ATTEMPTS = 4` (P2). Also sources stuck in `pending` (a batch received more than 10 minutes ago, or a closed session), which happens when the process dies between storing and ingesting.
 - Ingestion runs inside the request for `/upload` and `/cerrarRTsession` (spec G1) through `await asyncio.to_thread(...)`, so the event loop isn't blocked while MiniLM runs. It gets its own `SessionLocal()`, because a SQLAlchemy `Session` must not be shared across threads ([SQLAlchemy: is the Session thread-safe?](https://docs.sqlalchemy.org/en/20/orm/session_basics.html#is-the-session-thread-safe-is-asyncsession-safe-to-share-in-concurrent-tasks)).
 
 ## 6. Tests
@@ -220,7 +220,7 @@ Two adapters build the `TimedSegment` list:
 | 6 | Migration "real-time sessions in the database" + models; `/crearRTsession`, `/broadcast`, `/cerrarRTsession` from the database; 409; delete `sesiones`; rewrite the skipped session test | AC-2.1-2.5, AC-2.8, AC-2.9, AC-5.2 (6 of 6), AC-6.1 |
 | 7 | Deadline, `close_session`, `close_expired_sessions`, expired-on-request, sweeper in `lifespan` | AC-2.6, AC-2.7 |
 | 8 | Session adapter with request offsets; ingestion at close | AC-3.2, AC-3.3 (session) |
-| 9 | Retry of failed and stuck ingestion in the sweeper | AC-3.5 (retry) |
+| 9 | Retry of failed and stuck ingestion in the sweeper (not done: spec G5, 2026-12-20) | AC-3.5 (retry) |
 | 10 | Size limits (413) and OpenAPI descriptions | AC-4.1, AC-4.3 |
 | 11 | Daily audio quota (429) | AC-4.2 |
 | 12 | `compose.yaml` 2 GiB without swap; memory measured with both models | AC-7.1, AC-7.2 |

@@ -1,5 +1,5 @@
 # Vision — whisper_rag_llm
-Date: 2026-11-16
+Date: 2026-11-16 · Last updated: 2026-12-20 (phase 9 cut; target date)
 
 This file answers **why** the project exists and **what** it covers.
 How the pieces connect → `docs/architecture.md`. Rules → `specs/constitution.md`. Numbers and acceptance criteria → `specs/NNN-name/spec.md`.
@@ -41,6 +41,8 @@ How the pieces connect → `docs/architecture.md`. Rules → `specs/constitution
 ## 7. Roadmap
 Each phase has one spec folder, one GitHub issue, one branch and one pull request (constitution section 4). Phases 1-2 were built before the SDD workflow; their specs are retroactive.
 
+**Target (decided 2026-12-20):** phases 5-10 done by 2027-01-15. Order of cuts if late: continuous deployment (deploy by hand), RAGAS reduced to retrieval metrics and faithfulness, an agent with one tool.
+
 | Phase | Outcome | Spec |
 |---|---|---|
 | 1 | Data model for transcriptions and embeddings *(retroactive)* | `specs/001-data-model/` |
@@ -51,5 +53,5 @@ Each phase has one spec folder, one GitHub issue, one branch and one pull reques
 | 6 | `/ask`: answers with cited fragments and timestamps | `specs/006-ask/` |
 | 7 | Agent combining transcript search and metadata queries | `specs/007-agent/` |
 | 8 | Answer quality evaluated with RAGAS | `specs/008-evaluation/` |
-| 9 | Worker + multi-service Docker Compose | `specs/009-worker/` |
+| 9 | ~~Worker + multi-service Docker Compose~~ **Cut on 2026-12-20**: the API runs as one Cloud Run instance with 2 GiB (ADR 0007), ingestion already runs in a thread, and a queue (Celery + Redis) would add services the deployment doesn't need | — |
 | 10 | README + continuous deployment to Cloud Run (ADR 0007) | `specs/010-readme-cd/` |

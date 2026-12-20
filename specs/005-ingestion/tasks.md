@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/005-ingestion/spec.md` · **Plan:** `specs/005-ingestion/plan.md`
 - **Issue:** #9 · **Branch:** `005-ingestion` (the pull request says `Closes #9`)
-- **Last updated:** 2026-12-18 (T4 done)
+- **Last updated:** 2026-12-20 (T9 moved to known gap G5, to finish the project by mid-January)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 005 AC-x.y: ...`, and each task names the criteria (AC) and gaps (G) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. Every push to `005-ingestion` runs in CI once the pull request is open (from T1 on).
@@ -107,7 +107,8 @@
 - **Done when:** new tests pass.
 - **Commit:** `feat(ingestion): embed real-time sessions when they close`
 
-### T9. Retry failed ingestion
+### T9. Retry failed ingestion (not done: moved to spec gap G5, 2026-12-20)
+- **Why not:** decided 2026-12-20 to finish the project by mid-January 2027. A failed ingestion keeps its transcription and its `failed` status, so a retry can be added later without a migration. The steps below stay as the starting point.
 - **Closes:** AC-3.5 (retry) · **Depends on:** T8.
 - **Steps:**
   - Tests first, with a fixed `now`: `failed` sources are retried until `ingestion_attempts` = 4 (plan P2), then left alone; a batch `pending` for more than 10 minutes and a closed `pending` session are retried; a successful retry sets `done` and leaves no duplicate chunks.

@@ -3,7 +3,7 @@
 - **Status:** Approved 2026-12-16
 - **Phase:** 5
 - **Issue / branch:** #9 · `005-ingestion` (the PR closes #9)
-- **Last updated:** 2026-12-16 (approved; Q2 and Q4 refined, traceability filled)
+- **Last updated:** 2026-12-20 (automatic retry of failed ingestion moved to G5; no worker spec)
 - **Related:** `docs/decisions/0002-store-each-realtime-request.md`, `docs/decisions/0007-deploy-the-api-on-cloud-run.md` (memory target), `specs/001-data-model/spec.md` (updated by this spec), `specs/003-security-fixes/spec.md` (AC-3.5, session ownership), `specs/constitution.md` (section 1 embeddings TODO, section 2 memory, section 5 persistence, ownership and upload limits), `docs/architecture.md` sections 2 and 3
 
 > New work, not retroactive: section 3 describes the code **as it is now** (line numbers as of `2e638a7`),
@@ -41,7 +41,8 @@ The tables exist since Phase 1 (`specs/001-data-model`), but no endpoint writes 
 | Endpoints to list or read stored transcriptions (Q9) | `006-ask` |
 | Queries by session and time range, without vector search (e.g. "what was said between 10:00 and 10:15") | `007-agent` (metadata queries) |
 | Ingesting a session while it is open (incremental chunks) | Not planned: asking before close is a non-goal (`000-vision.md` section 5) |
-| Running transcription or ingestion in a separate worker process | `009-worker` |
+| Running transcription or ingestion in a separate worker process | Not planned: spec 009 was cut on 2026-12-20 (one Cloud Run instance with 2 GiB, ADR 0007; ingestion already runs in a thread) |
+| Retrying failed or stuck ingestion automatically | Not planned for now: G5 |
 | Deleting transcriptions | Not planned (constitution section 5, Retention) |
 | Deploying | `010-readme-cd` (ADR 0007) |
 | An absolute maximum lifetime for real-time sessions: a session lasts while it is used, and the daily quota (AC-4.2) bounds it | Not planned (Q4) |
@@ -104,7 +105,7 @@ Validates `.wav`, converts to 16 kHz mono PCM, saves a temp file in `./temp_audi
 - **AC-3.2** WHEN a real-time session is closed (AC-2.3, AC-2.6), THE API SHALL ingest it the same way, over all its requests in received order, with the `session_id`.
 - **AC-3.3** THE chunk's `start_time` and `end_time` SHALL be integers in **milliseconds from the start of the source** (Q7): for a batch, Whisper's times; for a session, each segment's time plus its request's offset, `received_at − rt_session.created_at`. (The real date-time of a session chunk is `created_at` plus its offset, accurate to about a second, since `received_at` includes network and processing delay.)
 - **AC-3.4** Segments whose text is `"..."` (invalid, section 3.3) or empty SHALL NOT be embedded; a source with no valid segment produces no chunk.
-- **AC-3.5** Each batch and each session SHALL have an ingestion status (pending, done, failed). IF embedding fails, THEN THE transcription SHALL stay stored, its status SHALL be "failed", and the endpoint SHALL still answer with the transcription (Q10). How a failed ingestion is retried is decided in the plan.
+- **AC-3.5** Each batch and each session SHALL have an ingestion status (pending, done, failed). IF embedding fails, THEN THE transcription SHALL stay stored, its status SHALL be "failed", and the endpoint SHALL still answer with the transcription (Q10). Retrying a failed ingestion is not part of this spec (G5).
 - **AC-3.6** THE embedding model SHALL be loaded once at startup, like Whisper (spec 003 AC-6.2), not per request.
 
 ### R4. Upload limits (constitution section 5, Q2)
@@ -165,10 +166,11 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 | AC-7.2 | Measurement as in spec 004 T13, recorded in `docs/architecture.md` section 10 | No |
 
 ## 6. Known gaps
-- **G1.** Ingestion inside the request makes `/upload` and `/cerrarRTsession` slower (MiniLM on CPU). Moving it to a worker is spec 009.
+- **G1.** Ingestion inside the request makes `/upload` and `/cerrarRTsession` slower (MiniLM on CPU). No worker is planned (spec 009 was cut on 2026-12-20).
 - **G2.** No vector index on `trcpt_embedding.embedding`. With few rows an exact scan is fine; an index (HNSW) can come in spec 006 if search is slow ([pgvector: indexing](https://github.com/pgvector/pgvector#indexing)).
 - **G3.** `/upload` and `/broadcast` read the whole file into memory before any check; enforcing the size limit before reading needs care (plan).
 - **G4.** Chunk size and overlap (Q5) and the limits (Q2) are first guesses, to be tuned with RAGAS (spec 008) and real use.
+- **G5.** No automatic retry (decided 2026-12-20, to finish the project by mid-January 2027): a source whose ingestion failed, or that stayed `pending` because the process died, keeps its transcription but has no chunks until it is ingested again by hand. The design is ready in `plan.md` section 5.3 and `tasks.md` T9 (`ingestion_attempts` already exists, and ingestion is idempotent).
 
 ## 7. Open questions
 
