@@ -20,6 +20,7 @@
 - **Design patterns + SOLID**: at each new feature's `plan.md` (Phase 5 on, and 003), suggest fitting patterns with *why* and a source link; say so when none is needed. Point out the SOLID principles that matter.
 - **Always cite sources** for claims about techniques and tools, and explain *why* for proposals about how Marco should work. Mark Claude's own judgment as such. SDD background and references: `docs/sdd.md`.
 - LangChain, LangGraph and RAGAS change fast: **check the current docs** before guiding those phases.
+- **Interview notes**: when a task teaches a good practice (pattern, SOLID, concurrency, testing, a bug and its lesson), add a case to `docs/theory/good-practices.md` (git-ignored, Marco's own notes; problem, what we did, why, where, source, questions it answers) and say so in one line (asked 2026-12-20).
 - **Tests**: every test has a docstring `"Spec NNN AC-x.y: ..."` (constitution section 3).
 - **Context**: read files only when a task needs them; don't re-read what's already in the conversation.
 
@@ -28,7 +29,7 @@
 - Windows, **cmd.exe**, venv `.venv`, **Python 3.11.9** (torch CPU build). Dockerfile uses `python:3.11-slim-bookworm` (patch differs on purpose).
 - Commands: `chuleta_comandos_rag_llm.md` (Spanish, git-ignored; update it with every new command). Tests: `python -m pytest -v tests\test_db.py` **from the repo root** (`conftest.py` lives there). `pytest.ini` adds `-rs -m "not benchmark" --strict-markers`.
 - Tests that transcribe need **ffmpeg** on the PATH (pydub). `WHISPER_CACHE_DIR` is optional locally (default `/user_home/.cache/whisper`, on Windows `C:\user_home\.cache\whisper`). Shared plain test helpers: `tests/helpers.py`; fixtures: `conftest.py`.
-- Not in git, copy by hand to a new computer: `.env` (secrets), the cheat sheet, Claude's memory folder (`%USERPROFILE%\.claude\projects\<project path>\memory`). Rebuild `.venv` as CI does: `py -3.11 -m venv .venv`, then torch CPU (`--index-url https://download.pytorch.org/whl/cpu`), then `requirements-dev.txt` (an older venv: `pip uninstall -y httpx httpcore` first, ADR 0006) (the default `python` may not be 3.11). `.env` is not needed for the tests.
+- Not in git, copy by hand to a new computer: `.env` (secrets), the cheat sheet, `docs/theory/good-practices.md` (interview notes), Claude's memory folder (`%USERPROFILE%\.claude\projects\<project path>\memory`). Rebuild `.venv` as CI does: `py -3.11 -m venv .venv`, then torch CPU (`--index-url https://download.pytorch.org/whl/cpu`), then `requirements-dev.txt` (an older venv: `pip uninstall -y httpx httpcore` first, ADR 0006) (the default `python` may not be 3.11). `.env` is not needed for the tests.
 - Outside compose use `POSTGRES_HOST=127.0.0.1`, not `localhost` (`::1` hangs).
 - **Never run `docker compose down -v` on the real project** (deletes the dev volume). Use a throwaway project (`-p name`) for such checks.
 - Tests need Docker running (testcontainers fixture fails, doesn't skip).
