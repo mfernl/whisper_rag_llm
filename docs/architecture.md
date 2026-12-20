@@ -15,40 +15,53 @@ Each part is labelled **[current]** (already in the code), **[decided]** (agreed
 |---|---|---|
 | API (FastAPI + Uvicorn) | Auth, upload/real-time endpoints, `/ask` | [current] / `/ask` [planned, Phase 6] |
 | Whisper `tiny` (in-process, CPU) | Audio → text with timestamps | [current] |
-| MiniLM `all-MiniLM-L6-v2` (in-process) | Text → 384-dim vector | [planned, Phase 5] |
-| PostgreSQL + pgvector | Users, transcriptions, chunks and their vectors | [current] schema · data writes [decided] |
+| MiniLM `all-MiniLM-L6-v2` (in-process, CPU) | Text → 384-dim vector | [current, since spec 005] |
+| PostgreSQL + pgvector | Users, transcriptions, real-time sessions, chunks and their vectors | [current, written by the endpoints since spec 005] |
 | External LLM (API) | Writes the answer from the retrieved text | [planned, Phase 6] |
 | LangGraph agent | Picks between vector search and metadata (SQL) queries | [planned, Phase 7] |
 | Worker | Moves transcription/ingestion off the request path | [not planned: phase 9 cut on 2026-12-20] |
 
 ---
 
-## 2. Transcription pipeline
+## 2. Transcription pipeline [current, since spec 005]
 
 **Batch** — `PUT /upload`
 ```
-.wav upload → validate format/size → convert to PCM → temp file → Whisper → result
-                                                         └─ temp file deleted
+.wav upload → format (400) → size ≤ 30 MB (413) → decode, convert to PCM
+  → daily quota (429) → temp file → Whisper → store batch_transcription (commit)
+  → ingest (section 3) → response with batch_id
+                                       └─ temp file deleted
 ```
-- [current] Result returned to the caller; nothing is stored in the database.
-- [decided] Store the result in `batch_transcription` with the owner's `username`, a `context` label (see `notas.txt`) and the **date and time the request was received**.
+- The batch is stored with the owner's `username`, the **date and time the request was received** (`received_at`, UTC), the decoded audio's duration and Whisper's segments (`start`/`end` as numbers, JSONB). It is committed before ingestion starts, so a failed ingestion never loses the transcription (spec 005 R1).
+- A failed transcription stores nothing (spec 005 AC-1.2).
 
 **Real-time** — `/crearRTsession` → `/broadcast` (chunks) → `/cerrarRTsession`
-- [current] Partial transcriptions are kept in an in-memory dict (`sesiones`) and are lost on restart.
-- [decided] `rt_session` stores the owner's `username` and the session's **create and close date and time**. Each `/broadcast` request is stored **as soon as it is transcribed** as a row of a new table `RealTimeTranscription` (N:1 to `rt_session`): the **date and time it was received** and Whisper's full output, segments included. See ADR `docs/decisions/0002-store-each-realtime-request.md`. [planned, Phase 5]
+- `rt_session` stores the owner's `username` and the session's **create and close date and time** (`closed_at` empty = open). Each `/broadcast` request is stored **as soon as it is transcribed** as a `realtime_transcription` row (N:1 to `rt_session`): the date and time it was received, its duration and Whisper's segments. See ADR `docs/decisions/0002-store-each-realtime-request.md`. Sessions survive a restart: nothing is kept in memory.
+- `/broadcast`: owner check (404/403 from the database) → format → size ≤ 2 MB → lock the session row (`SELECT ... FOR UPDATE`): closed → 409, expired → close it, ingest, 409 → release the lock → decode → daily quota (429) → Whisper **without** the lock → lock again: closed meanwhile → 409, nothing stored; otherwise store the row.
+- **Expiry (sliding):** a session's deadline is its last request (or `created_at`) + `RTSESSION_EXP` (3600 s). It is derived, not stored, so it can't disagree with the stored requests. A background **sweeper** (`app/sessions.py`, an asyncio task started in `lifespan`) runs once at startup and then every 60 s: it closes idle sessions with `closed_at` = deadline and ingests them. Closing is idempotent (`UPDATE ... WHERE closed_at IS NULL`), so the sweeper and a request can't close or ingest a session twice.
+- `/cerrarRTsession`: closes the session, returns the texts in received order and ingests it.
 - Real time of a segment ≈ the request's received time + the segment's `start` offset (Whisper's offsets count from the start of that chunk).
+
+**Limits** (`app/limits.py`, spec 005 R4): 30 MB per `/upload`, 2 MB per `/broadcast` request (413, checked before reading the file); at most **60 minutes of audio per user and UTC day**, batch and real-time together (429, checked after decoding and before Whisper). The used audio is summed from the stored rows, so the quota survives restarts and needs no reset (spec 005 gap G6: two simultaneous requests can go a little over).
 
 ---
 
-## 3. Ingestion pipeline (Phase 5) [planned]
-Runs once per stored transcription.
+## 3. Ingestion pipeline [current, since spec 005]
+Runs once per stored transcription: a batch right after it is stored, a session when it closes (by its owner, by a late request or by the sweeper). Inside the request, in a worker thread with its own database Session (spec 005 gap G1: it makes those requests slower).
 ```
-transcription (JSON with segments + timestamps)
-  → chunks by time window
-  → MiniLM → vector(384) per chunk
-  → trcpt_embedding: embedding + text + start_time + end_time
+stored segments (seconds) → timed segments in ms from the start of the source
+  → drop "..." and empty texts
+  → chunks of about 30 s, one segment of overlap        (app/ingestion.py, pure function)
+  → MiniLM → normalized vector(384) per chunk           (app/embeddings.py)
+  → one transaction: delete the source's old chunks, insert the new ones,
+    ingestion_status = done                             (idempotent: re-ingesting never duplicates)
+  → trcpt_embedding: embedding + text + start_time + end_time (ms)
                      + session_id XOR batch_id   (constraint check_one_source)
 ```
+- **Times:** a batch chunk's times are the segments' times in ms. A session chunk's times are each segment's time plus its request's offset from the session's `created_at`, so chunks can span requests (spec 005 AC-3.3).
+- **One `ingest(db, embedder, source)`** for both sources: `BatchSource` and `SessionSource` know how to load their segments and which key to store (Strategy pattern).
+- **Failure:** any error rolls back, sets `ingestion_status = failed` and counts the attempt; the transcription is kept and the endpoint still answers. There is no automatic retry yet (spec 005 gap G5).
+- MiniLM is loaded once at startup and kept on `app.state.embedder`, like Whisper.
 - The `text` column is stored next to the vector because **we search with the vector but send the text** (section 4).
 - Ownership is not stored on the chunk: it is reached through `session_id → rt_session.username` or `batch_id → batch_transcription.username`.
 
@@ -73,7 +86,7 @@ question
 ## 5. Agent (Phase 7) [planned]
 A LangGraph agent wraps the question pipeline as tools:
 - `search_transcript`: the vector search from section 4.
-- `query_metadata`: SQL over transcription metadata (dates, context labels…).
+- `query_metadata`: SQL over transcription metadata (dates, durations, sessions…).
 
 ---
 

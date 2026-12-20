@@ -2,7 +2,7 @@
 
 - **Status:** Implemented (retroactive spec)
 - **Phase:** 1
-- **Last updated:** 2026-12-04 (spec 003 T10: `RefreshToken` entity, R4)
+- **Last updated:** 2026-12-20 (spec 005 T13: dates and ingestion status on sessions and batches, `RealTimeTranscription` entity, `context` removed, embedding times in ms)
 - **Related:** `specs/constitution.md`, `specs/000-vision.md`, `docs/architecture.md`
 
 > Retroactive spec: it records what Phase 1 already built and links each criterion to its test.
@@ -16,6 +16,8 @@ Phase 1 added the `RealTimeSession`, `BatchTranscription` and `TranscriptionEmbe
 
 This phase only defines the tables and their rules. Writing to them from the endpoints happens in Phase 5 (see section 2).
 
+*Updated 2026-12-20 by spec 005:* the entities below describe the model after spec 005. The endpoints now write these tables (spec 005 R1, R2, R3).
+
 ## 2. Scope
 
 ### In scope
@@ -23,6 +25,7 @@ This phase only defines the tables and their rules. Writing to them from the end
 - `BatchTranscription` (table `batch_transcription`)
 - `TranscriptionEmbeddings` (table `trcpt_embedding`) and its `check_one_source` constraint
 - `RefreshToken` (table `refresh_token`), added by spec 003 T10: storage only; issuing, rotating and revoking tokens is spec 003
+- `RealTimeTranscription` (table `realtime_transcription`), added by spec 005 (ADR 0002): storage only; when rows are written is spec 005
 
 ### Out of scope
 | Item | Where it goes |
@@ -30,21 +33,25 @@ This phase only defines the tables and their rules. Writing to them from the end
 | `User` | Not specified yet: it comes from Transcript_whisper. `User` is only referenced here, as the owner of sessions and batches. Since spec 003 (ADR 0004) admins are `User` rows with `is_admin` true; the `Admin` model and `admins` table are gone. |
 | `IWord`, `WordDetectionLog` | Not specified yet (important-word detection, inherited feature). |
 | PostgreSQL, pgvector, Alembic | `002-postgres-pgvector` |
-| Start and close date+time of a real-time session | `005-ingestion` (decision of 2026-11-16) |
-| A new `RealTimeTranscription` model, one row per request with its received date+time and text | `005-ingestion`. Whether it is a table or a JSON list is still open. |
-| Received date+time of a batch request | `005-ingestion` |
-| Endpoints (`upload_archivo`, `cerrar_RTsession`) storing transcriptions and embeddings | `005-ingestion` (vision section 7: "Storage and ingestion") |
+| Start and close date+time of a real-time session | Done in `005-ingestion` (section 3.1 below) |
+| A new `RealTimeTranscription` model, one row per request with its received date+time and text | Done in `005-ingestion` as a table (section 3.5 below, ADR 0002) |
+| Received date+time of a batch request | Done in `005-ingestion` (section 3.2 below) |
+| Endpoints (`upload_archivo`, `cerrar_RTsession`) storing transcriptions and embeddings | Done in `005-ingestion` (R1, R2, R3 there) |
+| When sessions expire and close, chunking, the daily quota | `005-ingestion` |
 
 ## 3. Entities
 
 ### 3.1 Real-time session
-- **Represents:** a real-time transcription session opened by a user, together with its transcription.
+- **Represents:** a real-time transcription session opened by a user: only its identity and dates. Its transcriptions are `RealTimeTranscription` rows (section 3.5, ADR 0002).
 - **Identified by:** `session_id` (unique, required).
 - **Belongs to:** the user given by `username`.
 - **Rules:**
   - `session_id` is unique.
-  - `username` refers to an existing user (see AC-3.1 and gap G2).
-  - The transcription is stored as JSON.
+  - `username` is required and refers to an existing user (see AC-3.1 and gap G2).
+  - `created_at` (`timestamptz`) is required and defaults to the insert time in UTC; `closed_at` is empty while the session is open (spec 005).
+  - `ingestion_status` is required, one of `pending` (default), `done`, `failed` (CHECK `check_rt_ingestion_status`); `ingestion_attempts` is required, default 0.
+  - No deadline column: the deadline is derived from the last request (spec 005 plan section 2.1).
+  - *Changed by spec 005:* `exp_date` and the JSON `transcription` column were removed.
 
 ### 3.2 Batch transcription
 - **Represents:** the transcription of one uploaded `.wav` file.
@@ -52,9 +59,11 @@ This phase only defines the tables and their rules. Writing to them from the end
 - **Belongs to:** the user given by `username`.
 - **Rules:**
   - `batch_id` is unique.
-  - `context` is required.
-  - `username` refers to an existing user.
-  - The transcription is stored as JSON.
+  - `username` is required and refers to an existing user.
+  - `received_at` (`timestamptz`, when the request arrived) and `audio_duration_ms` (decoded audio length) are required.
+  - `segments` (JSONB) is required: Whisper's segments with `start` and `end` as numbers in seconds.
+  - `ingestion_status` and `ingestion_attempts` as in section 3.1 (CHECK `check_ingestion_status`).
+  - *Changed by spec 005:* `context` was removed (spec 005 AC-1.4) and the JSON `transcription` column became `segments`.
 
 ### 3.3 Transcription embedding
 - **Represents:** the embedding of one fragment of a transcription, with the fragment's text and its `start_time`/`end_time`.
@@ -64,6 +73,7 @@ This phase only defines the tables and their rules. Writing to them from the end
   - It has exactly one of `session_id` or `batch_id`: never both, never neither (`check_one_source`).
   - The embedding, `start_time`, `end_time` and `text` are required.
   - The embedding has 384 dimensions.
+  - `start_time` and `end_time` are integers in milliseconds from the start of the source: the batch's audio, or the session's `created_at` (spec 005 AC-3.3; answers Q2).
 
 ### 3.4 Refresh token
 *(Added 2026-12-04, spec 003 T10. Design: spec 003 plan section 2.3.)*
@@ -75,13 +85,23 @@ This phase only defines the tables and their rules. Writing to them from the end
   - The dates are `timestamptz`; `created_at` defaults to the insert time in UTC.
   - Deleting a user deletes their refresh tokens (`ON DELETE CASCADE`).
 
+### 3.5 Real-time request
+*(Added 2026-12-20, spec 005. Design: ADR 0002, spec 005 plan section 2.1.)*
+- **Represents:** one transcribed `/broadcast` request of a real-time session.
+- **Identified by:** `id`.
+- **Belongs to:** the session given by `session_id` (FK to `rt_session.session_id`), and through it to a user.
+- **Rules:**
+  - `session_id`, `received_at` (`timestamptz`), `audio_duration_ms` and `segments` (JSONB) are required.
+  - Rows are written once and never changed.
+  - Index on `(session_id, received_at)`: the close, the deadline and the ingestion read one session's rows in received order.
+
 ## 4. Requirements and acceptance criteria
 
 ### R1. Sessions and batches are stored per user
 **As** a user, **I want** my real-time sessions and batch transcriptions to be saved with my username, **so that** they can be found and used after the request that created them.
 
 - **AC-1.1** WHEN a real-time session is saved with a `session_id` and the `username` of an existing user, THE SYSTEM SHALL store it and return it when queried by `session_id`.
-- **AC-1.2** WHEN a batch transcription is saved with a `batch_id`, a `context` and the `username` of an existing user, THE SYSTEM SHALL store it and return it when queried by `batch_id`.
+- **AC-1.2** WHEN a batch transcription is saved with a `batch_id` and the `username` of an existing user, THE SYSTEM SHALL store it and return it when queried by `batch_id`. *(Amended 2026-12-20: `context` removed by spec 005 AC-1.4.)*
 - **AC-1.3** IF a session or batch is saved with a `session_id` or `batch_id` that already exists, THEN THE SYSTEM SHALL reject it.
 
 ### R2. An embedding comes from exactly one transcription
@@ -135,6 +155,6 @@ This phase only defines the tables and their rules. Writing to them from the end
 ## 7. Open questions
 
 - **Q1.** `rt_session.exp_date` defaults to the creation time. Is it an expiry date or a start date? → **Answered 2026-11-17:** it is removed and replaced by create and close dates in `005-ingestion` (ADR 0002).
-- **Q2.** What unit do the embedding's `start_time`/`end_time` use (seconds? milliseconds?), and how do they relate to the request times decided on 2026-11-16? → `005-ingestion`.
+- **Q2.** What unit do the embedding's `start_time`/`end_time` use (seconds? milliseconds?), and how do they relate to the request times decided on 2026-11-16? → **Answered by spec 005 (AC-3.3):** integer milliseconds from the start of the source; for a session, a segment's time plus its request's offset from `created_at`.
 - **Q3.** If `005-ingestion` adds a `RealTimeTranscription` table, does the JSON `transcription` column on `rt_session` stay? → **Answered 2026-11-17:** no, it is removed (ADR 0002).
 - **Q4.** The dimension 384 comes from the planned embedding model (MiniLM). Should the constitution record it, together with the sentence-transformers version (section 1 TODO), so that this spec and `005-ingestion` follow it? **Answered 2026-11-19:** Yes, the constitution should record the transformer version and the vector dimension. Future changes will need to create a ADR.

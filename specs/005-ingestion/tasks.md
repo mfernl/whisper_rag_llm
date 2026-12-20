@@ -198,3 +198,9 @@
   - Full suite locally and in CI; pull request description finished and marked ready.
 - **Done when:** CI green; every row in the traceability table says Yes.
 - **Commit:** `docs: close spec 005`
+- **Done 2026-12-20** (locally; CI runs when the branch is pushed). Notes:
+  - `specs/001-data-model/spec.md`: entities after spec 005 (dates and ingestion status, new entity 3.5 for real-time requests, `context` removed, embedding times in ms), AC-1.2 amended, Q2 answered.
+  - `docs/architecture.md` sections 1, 2 and 3 describe the current pipelines (limits and quota, sessions in the database with the sweeper, ingestion); the agent section no longer mentions context labels.
+  - Spec 005: status Done, every traceability row Yes with date and evidence. AC-2.9 checked again (`grep sesiones app`: nothing).
+  - `sqlalchemy_json` removed from `requirements.txt` (no import left). `test_upload_over_25_mb_rejected` renamed `test_upload_over_30_mb_rejected` (the limit changed after T10).
+  - Full suite 212 passed, 0 skipped, 5 deselected. Cheat sheet: chunk queries, memory commands, pip checks.

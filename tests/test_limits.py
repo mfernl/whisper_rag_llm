@@ -62,7 +62,7 @@ class TestCheckSize:
         assert error.value.status_code == 413
 
 
-def test_upload_over_25_mb_rejected(api_client, db_session, user_headers, no_transcription):
+def test_upload_over_30_mb_rejected(api_client, db_session, user_headers, no_transcription):
     """Spec 005 AC-4.1: /upload with more than 30 MB (10^6 bytes each, plan P4) answers
     413, stores no batch, and neither decodes nor transcribes the file."""
     response = api_client.put("/upload", headers=user_headers, files=oversized(MAX_UPLOAD_BYTES),

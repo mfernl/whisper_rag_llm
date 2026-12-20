@@ -1,9 +1,9 @@
 # 005 — Storage and ingestion of transcriptions
 
-- **Status:** Approved 2026-12-16
+- **Status:** Done 2026-12-20 (T1-T8, T10-T13; T9 moved to gap G5; every check in section 5 passes). Approved 2026-12-16
 - **Phase:** 5
 - **Issue / branch:** #9 · `005-ingestion` (the PR closes #9)
-- **Last updated:** 2026-12-20 (automatic retry of failed ingestion moved to G5; no worker spec)
+- **Last updated:** 2026-12-20 (T13: spec closed, traceability filled in; earlier the same day: automatic retry moved to G5, daily quota gap G6)
 - **Related:** `docs/decisions/0002-store-each-realtime-request.md`, `docs/decisions/0007-deploy-the-api-on-cloud-run.md` (memory target), `specs/001-data-model/spec.md` (updated by this spec), `specs/003-security-fixes/spec.md` (AC-3.5, session ownership), `specs/constitution.md` (section 1 embeddings TODO, section 2 memory, section 5 persistence, ownership and upload limits), `docs/architecture.md` sections 2 and 3
 
 > New work, not retroactive: section 3 describes the code **as it is now** (line numbers as of `2e638a7`),
@@ -134,36 +134,36 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 
 | Criterion | How it is checked (test or command) | Passes today? |
 |---|---|---|
-| AC-1.1 | Test: `/upload` of a fixture stores one row with owner, `received_at` (UTC), duration, numeric segments; the response has the `batch_id` | No |
-| AC-1.2 | Test: transcription forced to fail, no `batch_transcription` row | No |
-| AC-1.3 | Test: stored segments equal the returned segments (texts and times) | No |
-| AC-1.4 | Test: the column is not in the inspected `batch_transcription` table after `alembic upgrade head` | No |
-| AC-2.1 | Test: `/crearRTsession` stores the row with `username` and creation date-time | No |
-| AC-2.2 | Test: each `/broadcast` stores one `realtime_transcription` row and moves the deadline forward | No |
-| AC-2.3 | Test: `/cerrarRTsession` sets the close date-time, returns the texts in received order, ingests the session | No |
-| AC-2.4 | Tests: unknown session 404, other user's session 403, read from the database | No (passes today against the in-memory dict, spec 003) |
-| AC-2.5 | Test: `/broadcast` on a closed session gives 409, no new row | No |
-| AC-2.6 | Tests: the close step closes only sessions idle longer than `RTSESSION_EXP` seconds, with close = last + `RTSESSION_EXP`; it runs at startup | No |
-| AC-2.7 | Test: a request to an expired, open session closes it and gets 409 | No |
-| AC-2.8 | Test: a session created, then a new app instance (restart), then `/broadcast` and `/cerrarRTsession` work | No |
-| AC-2.9 | Checked once in T6 (`grep sesiones app` found nothing); no permanent test (constitution v4.3.0: removed code) | No |
-| AC-3.1 | Unit tests of the chunker (boundary at or after 30 s, one-segment overlap) and a test of batch ingestion rows | No |
-| AC-3.2 | Test: a closed session spanning several requests produces chunks across requests, with the `session_id` | No |
-| AC-3.3 | Unit tests: batch times in ms; session times = segment time + request offset | No |
-| AC-3.4 | Unit test: `"..."` and empty segments skipped; only invalid segments gives no chunk | No |
-| AC-3.5 | Tests: status `done` after ingestion; embedding forced to fail gives `failed`, transcription kept, endpoint still answers | No |
-| AC-3.6 | Test: the model loader is called once across several requests | No |
-| AC-4.1 | Tests: `/upload` over 30 MB and `/broadcast` over 2 MB give 413, nothing stored | No |
-| AC-4.2 | Test: a user near 60 minutes in the current UTC day gets 429, nothing stored; the previous day does not count | No |
-| AC-4.3 | Test: the OpenAPI descriptions of `/upload` and `/broadcast` mention the limits | No |
+| AC-1.1 | Test: `/upload` of a fixture stores one row with owner, `received_at` (UTC), duration, numeric segments; the response has the `batch_id` | Yes (2026-12-20: `test_upload_stores_batch`, `test_upload_stores_numeric_segments`, `test_each_upload_gets_its_own_batch_id` in `test_fastapi.py`; `test_columns_after_upgrade` in `test_db.py`) |
+| AC-1.2 | Test: transcription forced to fail, no `batch_transcription` row | Yes (2026-12-20: `test_failed_transcription_stores_no_batch`) |
+| AC-1.3 | Test: stored segments equal the returned segments (texts and times) | Yes (2026-12-20: `test_stored_segments_equal_returned`) |
+| AC-1.4 | Test: the column is not in the inspected `batch_transcription` table after `alembic upgrade head` | Yes (2026-12-20: `test_columns_after_upgrade`) |
+| AC-2.1 | Test: `/crearRTsession` stores the row with `username` and creation date-time | Yes (2026-12-20: `test_create_stores_session`) |
+| AC-2.2 | Test: each `/broadcast` stores one `realtime_transcription` row and moves the deadline forward | Yes (2026-12-20: `test_broadcast_stores_one_row_per_request`, `test_deadline_moves_with_each_request`) |
+| AC-2.3 | Test: `/cerrarRTsession` sets the close date-time, returns the texts in received order, ingests the session | Yes (2026-12-20: `test_close_returns_texts_in_order_and_sets_closed_at`, `test_close_ingests_the_session`) |
+| AC-2.4 | Tests: unknown session 404, other user's session 403, read from the database | Yes (2026-12-20: `test_owner_and_404_read_from_database`; spec 003's ownership tests also pass against the database) |
+| AC-2.5 | Test: `/broadcast` on a closed session gives 409, no new row | Yes (2026-12-20: `test_broadcast_on_closed_session_rejected`, `test_closed_during_transcription_stores_nothing`) |
+| AC-2.6 | Tests: the close step closes only sessions idle longer than `RTSESSION_EXP` seconds, with close = last + `RTSESSION_EXP`; it runs at startup | Yes (2026-12-20: `test_close_expired_sessions_closes_only_idle_ones`, `test_sweeper_first_pass_runs_at_startup` and 4 more in `test_sessions.py`) |
+| AC-2.7 | Test: a request to an expired, open session closes it and gets 409 | Yes (2026-12-20: `test_broadcast_to_expired_session_closes_it`, `test_close_of_expired_session_rejected`) |
+| AC-2.8 | Test: a session created, then a new app instance (restart), then `/broadcast` and `/cerrarRTsession` work | Yes (2026-12-20: `test_session_survives_restart`) |
+| AC-2.9 | Checked once in T6 (`grep sesiones app` found nothing); no permanent test (constitution v4.3.0: removed code) | Yes (2026-12-17, T6: `grep sesiones app` found nothing; checked again 2026-12-20) |
+| AC-3.1 | Unit tests of the chunker (boundary at or after 30 s, one-segment overlap) and a test of batch ingestion rows | Yes (2026-12-20: the chunker tests in `test_ingestion.py`, `test_upload_ingests_the_batch` and the embedding tests, 14 in all) |
+| AC-3.2 | Test: a closed session spanning several requests produces chunks across requests, with the `session_id` | Yes (2026-12-20: `test_chunks_span_requests_with_the_session_id`, `test_close_ingests_the_session`, `test_sweep_once_ingests_the_sessions_it_closes`) |
+| AC-3.3 | Unit tests: batch times in ms; session times = segment time + request offset | Yes (2026-12-20: `test_stored_segments_become_timed_segments_in_ms`, `test_each_request_is_shifted_by_its_offset` and 4 more) |
+| AC-3.4 | Unit test: `"..."` and empty segments skipped; only invalid segments gives no chunk | Yes (2026-12-20: `test_only_invalid_segments_give_no_chunk` and 6 more in `test_ingestion.py`) |
+| AC-3.5 | Tests: status `done` after ingestion; embedding forced to fail gives `failed`, transcription kept, endpoint still answers | Yes (2026-12-20: `test_upload_ingests_the_batch`, `test_upload_answers_200_when_embedding_fails` and 11 more; also seen in the real app in T12: `ingestion_status` done) |
+| AC-3.6 | Test: the model loader is called once across several requests | Yes (2026-12-20: `test_model_is_minilm`, `test_load_embedder_uses_env_folder`, `test_load_embedder_default_folder`) |
+| AC-4.1 | Tests: `/upload` over 30 MB and `/broadcast` over 2 MB give 413, nothing stored | Yes (2026-12-20: `test_upload_over_30_mb_rejected`, `test_broadcast_over_2_mb_rejected` and 4 more in `test_limits.py`) |
+| AC-4.2 | Test: a user near 60 minutes in the current UTC day gets 429, nothing stored; the previous day does not count | Yes (2026-12-20: `test_upload_over_quota_429`, `test_broadcast_over_quota_429` and 7 more in `test_limits.py`; in the real app in T12, a fourth 15.6-minute upload got 429) |
+| AC-4.3 | Test: the OpenAPI descriptions of `/upload` and `/broadcast` mention the limits | Yes (2026-12-20: `test_limits_in_openapi`, `test_quota_in_openapi`) |
 | AC-4.4 | Existing test (spec 004 AC-4.2) | Yes |
-| AC-5.1 | Test: `/addIWordsCsv` stores words with `lastDetectedBy` NULL | No |
-| AC-5.2 | `python -m pytest -v`: no test skipped with "spec 005" | No (6 skipped) |
-| AC-6.1 | `alembic upgrade head` on an empty database (test fixture) and on the dev volume | No |
-| AC-6.2 | Review of `specs/001-data-model/spec.md` and `docs/architecture.md` sections 2 and 3 | No |
-| AC-6.3 | Review of `requirements.txt` and constitution section 1 | No |
-| AC-7.1 | Review of `compose.yaml`; `docker inspect` shows the 2 GiB limit and no swap | No |
-| AC-7.2 | Measurement as in spec 004 T13, recorded in `docs/architecture.md` section 10 | No |
+| AC-5.1 | Test: `/addIWordsCsv` stores words with `lastDetectedBy` NULL | Yes (2026-12-20: `test_admin_add_iWords`) |
+| AC-5.2 | `python -m pytest -v`: no test skipped with "spec 005" | Yes (2026-12-20: full suite 212 passed, 0 skipped, 5 deselected benchmarks) |
+| AC-6.1 | `alembic upgrade head` on an empty database (test fixture) and on the dev volume | Yes (2026-12-20: `test_alembic_downgrade`, `test_check_alembic`, `test_columns_after_upgrade` on an empty database; the dev database is at head `9b48b92d96bf`) |
+| AC-6.2 | Review of `specs/001-data-model/spec.md` and `docs/architecture.md` sections 2 and 3 | Yes (2026-12-20, T13: spec 001 sections 2, 3, AC-1.2 and Q2; `docs/architecture.md` sections 1, 2, 3) |
+| AC-6.3 | Review of `requirements.txt` and constitution section 1 | Yes (2026-12-17, T2: `sentence-transformers==6.3.0` and `transformers==5.27.1` in `requirements.txt` and constitution section 1) |
+| AC-7.1 | Review of `compose.yaml`; `docker inspect` shows the 2 GiB limit and no swap | Yes (2026-12-20: `docker inspect` shows `Memory` and `MemorySwap` both 2147483648; in the container `memory.max` 2 GiB, `memory.swap.max` 0) |
+| AC-7.2 | Measurement as in spec 004 T13, recorded in `docs/architecture.md` section 10 | Yes (2026-12-20, T12: idle 577 MiB, `vanilla.wav` peak 695 MiB, 30 MB upload peak 1379 MiB, no OOM kill; `docs/architecture.md` section 10) |
 
 ## 6. Known gaps
 - **G1.** Ingestion inside the request makes `/upload` and `/cerrarRTsession` slower (MiniLM on CPU). No worker is planned (spec 009 was cut on 2026-12-20).

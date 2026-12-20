@@ -13,7 +13,6 @@ sqlalchemy==2.1.6
 bcrypt==5.0.0
 openai-whisper==20250625
 psycopg[binary]==3.3.6
-sqlalchemy_json==0.7.0
 pgvector==0.5.1
 alembic==1.20.1
 # Embeddings (spec 005): all-MiniLM-L6-v2, loaded once at startup.
