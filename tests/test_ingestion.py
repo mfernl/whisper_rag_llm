@@ -2,17 +2,18 @@
 
 T4: the chunker and the batch adapter, pure code (no database, no model, no Docker).
 T5: ingest_batch() on the test database (Docker) with the fake embedder.
+T8: the session adapter (pure) and ingest_session() (Docker, fake embedder).
 Times in TimedSegment and Chunk are integer milliseconds from the start of the
 source (AC-3.3).
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
 
 from app.ingestion import (Chunk, TimedSegment, batch_to_segments, build_chunks,
-                           ingest_batch)
-from app.models import BatchTranscription, TranscriptionEmbeddings
+                           ingest_batch, ingest_session, session_to_segments)
+from app.models import BatchTranscription, RealTimeSession, RealTimeTranscription
 from tests.helpers import chunk_rows
 
 # Don Quijote, chapter 1, as eight-second segments. Times in ms.
@@ -309,3 +310,128 @@ class TestIngestBatch:
         db_session.refresh(stored_batch)
         assert stored_batch.ingestion_status == "done"
         assert stored_batch.ingestion_attempts == 1
+
+
+# --- T8: real-time sessions (AC-3.2, AC-3.3, AC-3.5) -----------------------------------
+
+T0 = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)   # the session's created_at
+
+
+class TestSessionToSegments:
+
+    def test_each_request_is_shifted_by_its_offset(self):
+        """Spec 005 AC-3.3: a session segment's times are its own times plus its request's
+        offset, received_at - created_at, in ms; requests keep their received order."""
+        requests = [
+            (T0 + timedelta(seconds=1), [{"start": 0.0, "end": 1.5, "text": "uno"}]),
+            (T0 + timedelta(seconds=4), [{"start": 0.0, "end": 1.0, "text": "dos"},
+                                         {"start": 1.0, "end": 2.0, "text": "tres"}]),
+        ]
+
+        assert session_to_segments(T0, requests) == [
+            TimedSegment(1_000, 2_500, "uno"),
+            TimedSegment(4_000, 5_000, "dos"),
+            TimedSegment(5_000, 6_000, "tres"),
+        ]
+
+    def test_offset_is_rounded_to_whole_ms(self):
+        """Spec 005 AC-3.3: offsets are integer ms; received_at has microseconds, so the
+        offset is rounded (1.0006 s -> 1001 ms), like the batch times."""
+        requests = [(T0 + timedelta(microseconds=1_000_600),
+                     [{"start": 0.0, "end": 1.0, "text": "uno"}])]
+
+        assert session_to_segments(T0, requests) == [TimedSegment(1_001, 2_001, "uno")]
+
+    def test_no_requests_gives_no_segments(self):
+        """Spec 005 AC-3.4: a session closed without requests has nothing to chunk."""
+        assert session_to_segments(T0, []) == []
+
+
+# Three requests of a session, 16 s apart, each with one 15 s segment (the first also
+# has a "..."). Offsets 0, 16 and 32 s: the segments span 0-15, 16-31 and 32-47 s, so
+# there are two chunks, 0-31 s and 16-47 s (one segment of overlap), and each one holds
+# segments of two requests (AC-3.2).
+SESSION_REQUESTS = [
+    (T0, [{"start": 0.0, "end": 15.0, "text": "En un lugar de la mancha"},
+          {"start": 15.0, "end": 16.0, "text": "..."}]),
+    (T0 + timedelta(seconds=16), [{"start": 0.0, "end": 15.0, "text": "de cuyo nombre"}]),
+    (T0 + timedelta(seconds=32), [{"start": 0.0, "end": 15.0, "text": "no quiero acordarme"}]),
+]
+
+
+@pytest.fixture
+def closed_session(db_session, user):
+    """Supports spec 005 T8: a closed session with SESSION_REQUESTS stored, as
+    /cerrarRTsession or the sweeper leave it (ingestion pending, 0 attempts). The
+    requests are added in reverse order, so only ordering by received_at gives the
+    right chunks."""
+    session = RealTimeSession(session_id="articuno#T8", username=user.username,
+                              created_at=T0, closed_at=T0 + timedelta(minutes=5))
+    db_session.add(session)
+    for received_at, segments in reversed(SESSION_REQUESTS):
+        db_session.add(RealTimeTranscription(session_id=session.session_id,
+                                             received_at=received_at,
+                                             audio_duration_ms=15_000, segments=segments))
+    db_session.commit()
+    return session
+
+
+class TestIngestSession:
+
+    def test_chunks_span_requests_with_the_session_id(self, db_session, fake_embedder,
+                                                      closed_session):
+        """Spec 005 AC-3.2, AC-3.3: ingest_session() chunks all the session's requests in
+        received order, as one source: a chunk can hold segments of two requests, times
+        are ms from the session's creation, rows carry the session_id and no batch_id."""
+        ingest_session(db_session, fake_embedder, closed_session.session_id)
+
+        rows = chunk_rows(db_session, session_id=closed_session.session_id)
+        expected = build_chunks(session_to_segments(T0, SESSION_REQUESTS))
+        assert [(r.text, r.start_time, r.end_time) for r in rows] == [
+            (c.text, c.start_ms, c.end_ms) for c in expected]
+        assert [(r.text, r.start_time, r.end_time) for r in rows] == [
+            ("En un lugar de la mancha de cuyo nombre", 0, 31_000),
+            ("de cuyo nombre no quiero acordarme", 16_000, 47_000),
+        ]   # written out too: a wrong adapter would also change `expected` above
+        assert all(r.session_id == closed_session.session_id for r in rows)
+        assert all(r.batch_id is None for r in rows)
+
+    def test_success_sets_done_and_counts_the_attempt(self, db_session, fake_embedder,
+                                                      closed_session):
+        """Spec 005 AC-3.5: after a successful ingestion the session's status is "done"
+        and ingestion_attempts is 1; ingesting again replaces the chunks (no duplicates)."""
+        ingest_session(db_session, fake_embedder, closed_session.session_id)
+        once = [r.text for r in chunk_rows(db_session, session_id=closed_session.session_id)]
+        ingest_session(db_session, fake_embedder, closed_session.session_id)
+
+        again = [r.text for r in chunk_rows(db_session, session_id=closed_session.session_id)]
+        assert again == once
+        db_session.refresh(closed_session)
+        assert closed_session.ingestion_status == "done"
+        assert closed_session.ingestion_attempts == 2
+
+    def test_failure_sets_failed_and_keeps_the_requests(self, db_session, fake_embedder,
+                                                        closed_session):
+        """Spec 005 AC-3.5: if embedding fails, ingest_session() does not raise; no chunk
+        is stored, the status is "failed" after 1 attempt, and the stored requests stay."""
+        fake_embedder.fail = True
+
+        ingest_session(db_session, fake_embedder, closed_session.session_id)   # must not raise
+
+        assert chunk_rows(db_session, session_id=closed_session.session_id) == []
+        db_session.refresh(closed_session)
+        assert closed_session.ingestion_status == "failed"
+        assert closed_session.ingestion_attempts == 1
+        assert db_session.query(RealTimeTranscription).filter_by(
+            session_id=closed_session.session_id).count() == 3
+
+    def test_session_without_requests_is_done_without_the_model(self, db_session,
+                                                                 fake_embedder, rt):
+        """Spec 005 AC-3.4, AC-3.5: a session with no requests stores no chunk, does not
+        call the embedder, and ends as "done" (nothing failed)."""
+        ingest_session(db_session, fake_embedder, rt.session_id)
+
+        assert fake_embedder.calls == []
+        db_session.refresh(rt)
+        assert rt.ingestion_status == "done"
+        assert rt.ingestion_attempts == 1

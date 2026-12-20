@@ -789,11 +789,12 @@ def fake_wav():
 
 class TestSessionOwner:
 
-    def test_owner_closes_own_session(self, user_headers, api_client, rt_session_id):
+    def test_owner_closes_own_session(self, user_headers, ingesting_client, rt_session_id):
         """
         Spec 003 AC-3.5 (control case): the user who created a real-time session can close it.
+        (ingesting_client: closing also ingests the session, spec 005 T8.)
         """
-        response = close_rt_session(api_client, user_headers, rt_session_id)
+        response = close_rt_session(ingesting_client, user_headers, rt_session_id)
 
         assert response.status_code == 200
         assert response.json()["session_id"] == rt_session_id

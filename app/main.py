@@ -21,17 +21,19 @@ from sqlalchemy.orm import Session
 from app.database import get_db, SessionLocal, get_engine
 from app.config import get_secret_key, get_whisper_cache_dir
 from app.models import User, IWord, WordDetectionLog, BatchTranscription, RealTimeSession, time_now
-from app.sessions import (close_expired_sessions, close_session, full_transcription, get_owned_session,
-                          require_active, require_open, store_request, sweep_forever)
+from app.sessions import (close_expired_sessions, close_if_expired, close_session,
+                          full_transcription, get_owned_session, require_open, store_request,
+                          sweep_forever)
 from app.security import hash_password, verify_password
 import csv
 from contextlib import asynccontextmanager, suppress
+from functools import partial
 import threading
 import uuid
 from app.auth import (check_logout, check_refresh_token, create_access_token, create_refresh_token,
                       require_admin, require_user, revoke_family)
 from app.embeddings import Embedder, load_embedding_model
-from app.ingestion import ingest_batch
+from app.ingestion import ingest_batch, ingest_session
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
@@ -73,8 +75,8 @@ async def lifespan(app: FastAPI):
     # The sweeper closes expired real-time sessions (spec 005 AC-2.6). Kept on app.state:
     # the event loop holds only a weak reference to a task, so an unreferenced task can be
     # garbage-collected mid-run (Python docs, asyncio.create_task). sweep_once is looked up
-    # here, at startup, so tests can replace it.
-    app.state.sweeper = asyncio.create_task(sweep_forever(sweep_once))
+    # here, at startup, so tests can replace it; partial() gives it the embedder (T8).
+    app.state.sweeper = asyncio.create_task(sweep_forever(partial(sweep_once, app.state.embedder)))
     try:
         yield
     finally:
@@ -91,12 +93,24 @@ async def lifespan(app: FastAPI):
 app = FastAPI(docs_url=None, redoc_url=None, lifespan=lifespan)
 
 
-def sweep_once() -> list[str]:
-    """One sweeper pass (spec 005 AC-2.6): close the expired sessions and return their ids.
-    Runs in a worker thread, so it opens its own SessionLocal() (a Session must not be
-    shared between threads). T8 adds the ingestion of the closed sessions."""
+def sweep_once(embedder: Embedder) -> list[str]:
+    """One sweeper pass (spec 005 AC-2.6, AC-3.2): close the expired sessions, ingest each
+    one, and return their ids. Runs in a worker thread, so it opens its own SessionLocal()
+    (a Session must not be shared between threads). ingest_session() handles an embedding
+    error itself (status "failed"), so one bad session doesn't stop the others."""
     with SessionLocal() as db:
-        return close_expired_sessions(db, time_now())
+        closed = close_expired_sessions(db, time_now())
+        for session_id in closed:
+            ingest_session(db, embedder, session_id)
+        return closed
+
+
+def ingest_session_in_own_session(embedder: Embedder, session_id: str) -> None:
+    """Run ingest_session() with a new database session (spec 005 AC-3.2, plan section
+    5.3), like ingest_batch_in_own_session(). The close was committed before, so this
+    session can see it."""
+    with SessionLocal() as db:
+        ingest_session(db, embedder, session_id)
 
 def load_iwords(db:Session):
     global IWORDS_CACHE
@@ -147,22 +161,34 @@ def create_rt_session(user: User = Depends(require_user), db: Session = Depends(
 
 
 @app.get("/cerrarRTsession")
-def close_rt_session(RTsession_id, user: User = Depends(require_user), db: Session = Depends(get_db)):
-    """Closes the user's open session and returns its text in received order (spec 005
-    AC-2.3); a closed session gets 409 (plan section 4.2), and so does an expired one,
-    which is closed first at its deadline (AC-2.7). The row lock makes a close and a
-    /broadcast of the same session wait for each other. A plain def (blocking queries)."""
+def close_rt_session(RTsession_id, request: Request, user: User = Depends(require_user),
+                     db: Session = Depends(get_db)):
+    """Closes the user's open session, ingests it, and returns its text in received order
+    (spec 005 AC-2.3, AC-3.2); a closed session gets 409 (plan section 4.2), and so does an
+    expired one, which is closed first at its deadline and ingested (AC-2.7). The row lock
+    makes a close and a /broadcast of the same session wait for each other.
+
+    A plain def: FastAPI runs it in a worker thread, so the blocking queries and MiniLM
+    don't block the event loop, and the ingestion is called directly (no to_thread)."""
     now = time_now()
     session = get_owned_session(db, RTsession_id, user, lock=True)
-    require_active(db, session, now)
+    if close_if_expired(db, session, now):   # AC-2.7
+        db.commit()   # keep the close: the 409 below makes get_db roll back the rest
+        ingest_session_in_own_session(request.app.state.embedder, RTsession_id)
+    require_open(session)
     close_session(db, session, now)
     text = full_transcription(db, RTsession_id)
     db.commit()   # also releases the lock
+    # After the commit, so the ingestion's own session sees the close. An embedding error
+    # marks the session "failed" and the user still gets the text (AC-3.5).
+    ingest_session_in_own_session(request.app.state.embedder, RTsession_id)
     return {"session_id": RTsession_id, "full_transcription": text}
 
 
 @app.put("/broadcast")
-async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
+async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetection: bool,
+                           request: Request, user: User = Depends(require_user),
+                           db: Session = Depends(get_db)):
     """Transcribes one chunk of an open session and stores it before answering (spec 005
     AC-2.2). Plan section 4.2: lock the session and check it is open, release the lock
     while Whisper runs (seconds), then lock and check again before storing, in case the
@@ -177,7 +203,11 @@ async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetecti
     if not uploaded_file.filename.lower().endswith(".wav"):
         raise HTTPException(status_code=400, detail=NON_WAV_DETAIL)
 
-    require_active(db, session, received_at)   # closed, or expired and closed now: 409 (AC-2.7)
+    if close_if_expired(db, session, received_at):   # AC-2.7: close it, ingest it, then 409
+        db.commit()   # keep the close: the 409 below makes get_db roll back the rest
+        await asyncio.to_thread(ingest_session_in_own_session, request.app.state.embedder,
+                                RTsession_id)
+    require_open(session)
     db.commit()   # releases the lock: no lock is held while Whisper runs
 
     chunk = await uploaded_file.read()

@@ -122,6 +122,13 @@
   - One end-to-end test with the real `tiny` model: a session of several requests from a fixture, closed, chunks stored.
 - **Done when:** new tests pass.
 - **Commit:** `feat(ingestion): embed real-time sessions when they close`
+- **Done 2026-12-20:** 10 new tests (`test_ingestion.py`: 3 for the adapter, 4 for `ingest_session()`; `test_sessions.py`: 3), plus ingestion checks in the expired-close tests and in `test_realtime_session_flow` (real `tiny` model, so Whisper runs once for spec 004 and 005); full suite 193 passed, 0 skipped, 5 deselected. Notes:
+  - `session_to_segments(created_at, [(received_at, segments), ...])` reuses `batch_to_segments()` and shifts each request by its offset, rounded to whole ms.
+  - `ingest_session()` repeats the steps of `ingest_batch()` (one transaction, delete then insert, done / failed, attempts + 1). Merging the two into one function would change `ingest_batch()`: left for Marco to decide.
+  - Ingestion runs wherever a session closes: after the commit in `/cerrarRTsession`; between the close and the 409 when a request finds an expired session (`/broadcast` through `asyncio.to_thread`, `/cerrarRTsession` directly); and in `sweep_once(embedder)` for each session the pass closed. Each time with its own `SessionLocal()` (plan section 5.3).
+  - `/cerrarRTsession` is a plain `def`, which FastAPI runs in a worker thread, so it calls the ingestion directly; plan section 5.3 said "through `asyncio.to_thread`", which only `/broadcast` (async) needs.
+  - `require_active()` (T7) removed: the ingestion has to run between the close and the 409, and it needs the embedder, which `sessions.py` doesn't know. The endpoints call `close_if_expired()` and `require_open()` themselves.
+  - The embedder is read from `app.state` only where ingestion runs, so 403/404/409 answers don't need it. Tests whose session gets closed use `ingesting_client` (fake embedder, `SessionLocal` on the test database). `chunk_rows()` takes `session_id=` too.
 
 ### T9. Retry failed ingestion (not done: moved to spec gap G5, 2026-12-20)
 - **Why not:** decided 2026-12-20 to finish the project by mid-January 2027. A failed ingestion keeps its transcription and its `failed` status, so a retry can be added later without a migration. The steps below stay as the starting point.

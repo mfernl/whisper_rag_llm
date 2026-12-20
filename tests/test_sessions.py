@@ -1,6 +1,8 @@
 """Spec 005 R2: real-time sessions kept in the database (T6, plan section 4.2, ADR 0002),
 and their expiry: the deadline, expired-on-request and the sweeper (T7, plan sections 4.1,
-4.3).
+4.3), and their ingestion when they close (T8). Tests whose session gets closed use
+ingesting_client: closing ingests, which needs the app's embedder and SessionLocal on the
+test database.
 
 Whisper is faked (fake_transcription): these tests check what is stored and when, not
 what Whisper hears; test_fastapi.py has the real-model session flow (spec 004 AC-4.3).
@@ -19,7 +21,7 @@ from app.auth import create_access_token
 from app.models import RealTimeSession, RealTimeTranscription, time_now
 from app.sessions import (RTSESSION_EXP, close_expired_sessions, close_session,
                           session_deadline, sweep_forever)
-from tests.helpers import bearer, close_rt_session, create_rt_session, silent_wav
+from tests.helpers import bearer, chunk_rows, close_rt_session, create_rt_session, silent_wav
 
 
 @pytest.fixture
@@ -86,15 +88,15 @@ def test_broadcast_stores_one_row_per_request(api_client, db_session, user_heade
     assert all(r.received_at >= before for r in rows)
 
 
-def test_close_returns_texts_in_order_and_sets_closed_at(api_client, db_session, user_headers,
+def test_close_returns_texts_in_order_and_sets_closed_at(ingesting_client, db_session, user_headers,
                                                          fake_transcription):
     """Spec 005 AC-2.3: /cerrarRTsession records the close date-time and returns the
     text built from the stored rows, in received order."""
-    session_id = create_rt_session(api_client, user_headers)
+    session_id = create_rt_session(ingesting_client, user_headers)
     for _ in range(3):
-        assert broadcast(api_client, user_headers, session_id).status_code == 200
+        assert broadcast(ingesting_client, user_headers, session_id).status_code == 200
 
-    response = close_rt_session(api_client, user_headers, session_id)
+    response = close_rt_session(ingesting_client, user_headers, session_id)
 
     assert response.status_code == 200
     assert response.json() == {"session_id": session_id, "full_transcription": "uno dos tres"}
@@ -102,7 +104,8 @@ def test_close_returns_texts_in_order_and_sets_closed_at(api_client, db_session,
     assert row.closed_at is not None
 
 
-def test_owner_and_404_read_from_database(api_client, db_session, user, user_headers, other_user):
+def test_owner_and_404_read_from_database(ingesting_client, db_session, user, user_headers,
+                                          other_user):
     """Spec 005 AC-2.4: the owner check reads rt_session, not memory. A row inserted
     straight into the database (never seen by the API) can be closed by its owner and
     gets 403 for another user; an unknown id gets 404."""
@@ -110,18 +113,19 @@ def test_owner_and_404_read_from_database(api_client, db_session, user, user_hea
     db_session.commit()
     zapdos = bearer(create_access_token(other_user.username))
 
-    assert close_rt_session(api_client, zapdos, "7#articuno").status_code == 403
-    assert close_rt_session(api_client, user_headers, "0#nobody").status_code == 404
-    assert close_rt_session(api_client, user_headers, "7#articuno").status_code == 200
+    assert close_rt_session(ingesting_client, zapdos, "7#articuno").status_code == 403
+    assert close_rt_session(ingesting_client, user_headers, "0#nobody").status_code == 404
+    assert close_rt_session(ingesting_client, user_headers, "7#articuno").status_code == 200
 
 
-def test_broadcast_on_closed_session_rejected(api_client, db_session, user_headers, fake_transcription):
+def test_broadcast_on_closed_session_rejected(ingesting_client, db_session, user_headers,
+                                              fake_transcription):
     """Spec 005 AC-2.5: /broadcast on a closed session answers 409 and stores nothing;
     the check runs before Whisper, so nothing is transcribed either."""
-    session_id = create_rt_session(api_client, user_headers)
-    assert close_rt_session(api_client, user_headers, session_id).status_code == 200
+    session_id = create_rt_session(ingesting_client, user_headers)
+    assert close_rt_session(ingesting_client, user_headers, session_id).status_code == 200
 
-    response = broadcast(api_client, user_headers, session_id)
+    response = broadcast(ingesting_client, user_headers, session_id)
 
     assert response.status_code == 409
     assert response.json() == {"detail": "The session is closed"}
@@ -129,14 +133,14 @@ def test_broadcast_on_closed_session_rejected(api_client, db_session, user_heade
     assert fake_transcription == []
 
 
-def test_close_twice_rejected(api_client, db_session, user_headers):
+def test_close_twice_rejected(ingesting_client, db_session, user_headers):
     """Spec 005 plan section 4.2: closing a closed session answers 409 (same rule as
     /broadcast) and keeps the first close time."""
-    session_id = create_rt_session(api_client, user_headers)
-    assert close_rt_session(api_client, user_headers, session_id).status_code == 200
+    session_id = create_rt_session(ingesting_client, user_headers)
+    assert close_rt_session(ingesting_client, user_headers, session_id).status_code == 200
     first = db_session.query(RealTimeSession).filter_by(session_id=session_id).one().closed_at
 
-    response = close_rt_session(api_client, user_headers, session_id)
+    response = close_rt_session(ingesting_client, user_headers, session_id)
 
     assert response.status_code == 409
     db_session.expire_all()
@@ -186,7 +190,7 @@ def restartable_app(api_client, fake_embedder, ingestion_on_test_db, monkeypatch
     monkeypatch.setattr(main, "IWORDS_CACHE", [])   # lifespan's load_iwords() replaces it
     # The sweeper would share db_session's connection with the requests, from another
     # thread: off here. test_sweeper_first_pass_runs_at_startup turns it back on.
-    monkeypatch.setattr(main, "sweep_once", lambda: [])
+    monkeypatch.setattr(main, "sweep_once", lambda embedder: [])
     return main.app
 
 
@@ -276,38 +280,42 @@ def test_close_expired_sessions_closes_only_idle_ones(db_session, user):
     }
 
 
-def test_broadcast_to_expired_session_closes_it(api_client, db_session, user, user_headers,
+def test_broadcast_to_expired_session_closes_it(ingesting_client, db_session, user, user_headers,
                                                  fake_transcription):
     """Spec 005 AC-2.7: /broadcast to a session that expired but is not closed yet closes
-    it (closed_at = its deadline), answers 409 as for a closed session, and stores and
-    transcribes nothing."""
+    it (closed_at = its deadline) and ingests it (AC-3.2), answers 409 as for a closed
+    session, and stores and transcribes nothing."""
     created = time_now() - 2 * EXP
     add_session(db_session, user.username, "late#articuno", created_at=created)
 
-    response = broadcast(api_client, user_headers, "late#articuno")
+    response = broadcast(ingesting_client, user_headers, "late#articuno")
 
     assert response.status_code == 409
     assert response.json() == {"detail": "The session is closed"}
     db_session.expire_all()
     row = db_session.query(RealTimeSession).filter_by(session_id="late#articuno").one()
     assert row.closed_at == created + EXP
+    assert row.ingestion_status == "done"   # closed, so ingested (AC-3.2); no requests
     assert stored_requests(db_session, "late#articuno") == []
     assert fake_transcription == []
 
 
-def test_close_of_expired_session_rejected(api_client, db_session, user, user_headers):
+def test_close_of_expired_session_rejected(ingesting_client, db_session, user, user_headers):
     """Spec 005 AC-2.7: /cerrarRTsession on an expired, not yet closed session closes it
-    with closed_at = its deadline (not the time of this call) and answers 409."""
+    with closed_at = its deadline (not the time of this call), ingests it (AC-3.2) and
+    answers 409."""
     created = time_now() - 2 * EXP
     add_session(db_session, user.username, "late#articuno", created_at=created)
     add_request(db_session, "late#articuno", created + EXP / 2)
 
-    response = close_rt_session(api_client, user_headers, "late#articuno")
+    response = close_rt_session(ingesting_client, user_headers, "late#articuno")
 
     assert response.status_code == 409
     db_session.expire_all()
     row = db_session.query(RealTimeSession).filter_by(session_id="late#articuno").one()
     assert row.closed_at == created + EXP / 2 + EXP
+    assert row.ingestion_status == "done"   # closed, so ingested (AC-3.2)
+    assert [r.text for r in chunk_rows(db_session, session_id="late#articuno")] == ["hola"]
 
 
 def test_sweeper_first_pass_runs_at_startup(restartable_app, db_session, user, monkeypatch):
@@ -319,9 +327,9 @@ def test_sweeper_first_pass_runs_at_startup(restartable_app, db_session, user, m
     finished = threading.Event()
     results = []
 
-    def sweep_and_signal():
+    def sweep_and_signal(embedder):
         try:
-            results.append(REAL_SWEEP_ONCE())
+            results.append(REAL_SWEEP_ONCE(embedder))
         finally:
             finished.set()
 
@@ -334,6 +342,7 @@ def test_sweeper_first_pass_runs_at_startup(restartable_app, db_session, user, m
     db_session.expire_all()
     row = db_session.query(RealTimeSession).filter_by(session_id="down#articuno").one()
     assert row.closed_at == created + EXP
+    assert row.ingestion_status == "done"   # the sweeper ingests what it closes (T8)
 
 
 def test_failing_pass_does_not_stop_the_sweeper(caplog):
@@ -359,3 +368,59 @@ def test_failing_pass_does_not_stop_the_sweeper(caplog):
 
     assert len(calls) >= 2
     assert "database down" in caplog.text
+
+
+
+# --- T8: ingestion when a session closes (AC-2.3, AC-3.2) ------------------------------
+
+def test_close_ingests_the_session(ingesting_client, db_session, user_headers,
+                                   fake_transcription, fake_embedder):
+    """Spec 005 AC-2.3, AC-3.2: /cerrarRTsession ingests the closed session before
+    answering: its requests become chunks with the session_id, and its status is "done"
+    after 1 attempt."""
+    session_id = create_rt_session(ingesting_client, user_headers)
+    for _ in range(2):
+        assert broadcast(ingesting_client, user_headers, session_id).status_code == 200
+
+    assert close_rt_session(ingesting_client, user_headers, session_id).status_code == 200
+
+    rows = chunk_rows(db_session, session_id=session_id)
+    assert [r.text for r in rows] == ["uno dos"]
+    row = db_session.query(RealTimeSession).filter_by(session_id=session_id).one()
+    assert (row.ingestion_status, row.ingestion_attempts) == ("done", 1)
+    assert len(fake_embedder.calls) == 1
+
+
+def test_close_answers_when_ingestion_fails(ingesting_client, db_session, user_headers,
+                                            fake_transcription, fake_embedder):
+    """Spec 005 AC-3.5: if embedding fails at close, /cerrarRTsession still answers 200
+    with the full transcription; the session is closed and its status is "failed"."""
+    session_id = create_rt_session(ingesting_client, user_headers)
+    assert broadcast(ingesting_client, user_headers, session_id).status_code == 200
+    fake_embedder.fail = True
+
+    response = close_rt_session(ingesting_client, user_headers, session_id)
+
+    assert response.status_code == 200
+    assert response.json()["full_transcription"] == "uno"
+    db_session.expire_all()
+    row = db_session.query(RealTimeSession).filter_by(session_id=session_id).one()
+    assert row.closed_at is not None
+    assert row.ingestion_status == "failed"
+
+
+def test_sweep_once_ingests_the_sessions_it_closes(db_session, user, fake_embedder,
+                                                    ingestion_on_test_db):
+    """Spec 005 AC-2.6, AC-3.2: a sweeper pass closes the expired session and ingests it
+    with the embedder it is given; an open, active session is not touched."""
+    created = time_now() - 2 * EXP
+    add_session(db_session, user.username, "idle#articuno", created_at=created)
+    add_request(db_session, "idle#articuno", created + EXP / 2, text="adiós")
+    add_session(db_session, user.username, "active#articuno", created_at=time_now())
+
+    assert REAL_SWEEP_ONCE(fake_embedder) == ["idle#articuno"]
+
+    assert [r.text for r in chunk_rows(db_session, session_id="idle#articuno")] == ["adiós"]
+    db_session.expire_all()
+    status = {r.session_id: r.ingestion_status for r in db_session.query(RealTimeSession)}
+    assert status == {"idle#articuno": "done", "active#articuno": "pending"}

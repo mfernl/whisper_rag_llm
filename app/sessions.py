@@ -2,9 +2,9 @@
 
 A service module: the endpoints in main.py stay thin, and the sweeper calls the same
 functions. Most functions don't commit; the caller decides when, because a commit also
-releases the row lock taken by get_owned_session(..., lock=True). The two that commit say
-so: require_active() (its close must survive the 409 that follows) and
-close_expired_sessions() (one commit per session, the sweeper's unit of work).
+releases the row lock taken by get_owned_session(..., lock=True). The one that commits says
+so: close_expired_sessions() (one commit per session, the sweeper's unit of work).
+Ingestion is not called from here: it needs the embedder, which main.py owns.
 
 Expiry (plan section 4.1): a session's deadline is its last request (or its creation, if
 it has none) + RTSESSION_EXP seconds. It is derived, never stored, so each stored request
@@ -126,22 +126,9 @@ def close_if_expired(db: Session, session: RealTimeSession, now: datetime) -> bo
     return close_session(db, session, deadline)
 
 
-def require_active(db: Session, session: RealTimeSession, now: datetime) -> None:
-    """For a request that touches the session (spec 005 AC-2.5, AC-2.7): an expired, still
-    open session is closed first; then a closed session gets 409.
-
-    COMMITS the close before raising: the HTTPException makes get_db close the database
-    session, which rolls back whatever is not committed. The commit also releases the
-    row lock, which is fine because the request ends here.
-    """
-    if close_if_expired(db, session, now):
-        db.commit()
-    require_open(session)
-
-
 def close_expired_sessions(db: Session, now: datetime) -> list[str]:
     """Close every open session whose deadline is at or before `now`, at its deadline
-    (spec 005 AC-2.6). Returns the session_ids this call closed (T8 ingests them).
+    (spec 005 AC-2.6). Returns the session_ids this call closed; main.sweep_once() ingests them.
 
     One query finds the candidates (open sessions only, so few rows). Then each one is
     locked, its deadline read again, and closed: a /broadcast that stored a request after

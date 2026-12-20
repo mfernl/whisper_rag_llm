@@ -1,17 +1,20 @@
 """Ingestion of transcriptions: chunks, embeddings and their rows (spec 005, plan
 sections 5.1 and 5.3).
 
-Functional core, imperative shell: the adapters (batch_to_segments) and build_chunks()
-are pure functions, no database and no model, so their rules are tested without Docker;
-ingest_batch() is the shell that embeds the chunks and writes them to the database.
+Functional core, imperative shell: the adapters (batch_to_segments, session_to_segments)
+and build_chunks() are pure functions, no database and no model, so their rules are tested
+without Docker; ingest_batch() and ingest_session() are the shell that embeds the chunks
+and writes them to the database.
 """
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy.orm import Session
 
 from app.embeddings import Embedder, embed_texts
-from app.models import BatchTranscription, TranscriptionEmbeddings
+from app.models import (BatchTranscription, RealTimeSession, RealTimeTranscription,
+                        TranscriptionEmbeddings)
 
 # One logger per module: each record carries the name "app.ingestion".
 logger = logging.getLogger(__name__)
@@ -48,6 +51,24 @@ def batch_to_segments(segments: list[dict]) -> list[TimedSegment]:
             text=segment["text"],
         )
         tsegments.append(ts)
+    return tsegments
+
+
+def session_to_segments(created_at: datetime,
+                        requests: list[tuple[datetime, list[dict]]]) -> list[TimedSegment]:
+    """Turn a session's stored requests into one list of TimedSegments (spec 005 AC-3.3).
+
+    `requests` is (received_at, stored segments) per request, in received order. Each
+    request's segments start at 0, so they are shifted by the request's offset,
+    received_at - created_at, rounded to whole ms. The result is one timeline from the
+    session's creation, which build_chunks() then cuts like a batch (AC-3.2).
+    """
+    tsegments = []
+    for received_at, segments in requests:
+        offset_ms = round((received_at - created_at).total_seconds() * 1000)
+        for segment in batch_to_segments(segments):
+            tsegments.append(TimedSegment(segment.start_ms + offset_ms,
+                                          segment.end_ms + offset_ms, segment.text))
     return tsegments
 
 
@@ -140,4 +161,40 @@ def ingest_batch(db: Session, embedder: Embedder, b_id: str) -> None:
         b_transcription.ingestion_status = "failed"
         b_transcription.ingestion_attempts += 1
         db.add(b_transcription)
+        db.commit()
+
+
+def ingest_session(db: Session, embedder: Embedder, s_id: str) -> None:
+    """Chunk, embed and store one closed real-time session (spec 005 AC-3.2, AC-3.5).
+
+    Same steps and same error handling as ingest_batch(): delete the session's old chunks
+    and insert the new ones in one transaction, status "done" or "failed", attempts + 1,
+    never raises for an embedding error (the close still answers, Q10). The requests are
+    read in received order (id breaks ties, as in sessions.full_transcription()) and
+    become one timeline (session_to_segments), so a chunk can span requests.
+    """
+    try:
+        session = db.query(RealTimeSession).filter_by(session_id=s_id).one()
+        requests = (db.query(RealTimeTranscription)
+                    .filter_by(session_id=s_id)
+                    .order_by(RealTimeTranscription.received_at, RealTimeTranscription.id)
+                    .all())
+        segments = session_to_segments(session.created_at,
+                                       [(r.received_at, r.segments) for r in requests])
+        chunks = build_chunks(segments)
+        embeddings = embed_texts(embedder, [c.text for c in chunks]) if chunks else []
+        db.query(TranscriptionEmbeddings).filter_by(session_id=s_id).delete()
+        for chunk, vector in zip(chunks, embeddings, strict=True):
+            db.add(TranscriptionEmbeddings(session_id=s_id, embedding=vector,
+                                           start_time=chunk.start_ms, end_time=chunk.end_ms,
+                                           text=chunk.text))
+        session.ingestion_status = "done"
+        session.ingestion_attempts += 1
+        db.commit()
+    except Exception:
+        logger.exception("Ingestion of session %s failed", s_id)
+        db.rollback()
+        session = db.query(RealTimeSession).filter_by(session_id=s_id).one()
+        session.ingestion_status = "failed"
+        session.ingestion_attempts += 1
         db.commit()

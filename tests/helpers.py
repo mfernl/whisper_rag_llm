@@ -45,11 +45,14 @@ def close_rt_session(client, headers, session_id):
     return client.get("/cerrarRTsession", headers=headers, params={"RTsession_id": session_id})
 
 
-def chunk_rows(db_session, batch_id):
-    """Supports spec 005 T5: the trcpt_embedding rows of one batch, in time order, read
-    again from the database (expire_all drops the session's cached copies)."""
+def chunk_rows(db_session, batch_id=None, *, session_id=None):
+    """Supports spec 005 T5, T8: the trcpt_embedding rows of one batch (batch_id) or one
+    real-time session (session_id), in time order, read again from the database
+    (expire_all drops the session's cached copies)."""
+    assert (batch_id is None) != (session_id is None), "give exactly one source"
     db_session.expire_all()
+    source = {"batch_id": batch_id} if batch_id is not None else {"session_id": session_id}
     return (db_session.query(TranscriptionEmbeddings)
-            .filter_by(batch_id=batch_id)
+            .filter_by(**source)
             .order_by(TranscriptionEmbeddings.start_time)
             .all())

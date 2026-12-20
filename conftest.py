@@ -272,7 +272,7 @@ def transcribing_client(db_session, whisper_model, monkeypatch, fake_embedder,
 
     # The sweeper (spec 005 T7) would use db_session's connection from another thread,
     # at the same time as the requests: off. tests/test_sessions.py tests it.
-    monkeypatch.setattr(main, "sweep_once", lambda: [])
+    monkeypatch.setattr(main, "sweep_once", lambda embedder: [])
 
     # Same as api_client: the endpoints use the test's db_session.
     def override_get_db():

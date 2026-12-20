@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from app.auth import create_access_token
-from app.models import BatchTranscription, IWord
+from app.models import BatchTranscription, IWord, RealTimeSession
 from jiwer import (
     wer, Compose, ToLowerCase, RemovePunctuation, RemoveMultipleSpaces, Strip,
     ReduceToListOfListOfWords,
@@ -180,11 +180,13 @@ def test_broadcast_rejects_non_wav(transcribing_client, user_headers, no_transcr
     assert response.json() == NON_WAV_DETAIL
 
 
-def test_realtime_session_flow(transcribing_client, user_headers):
-    """Spec 004 AC-4.3: create a session, send every chunk in audio_chopeado/ to
-    /broadcast (200 each, same session id), close it: 200 and a non-empty
-    full_transcription. sorted(): os.listdir/glob order is arbitrary, so every machine
-    sends the chunks in the same order (full_transcription follows that order)."""
+def test_realtime_session_flow(transcribing_client, user_headers, db_session):
+    """Spec 004 AC-4.3, spec 005 AC-3.2: create a session, send every chunk in
+    audio_chopeado/ to /broadcast (200 each, same session id), close it: 200 and a
+    non-empty full_transcription. sorted(): os.listdir/glob order is arbitrary, so every
+    machine sends the chunks in the same order (full_transcription follows that order).
+    With the real tiny model, the close also ingests the session (fake embedder): chunks
+    with the session_id and integer times, status "done". One test, so Whisper runs once."""
     chunks = sorted(CHUNKS_DIR.glob("*.wav"))
     assert chunks, f"no chunks in {CHUNKS_DIR}"   # otherwise the loop below checks nothing
     session_id = create_rt_session(transcribing_client, user_headers)
@@ -200,6 +202,12 @@ def test_realtime_session_flow(transcribing_client, user_headers):
     body = response.json()
     assert body["session_id"] == session_id
     assert body["full_transcription"].strip()
+
+    rows = chunk_rows(db_session, session_id=session_id)
+    assert rows, "the closed session produced no chunks"
+    assert all(isinstance(r.start_time, int) and r.start_time <= r.end_time for r in rows)
+    session = db_session.query(RealTimeSession).filter_by(session_id=session_id).one()
+    assert session.ingestion_status == "done"
 
 
 def test_broadcast_after_close_rejected(transcribing_client, user_headers, no_transcription):
