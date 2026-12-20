@@ -260,6 +260,10 @@ def transcribing_client(db_session, whisper_model, monkeypatch, fake_embedder,
     # Real-time sessions live in the database since spec 005 T6, so db_session's rollback
     # throws them away: nothing to reset here.
 
+    # The sweeper (spec 005 T7) would use db_session's connection from another thread,
+    # at the same time as the requests: off. tests/test_sessions.py tests it.
+    monkeypatch.setattr(main, "sweep_once", lambda: [])
+
     # Same as api_client: the endpoints use the test's db_session.
     def override_get_db():
         yield db_session

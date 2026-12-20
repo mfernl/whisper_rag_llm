@@ -96,6 +96,7 @@
   - The expiry code in `/broadcast` is removed with the dict; T7 brings expiry back from the database.
   - `sqlalchemy_json` is no longer imported anywhere; remove it from `requirements.txt` in T13.
   - English (2026-12-20): the error messages of the session endpoints, `/broadcast` and `/upload` (tests updated), and the variable, comment and function names in `/broadcast`, `/upload` and `iword_detection()`. Endpoint paths and response keys stay as they are (spec 005 section 2, out of scope). `user_headers` moved to `conftest.py`, shared by `test_fastapi.py` and `test_sessions.py`.
+  - 2026-12-20 (in T7): `test_no_sessions_in_memory` (AC-2.9) deleted. AC-2.9 was checked once with `grep sesiones app`; a criterion about removed code gets no permanent test (constitution v4.3.0).
 
 ### T7. Expiry and the sweeper
 - **Closes:** AC-2.6, AC-2.7, the `timedelta(RTSESSION_EXP)` bug · **Depends on:** T6.
@@ -105,6 +106,13 @@
   - `lifespan`: start the task, keep it on `app.state.sweeper`; after `yield`, cancel and await it.
 - **Done when:** new tests pass; with `RTSESSION_EXP` lowered by hand in `app/main.py` (not committed), a session left idle is closed by the sweeper (seen in the database), then the value is restored.
 - **Commit:** `feat(sessions): close expired sessions in a background task`
+- **Done 2026-12-20:** 6 new tests in `tests/test_sessions.py` (and the AC-2.9 test deleted, see T6); full suite 183 passed, 0 skipped, 5 deselected. Notes:
+  - `app/sessions.py`: `RTSESSION_EXP` (moved from `main.py`) and `SWEEP_INTERVAL_SECS`; `session_deadline()`, `close_if_expired()`, `require_active()` (commits the close before its 409, otherwise `get_db`'s rollback would undo it), `close_expired_sessions(db, now)` (returns the closed ids for T8; locks each candidate and reads its deadline again before closing; one commit per session), `sweep_forever(sweep, interval_secs)` (the pass is injected, so a test can make it fail).
+  - `main.py`: `sweep_once()` opens its own `SessionLocal()` (worker thread); `lifespan` keeps the task on `app.state.sweeper`, cancels and awaits it at shutdown. `/broadcast` checks expiry at `received_at`; the second check (after Whisper) only checks "closed", because storing the request moves the deadline.
+  - `/cerrarRTsession` on an expired session answers 409 after closing it at its deadline, as spec AC-2.7 says. Plan section 4.2 said it would return the texts; the plan now follows the spec.
+  - `transcribing_client` and `restartable_app` replace `sweep_once` with a no-op: the sweeper thread would share `db_session`'s connection with the requests.
+  - `alembic/env.py`: `fileConfig(..., disable_existing_loggers=False)`. When `pg_engine` migrates inside the pytest process, `fileConfig` disabled every logger that already existed, so the sweeper's error log never showed (found by the log test).
+  - Checked on the dev database: no value lowered; an `rt_session` row inserted with `created_at` 2 hours ago was closed by the sweeper's first pass at API startup, `closed_at` = `created_at` + 1 h. Row deleted afterwards.
 
 ### T8. Ingest sessions at close
 - **Closes:** AC-3.2, AC-3.3 (session times), AC-2.3 (ingestion part) · **Depends on:** T5, T7.

@@ -128,7 +128,7 @@ Conversion `"2.40"` → `2.4` in one small function, `to_stored_segments(out)`, 
   2. **lock the session row** (`SELECT ... FOR UPDATE`, [PostgreSQL: the locking clause](https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE)); closed → 409 (AC-2.5); expired → close it (section 4.3), then 409 (AC-2.7); commit (releases the lock);
   3. decode, quota, transcribe, **without** holding the lock (a transcription takes seconds);
   4. lock again, and if the sweeper closed the session in the meantime → 409 and nothing stored; otherwise insert the `realtime_transcription` row, commit, respond.
-- `/cerrarRTsession`: owner check; lock; already closed → 409 (same rule as `/broadcast`); expired → close with `closed_at` = deadline; otherwise `closed_at = now`. Return the texts in received order, then ingest (AC-2.3, AC-3.2).
+- `/cerrarRTsession`: owner check; lock; already closed → 409 (same rule as `/broadcast`); expired → close with `closed_at` = deadline, then 409 (AC-2.7; changed in T7, this line used to return the texts); otherwise `closed_at = now`. Return the texts in received order, then ingest (AC-2.3, AC-3.2).
 
 ### 4.3 `close_session` and the sweeper (AC-2.6)
 - `close_session(db, session, closed_at)`: `UPDATE rt_session SET closed_at = :t WHERE id = :id AND closed_at IS NULL`; if no row changed, someone else closed it first, and the caller does nothing more. This makes closing **idempotent**, so the sweeper and a request racing on the same session can't close or ingest it twice.

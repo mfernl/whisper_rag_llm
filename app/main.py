@@ -21,10 +21,11 @@ from sqlalchemy.orm import Session
 from app.database import get_db, SessionLocal, get_engine
 from app.config import get_secret_key, get_whisper_cache_dir
 from app.models import User, IWord, WordDetectionLog, BatchTranscription, RealTimeSession, time_now
-from app.sessions import close_session, full_transcription, get_owned_session, require_open, store_request
+from app.sessions import (close_expired_sessions, close_session, full_transcription, get_owned_session,
+                          require_active, require_open, store_request, sweep_forever)
 from app.security import hash_password, verify_password
 import csv
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 import threading
 import uuid
 from app.auth import (check_logout, check_refresh_token, create_access_token, create_refresh_token,
@@ -35,7 +36,6 @@ warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
 LOAD_MODEL = "tiny"
-RTSESSION_EXP = 3600
 WHISPER_VERSION = "v20240930"
 CONNECTED_CLIENTS = 0
 QUERIES_RECEIVED = 0
@@ -70,15 +70,33 @@ async def lifespan(app: FastAPI):
     app.state.embedder = load_embedding_model()
     app.state.worker = Thread(target=transcription_worker, args=(app.state.model,), daemon=True)
     app.state.worker.start()
+    # The sweeper closes expired real-time sessions (spec 005 AC-2.6). Kept on app.state:
+    # the event loop holds only a weak reference to a task, so an unreferenced task can be
+    # garbage-collected mid-run (Python docs, asyncio.create_task). sweep_once is looked up
+    # here, at startup, so tests can replace it.
+    app.state.sweeper = asyncio.create_task(sweep_forever(sweep_once))
     try:
         yield
     finally:
+        # Cancel and wait: the loop stops at its next await. A pass already running in its
+        # thread finishes on its own; its commits are per session, so nothing is half done.
+        app.state.sweeper.cancel()
+        with suppress(asyncio.CancelledError):
+            await app.state.sweeper
         transcription_queue.put(None)   # the worker exits when it reads None
         app.state.worker.join(timeout=WORKER_STOP_TIMEOUT_SECS)
         print("Cierre de API completado.")
 
 
 app = FastAPI(docs_url=None, redoc_url=None, lifespan=lifespan)
+
+
+def sweep_once() -> list[str]:
+    """One sweeper pass (spec 005 AC-2.6): close the expired sessions and return their ids.
+    Runs in a worker thread, so it opens its own SessionLocal() (a Session must not be
+    shared between threads). T8 adds the ingestion of the closed sessions."""
+    with SessionLocal() as db:
+        return close_expired_sessions(db, time_now())
 
 def load_iwords(db:Session):
     global IWORDS_CACHE
@@ -131,11 +149,13 @@ def create_rt_session(user: User = Depends(require_user), db: Session = Depends(
 @app.get("/cerrarRTsession")
 def close_rt_session(RTsession_id, user: User = Depends(require_user), db: Session = Depends(get_db)):
     """Closes the user's open session and returns its text in received order (spec 005
-    AC-2.3); a closed session gets 409 (plan section 4.2). The row lock makes a close and
-    a /broadcast of the same session wait for each other. A plain def (blocking queries)."""
+    AC-2.3); a closed session gets 409 (plan section 4.2), and so does an expired one,
+    which is closed first at its deadline (AC-2.7). The row lock makes a close and a
+    /broadcast of the same session wait for each other. A plain def (blocking queries)."""
+    now = time_now()
     session = get_owned_session(db, RTsession_id, user, lock=True)
-    require_open(session)
-    close_session(db, session, time_now())
+    require_active(db, session, now)
+    close_session(db, session, now)
     text = full_transcription(db, RTsession_id)
     db.commit()   # also releases the lock
     return {"session_id": RTsession_id, "full_transcription": text}
@@ -157,7 +177,7 @@ async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetecti
     if not uploaded_file.filename.lower().endswith(".wav"):
         raise HTTPException(status_code=400, detail=NON_WAV_DETAIL)
 
-    require_open(session)
+    require_active(db, session, received_at)   # closed, or expired and closed now: 409 (AC-2.7)
     db.commit()   # releases the lock: no lock is held while Whisper runs
 
     chunk = await uploaded_file.read()
@@ -184,7 +204,9 @@ async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetecti
     finally:
         os.remove(temp_path)
 
-    # Lock again: if the session was closed while Whisper ran, store nothing (409).
+    # Lock again: if the session was closed while Whisper ran (by its owner or by the
+    # sweeper), store nothing (409). No expiry check here: the request arrived before the
+    # deadline, and storing it moves the deadline forward.
     session = get_owned_session(db, RTsession_id, user, lock=True)
     require_open(session)
     store_request(db, RTsession_id, received_at=received_at,

@@ -1,9 +1,14 @@
-"""Spec 005 R2: real-time sessions kept in the database (T6, plan section 4.2, ADR 0002).
+"""Spec 005 R2: real-time sessions kept in the database (T6, plan section 4.2, ADR 0002),
+and their expiry: the deadline, expired-on-request and the sweeper (T7, plan sections 4.1,
+4.3).
 
 Whisper is faked (fake_transcription): these tests check what is stored and when, not
 what Whisper hears; test_fastapi.py has the real-model session flow (spec 004 AC-4.3).
 """
-from datetime import datetime, timezone
+import asyncio
+import logging
+import threading
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,7 +18,8 @@ import app.main as main
 from app.auth import create_access_token
 from app.models import RealTimeSession, RealTimeTranscription, User, time_now
 from app.security import hash_password
-from app.sessions import close_session
+from app.sessions import (RTSESSION_EXP, close_expired_sessions, close_session,
+                          session_deadline, sweep_forever)
 from tests.helpers import bearer, silent_wav
 
 
@@ -192,6 +198,9 @@ def restartable_app(api_client, fake_embedder, ingestion_on_test_db, monkeypatch
     override."""
     monkeypatch.setattr(main, "load_whisper_model", lambda: object())
     monkeypatch.setattr(main, "IWORDS_CACHE", [])   # lifespan's load_iwords() replaces it
+    # The sweeper would share db_session's connection with the requests, from another
+    # thread: off here. test_sweeper_first_pass_runs_at_startup turns it back on.
+    monkeypatch.setattr(main, "sweep_once", lambda: [])
     return main.app
 
 
@@ -211,8 +220,156 @@ def test_session_survives_restart(restartable_app, db_session, user_headers, fak
     assert response.json()["full_transcription"] == "uno dos"
 
 
-def test_no_sessions_in_memory():
-    """Spec 005 AC-2.9: the in-memory sesiones dict and its owner check are gone; the
-    sessions live only in the database (constitution section 5, Persistence)."""
-    assert not hasattr(main, "sesiones")
-    assert not hasattr(main, "check_session_owner")
+EXP = timedelta(seconds=RTSESSION_EXP)
+# Read at import, before restartable_app and transcribing_client replace it with a no-op.
+REAL_SWEEP_ONCE = main.sweep_once
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)   # fixed clock (plan section 4.1)
+
+
+def add_session(db_session, username, session_id, created_at, closed_at=None):
+    """Supports spec 005 T7: an rt_session row with chosen dates, written straight to the
+    database (the API always uses the real clock)."""
+    row = RealTimeSession(session_id=session_id, username=username,
+                          created_at=created_at, closed_at=closed_at)
+    db_session.add(row)
+    db_session.commit()
+    return row
+
+
+def add_request(db_session, session_id, received_at, text="hola"):
+    """Supports spec 005 T7: a realtime_transcription row received at a chosen time."""
+    db_session.add(RealTimeTranscription(session_id=session_id, received_at=received_at,
+                                         audio_duration_ms=100,
+                                         segments=[{"start": 0.0, "end": 1.0, "text": text}]))
+    db_session.commit()
+
+
+def test_deadline_from_creation_without_requests(db_session, user):
+    """Spec 005 AC-2.6: a session with no requests expires RTSESSION_EXP seconds after
+    its creation (seconds, not days: the old timedelta(RTSESSION_EXP) bug)."""
+    session = add_session(db_session, user.username, "1#articuno", created_at=NOW)
+
+    assert session_deadline(db_session, session) == NOW + timedelta(seconds=RTSESSION_EXP)
+
+
+def test_deadline_moves_with_each_request(db_session, user):
+    """Spec 005 AC-2.2 and AC-2.6: each stored request moves the deadline to its received
+    time + RTSESSION_EXP (sliding expiration); the latest request counts."""
+    session = add_session(db_session, user.username, "1#articuno", created_at=NOW - 3 * EXP)
+    add_request(db_session, "1#articuno", NOW - 2 * EXP)
+    add_request(db_session, "1#articuno", NOW - EXP / 2)
+
+    assert session_deadline(db_session, session) == NOW + EXP / 2
+
+
+def test_close_expired_sessions_closes_only_idle_ones(db_session, user):
+    """Spec 005 AC-2.6: the close step closes every open session idle for RTSESSION_EXP
+    seconds or more, with closed_at = last request (or creation) + RTSESSION_EXP; a
+    session with a recent request, and one already closed, are left as they are."""
+    name = user.username
+    add_session(db_session, name, "idle#articuno", created_at=NOW - 2 * EXP)
+    add_session(db_session, name, "old-request#articuno", created_at=NOW - 3 * EXP)
+    add_request(db_session, "old-request#articuno", NOW - EXP - timedelta(minutes=5))
+    add_session(db_session, name, "on-the-deadline#articuno", created_at=NOW - EXP)
+    add_session(db_session, name, "active#articuno", created_at=NOW - 3 * EXP)
+    add_request(db_session, "active#articuno", NOW - timedelta(minutes=1))
+    add_session(db_session, name, "closed#articuno", created_at=NOW - 3 * EXP,
+                closed_at=NOW - 2 * EXP)
+
+    closed = close_expired_sessions(db_session, NOW)
+
+    assert sorted(closed) == ["idle#articuno", "old-request#articuno", "on-the-deadline#articuno"]
+    db_session.expire_all()
+    closed_at = {row.session_id: row.closed_at for row in db_session.query(RealTimeSession)}
+    assert closed_at == {
+        "idle#articuno": NOW - EXP,
+        "old-request#articuno": NOW - timedelta(minutes=5),
+        "on-the-deadline#articuno": NOW,
+        "active#articuno": None,
+        "closed#articuno": NOW - 2 * EXP,
+    }
+
+
+def test_broadcast_to_expired_session_closes_it(api_client, db_session, user, user_headers,
+                                                 fake_transcription):
+    """Spec 005 AC-2.7: /broadcast to a session that expired but is not closed yet closes
+    it (closed_at = its deadline), answers 409 as for a closed session, and stores and
+    transcribes nothing."""
+    created = time_now() - 2 * EXP
+    add_session(db_session, user.username, "late#articuno", created_at=created)
+
+    response = broadcast(api_client, user_headers, "late#articuno")
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "The session is closed"}
+    db_session.expire_all()
+    row = db_session.query(RealTimeSession).filter_by(session_id="late#articuno").one()
+    assert row.closed_at == created + EXP
+    assert stored_requests(db_session, "late#articuno") == []
+    assert fake_transcription == []
+
+
+def test_close_of_expired_session_rejected(api_client, db_session, user, user_headers):
+    """Spec 005 AC-2.7: /cerrarRTsession on an expired, not yet closed session closes it
+    with closed_at = its deadline (not the time of this call) and answers 409."""
+    created = time_now() - 2 * EXP
+    add_session(db_session, user.username, "late#articuno", created_at=created)
+    add_request(db_session, "late#articuno", created + EXP / 2)
+
+    response = close(api_client, user_headers, "late#articuno")
+
+    assert response.status_code == 409
+    db_session.expire_all()
+    row = db_session.query(RealTimeSession).filter_by(session_id="late#articuno").one()
+    assert row.closed_at == created + EXP / 2 + EXP
+
+
+def test_sweeper_first_pass_runs_at_startup(restartable_app, db_session, user, monkeypatch):
+    """Spec 005 AC-2.6: the sweeper starts with the app and its first pass runs at once,
+    so a session that expired while the API was down is closed at startup. The real
+    sweep_once runs (on the test database); the wrapper only signals when it is done."""
+    created = time_now() - 2 * EXP
+    add_session(db_session, user.username, "down#articuno", created_at=created)
+    finished = threading.Event()
+    results = []
+
+    def sweep_and_signal():
+        try:
+            results.append(REAL_SWEEP_ONCE())
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(main, "sweep_once", sweep_and_signal)
+
+    with TestClient(restartable_app):
+        assert finished.wait(timeout=10), "the first sweep did not run at startup"
+
+    assert results == [["down#articuno"]]
+    db_session.expire_all()
+    row = db_session.query(RealTimeSession).filter_by(session_id="down#articuno").one()
+    assert row.closed_at == created + EXP
+
+
+def test_failing_pass_does_not_stop_the_sweeper(caplog):
+    """Spec 005 AC-2.6 and plan section 4.3: an error in one pass is logged and the loop
+    goes on with the next pass; cancelling the task (shutdown) stops it."""
+    calls = []
+
+    def sweep():
+        calls.append("pass")
+        if len(calls) == 1:
+            raise RuntimeError("database down")
+
+    async def run():
+        task = asyncio.create_task(sweep_forever(sweep, interval_secs=0))
+        while len(calls) < 2:
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    with caplog.at_level(logging.ERROR, logger="app.sessions"):
+        asyncio.run(asyncio.wait_for(run(), timeout=5))
+
+    assert len(calls) >= 2
+    assert "database down" in caplog.text
