@@ -41,7 +41,7 @@
 ## 3. Workflow (SDD, spec-anchored)
 
 Per spec: issue + branch `NNN-name` → `spec.md` (EARS criteria) → `plan.md` (new work only) → `tasks.md` → implement (test first, one commit per task) → update the spec → PR (+ green CI from spec 004 on) → merge with a merge commit.
-Shared rules: `specs/constitution.md` (v4.3.0: no permanent tests for removed code). Decisions: `docs/decisions/` (next: 0008). Architecture: `docs/architecture.md`.
+Shared rules: `specs/constitution.md` (v4.4.0: LLM rows from ADR 0008; v4.3.0: no permanent tests for removed code). Decisions: `docs/decisions/` (next: 0009). Architecture: `docs/architecture.md`.
 
 ## 4. Current state
 
@@ -49,23 +49,23 @@ Shared rules: `specs/constitution.md` (v4.3.0: no permanent tests for removed co
 - **Phase 3** (security fixes and session handling, `specs/003-security-fixes`): **closed**. PR #4 merged 2026-12-05 (`0821cb5`), closes issue #3. Full suite: 109 passed, 20 skipped (each skip names spec 004 or 005). Auth design: `docs/architecture.md` section 8.
 - **Phase 4** (CI, `specs/004-ci`, issue #5): **closed**. PR #6 merged 2026-12-14 (`0712329`), CI green on `main`; branches `004-ci` and `003-security-fixes` deleted. T1 to T14 done (workflow, `pytest.ini`, `WHISPER_CACHE_DIR`, audio fixtures, upload and real-time tests; AC-4.6 added for a temp-file bug fixed in T5; T6 word error rate: threshold 0.52, measured 0.419 with `tiny`; measure again if the model changes; T7 `/appstatus` and `/appstatistics` bodies; T8 `/hoststatus` without a GPU, and spec Q8 renamed the `/hoststatus` and `/appstatistics` keys to English snake_case; T9 the 4 load tests as CPU benchmarks with threads, about 14 min with `-m benchmark`; T10 `httpx2==2.18.1`, ADR 0006; T11 ADR 0005 + constitution v4.0.0: every change through a pull request, benchmarks outside the Definition of Done; T12 ruleset on `main` checked: red CI blocks the merge, direct pushes rejected, `docs/architecture.md` section 9; T13 memory measured, constitution v4.0.1; T14 spec closed). Full suite locally: 124 passed, 6 skipped (all spec 005), 5 deselected (benchmarks).
 - **Render spike and memory decision: done** (PR #8 merged 2026-12-15, `2e638a7`). The API with Whisper tiny does not fit in Render's free 512 MB; **ADR 0007** (constitution v4.1.0): deploy on Google Cloud Run (`europe-west3`, 2 GiB, 1 vCPU, max 1 instance, Whisper baked into the image, Secret Manager, 1 EUR budget or spend cap), database on Render's free Postgres (recreated every 30 days, data lost). **Deployment postponed to spec 010**: specs 005-009 are implemented locally first; before the setup, check whether Google asks for a validation prepayment (ADR 0007, "When"). Render resources and `.env.render` deleted.
-- **Phase 5** (storage and ingestion, `specs/005-ingestion`, issue #9): **spec Done 2026-12-20**, branch `005-ingestion`, **PR #10 still a draft: Marco pushes, checks CI, marks it ready and merges**. Per-task details (decisions, test counts, commits) are in `specs/005-ingestion/tasks.md`.
+- **Phase 5** (storage and ingestion, `specs/005-ingestion`, issue #9): **closed**. PR #10 merged 2026-12-20 (`2bcd8a8`), CI green; the remote branch is deleted (delete the local `005-ingestion` with `git branch -d`). Per-task details (decisions, test counts, commits) are in `specs/005-ingestion/tasks.md`.
   - Done: T1-T8, T10-T13 (T9 retry moved to spec gap G5). T6 sessions in the database; T7 expiry + background sweeper (`app/sessions.py`); T8 sessions ingested wherever they close; after T8 one `ingest(db, embedder, source)` with `BatchSource` / `SessionSource` (Strategy); T10 size limits in `app/limits.py` (413; `/upload` 30 MB since 2026-12-20, `/broadcast` 2 MB); T11 daily audio quota (429, 60 min per UTC day, summed from the stored rows; race = gap G6).
   - T12 memory on 2 GiB without swap: idle 577 MiB, `vanilla.wav` peak 695 MiB, 30 MB upload (15.6 min) peak 1379 MiB in about 75 s; no leak; `docs/architecture.md` section 10. T13: spec 001 and `docs/architecture.md` sections 1-3 updated, traceability all Yes, `sqlalchemy_json` removed.
-  - Full suite: **212 passed, 0 skipped, 5 deselected** (2026-12-20). Pushed up to `b48f125`; **not pushed yet: T11, T12, T13 commits** (check with `git log origin/005-ingestion..HEAD`). CI not yet run on them.
+  - Full suite: **212 passed, 0 skipped, 5 deselected** (2026-12-20).
   - Test users `memcheck_t12` and `memcheck_t12b` (no known password) and their batches are in the dev database.
   - `tests/test.py` is Marco's local scratch file, excluded via `.git/info/exclude`.
-- **Parallel branches (not pushed, wait for spec 005 to merge, then rebase on `main`):**
-  - `claude/fervent-austin-454540` (`64446ee`): ADR 0008 LLM provider, status Proposed. Marco answered: Claude Haiku 5.5 for `/ask`, a Gemini free-tier model as the RAGAS judge, in the EEA, no EU residency needed, about 1 EUR a month. After the rebase: fix the constitution version line, add the answers, Accepted, PR; the constitution's LLM row in its own commit.
-  - `claude/006-ask-9f1088` (`8bee0c0`): draft `specs/006-ask/spec.md`, Q1-Q13 open for Marco. Finding: Whisper runs with `language="es"` (`app/main.py`) but MiniLM is an English model; measure with the retrieval evaluation first (spec 006 Q6).
+- **Branches rebased on `main` after the merge (2026-12-20, not pushed):**
+  - `claude/fervent-austin-454540` (worktree `.claude/worktrees/fervent-austin-454540`): **ADR 0008 Accepted** (Claude Haiku 5.5 for `/ask` and the agent; Gemini free tier as the RAGAS judge; MiniLM for RAGAS embeddings; no EU residency; 5 USD prepaid Anthropic credits), constitution v4.4.0 in its own commit, and this CLAUDE.md update. **Next: Marco pushes it and opens the PR** (it also carries this file's state after the spec 005 merge).
+  - `claude/006-ask-9f1088` (`ba97916`, worktree `.claude/worktrees/006-ask-9f1088`): draft `specs/006-ask/spec.md`, **Q1-Q13 open for Marco (planned for 2026-12-21)**. Before approval: refresh its section 3 (written as of `6ad5caa`, before the T10/T11 limits), line 5 (says "rebased once spec 005 merges"), and its references to ADR 0008 (now Accepted). Finding: Whisper runs with `language="es"` (`app/main.py`) but MiniLM is an English model; measure with the retrieval evaluation first (spec 006 Q6).
 - Roadmap (`specs/000-vision.md` section 7): 3 security fixes · 4 CI · 5 storage + ingestion · 6 `/ask` with citations · 7 LangGraph agent · 8 RAGAS · ~~9 worker~~ (cut 2026-12-20) · 10 README + CD to Cloud Run.
-- Still TODO in constitution section 1: LLM provider and model (ADR 0008 drafted, see the parallel branches above).
+- Constitution section 1 has no TODO left (LLM rows added in v4.4.0). Small PATCH pending: section 2's memory line still says "measured again in spec 005"; it was measured (fits in 2 GiB, `docs/architecture.md` section 10).
 - **Memory (T13, 2026-12-14; Render spike, 2026-12-15): the API does NOT fit in 512 MiB without swap, nor on Render's free plan** (OOM kill while transcribing `vanilla.wav`; `docs/architecture.md` section 10). Decided by ADR 0007: Cloud Run with 2 GiB. **Spec 005 T12 (2026-12-20): with MiniLM it fits in 2 GiB** (peak 1379 MiB on a 30 MB upload); for spec 010, add about 60 MB of in-memory files on Cloud Run, set a low request concurrency, check the request timeout with 1 vCPU. Measure with swap off (`memswap_limit`), never trust `memory.peak` or `anon` alone. Theory notes: `docs/theory/`.
 
 ## 5. Next steps
 
 **Plan to finish by 2027-01-15 (decided 2026-12-20; vision section 7 has the order of cuts):**
-- [ ] Week 1 (to 12-27): spec 005 ~~T6-T13~~ (done 2026-12-20), push + CI + merge PR #10 (Marco), then rebase the two parallel branches. ~~ADR 0008 draft~~ (done, waiting for the rebase). Marco: answer spec 006 Q1-Q13, check the Google Cloud prepayment, write 15-20 question/answer pairs on 3-4 transcripts (expected fragment and timestamp).
+- [ ] Week 1 (to 12-27): ~~spec 005, PR #10 merged, branches rebased, ADR 0008 accepted~~ (done 2026-12-20); push the ADR branch and merge its PR (Marco). Marco: answer spec 006 Q1-Q13, check the Google Cloud prepayment, write 15-20 question/answer pairs on 3-4 transcripts (expected fragment and timestamp).
 - [ ] Week 2 (to 01-03): spec 006 `/ask` with citations: retrieval eval first (right chunk in top k), then retrieval + prompt, prompt-injection test. In parallel: Dockerfile with Whisper baked in, Cloud Run config.
 - [ ] Week 3 (to 01-10): spec 007 agent (two tools, at most 3 days), spec 008 RAGAS (2 days). In parallel: README draft.
 - [ ] Week 4 (buffer, to 01-15): spec 010 deploy (Marco: Google Cloud account, billing, budget), README with RAGAS numbers and the demo link, first public post.
@@ -79,7 +79,7 @@ Shared rules: `specs/constitution.md` (v4.3.0: no permanent tests for removed co
 - [x] PR #8 (spike + ADR 0007) merged; Render resources and `.env.render` deleted (2026-12-15).
 - [x] Cheat sheet: memory commands (override file, cgroup files, `docker inspect` for `OOMKilled`), `pip freeze` + `fc`, `pip check`, `--dry-run`, chunk queries (2026-12-20).
 - [ ] `python -m pytest tests\test_auth.py` alone fails `test_import_runs_no_commands` (`app` has no attribute `main` if nothing imported it first); the full suite passes. Small test fix, own commit.
-- [ ] **Spec 005**: done; push, green CI, merge PR #10. Then the rest of the roadmap.
+- [x] **Spec 005**: merged 2026-12-20 (PR #10). Next: ADR 0008 PR, then spec 006.
 
 ## 6. Decisions already made for future specs
 
