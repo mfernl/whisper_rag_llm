@@ -1,5 +1,5 @@
 # Constitution — whisper_rag_llm
-Version: 4.3.0 · Date: 2026-12-20
+Version: 4.4.0 · Date: 2026-12-20
 
 ## 1. Fixed stack
 Changing any of these elements requires opening a decision record (ADR) in `docs/decisions/`.
@@ -12,13 +12,15 @@ Changing any of these elements requires opening a decision record (ADR) in `docs
 | ORM and migrations | SQLAlchemy + Alembic + psycopg + pgvector (Python package) | SQLAlchemy 2.1.6 · Alembic 1.20.1 · psycopg 3.3.6 · pgvector 0.5.1 |
 | Transcription | openai-whisper (`tiny` model) + torch (CPU) | openai-whisper 20250625 · torch 2.15.0 (CPU build) |
 | Embeddings | sentence-transformers with `all-MiniLM-L6-v2` (dimension 384 → `Vector(384)` column) | sentence-transformers 6.3.0 · transformers 5.27.1 (a dependency of sentence-transformers, pinned because it only recommends v5.0+) |
+| LLM (`/ask` and the agent, specs 006 and 007) | Anthropic Claude Haiku 5.5 (`claude-haiku-5-5`) through an external API, called with `langchain-anthropic` (ADR 0008) | model `claude-haiku-5-5` · `langchain-anthropic`: pinned when spec 006 adds it |
 | Authentication | python-jose + bcrypt | python-jose 3.5.0 · bcrypt 5.0.0 |
 | Packaging | Docker + Docker Compose | — |
+| LLM judge for RAGAS (spec 008, not in the image) | Google Gemini on the free tier, a different model family from the generator (ADR 0008; Gemini 3.6 Flash first, confirmed in spec 008) | pinned when spec 008 adds it |
 | Testing (not in the image) | pytest + pytest-asyncio + httpx2 + testcontainers-python | pytest 9.2.0 · pytest-asyncio 1.5.0 · httpx2 2.18.1 · testcontainers 4.15.0 |
 
 Exact versions are pinned in `requirements.txt` (and torch also in the `Dockerfile`); test-only ones in `requirements-dev.txt`, which the Dockerfile does not install. This table and those files must always match.
 
-**LLM (Phases 6 and 7):** called through an external API. Provider and model version: TODO — to be decided after research, and recorded in this table once chosen.
+**LLM (Phases 6 to 8):** decided in ADR 0008 (v4.4.0, 2026-12-20); see the two LLM rows above. Only text (the question and the retrieved chunks) goes to the provider (section 5, Third parties). The API key lives in `.env` locally and in Secret Manager on Cloud Run, never in git.
 
 ## 2. Constraints
 - Deployment (ADR 0007): the API on Google Cloud Run, region `europe-west3` (Frankfurt), **2 GiB of RAM and 1 vCPU per instance**, at most 1 instance, scale to zero, built from the repository's `Dockerfile` with the Whisper model inside the image. Secrets in Google Secret Manager. The database on Render's free Postgres (Frankfurt), which expires every 30 days: it is then recreated, and the deployed data is lost. Internet access is available.
