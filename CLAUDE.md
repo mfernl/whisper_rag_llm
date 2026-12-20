@@ -56,7 +56,7 @@ Shared rules: `specs/constitution.md` (v4.2.0). Decisions: `docs/decisions/` (ne
 ## 5. Next steps
 
 **Plan to finish by 2027-01-15 (decided 2026-12-20; vision section 7 has the order of cuts):**
-- [ ] Week 1 (to 12-27): spec 005 T6, T7, T8, T10, T11?, T12, T13, merge PR #10. Marco: ADR 0008 LLM provider (Claude drafts; 1 EUR budget, no local LLM in 2 GiB), check the Google Cloud prepayment, write 15-20 question/answer pairs on 3-4 transcripts (expected fragment and timestamp).
+- [ ] Week 1 (to 12-27): spec 005 T6, T7, T8, T10, T11 (kept 2026-12-20: constitution section 5 requires a per-user audio limit), T12, T13, merge PR #10. Marco: ADR 0008 LLM provider (Claude drafts; 1 EUR budget, no local LLM in 2 GiB), check the Google Cloud prepayment, write 15-20 question/answer pairs on 3-4 transcripts (expected fragment and timestamp).
 - [ ] Week 2 (to 01-03): spec 006 `/ask` with citations: retrieval eval first (right chunk in top k), then retrieval + prompt, prompt-injection test. In parallel: Dockerfile with Whisper baked in, Cloud Run config.
 - [ ] Week 3 (to 01-10): spec 007 agent (two tools, at most 3 days), spec 008 RAGAS (2 days). In parallel: README draft.
 - [ ] Week 4 (buffer, to 01-15): spec 010 deploy (Marco: Google Cloud account, billing, budget), README with RAGAS numbers and the demo link, first public post.
