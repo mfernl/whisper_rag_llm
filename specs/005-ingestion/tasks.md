@@ -164,6 +164,12 @@
   - Spec: known gap for the two-requests race (plan section 3.2).
 - **Done when:** new tests pass.
 - **Commit:** `feat(limits): daily audio quota per user`
+- **Done 2026-12-20:** 11 new tests in `tests/test_limits.py`; full suite 212 passed, 0 skipped, 5 deselected. Notes:
+  - `app/limits.py`: `MINUTE_MS`, `DAILY_AUDIO_LIMIT_MS` (60 min); `start_of_utc_day(now)` (converts to UTC first); `audio_used_today(db, username, now) -> int` (two `SUM ... COALESCE 0` queries, real-time joined through `rt_session.username`); `check_quota(db, username, new_audio_ms, now)` raises 429, exactly the limit is allowed.
+  - Called in `/upload` and `/broadcast` right after decoding, before the temp file and Whisper, with the request's `received_at` as `now`. In `/broadcast` the session lock is already released; a 429 leaves the session open.
+  - AC-4.3: both OpenAPI descriptions now also state the quota (60 minutes, 429).
+  - The endpoint tests seed 50 ms below the limit and send 100 ms: 2 minutes of WAV would be over the 2 MB `/broadcast` limit and test the 413 instead.
+  - Spec gap G6 added: the two-requests race (plan section 3.2).
 
 ## Block E: memory and close
 

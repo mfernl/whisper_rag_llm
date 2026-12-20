@@ -34,7 +34,7 @@ from app.auth import (check_logout, check_refresh_token, create_access_token, cr
                       require_admin, require_user, revoke_family)
 from app.embeddings import Embedder, load_embedding_model
 from app.ingestion import BatchSource, IngestionSource, SessionSource, ingest
-from app.limits import MAX_BROADCAST_BYTES, MAX_UPLOAD_BYTES, check_size
+from app.limits import MAX_BROADCAST_BYTES, MAX_UPLOAD_BYTES, check_quota, check_size
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
@@ -192,6 +192,7 @@ def close_rt_session(RTsession_id, request: Request, user: User = Depends(requir
 @app.put("/broadcast", description=(
     "Transcribe one chunk of an open real-time session and store it. "
     "Only .wav files (400). At most 2 MB per request (413; 1 MB = 10^6 bytes). "
+    "At most 60 minutes of audio per user and UTC day, batch and real-time together (429). "
     "A closed or expired session answers 409."))
 async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetection: bool,
                            request: Request, user: User = Depends(require_user),
@@ -232,6 +233,9 @@ async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetecti
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error processing the audio: {str(e)}")
+
+    # 429 before Whisper: a user over the quota costs no transcription (AC-4.2)
+    check_quota(db, user.username, audio_duration, received_at)
 
     temp_name = await save_temp_audio(wav_buffer.getvalue(),RT_DIR)
     # Before the try: if transcription fails, finally still knows which file to delete
@@ -296,7 +300,8 @@ async def save_temp_audio(audio_bytes,DIR):
 
 @app.put("/upload", description=(
     "Transcribe one recording, store it and ingest it for search. "
-    "Only .wav files (400). At most 30 MB per request (413; 1 MB = 10^6 bytes)."))
+    "Only .wav files (400). At most 30 MB per request (413; 1 MB = 10^6 bytes). "
+    "At most 60 minutes of audio per user and UTC day, batch and real-time together (429)."))
 async def upload_file(request: Request, uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
 
     received_at = datetime.now(timezone.utc)
@@ -334,6 +339,9 @@ async def upload_file(request: Request, uploaded_file: UploadFile, iWordDetectio
         "frame_rate": pcm_audio.frame_rate,
         "frame_count": len(pcm_audio.get_array_of_samples())
     }
+
+    # 429 before Whisper: a user over the quota costs no transcription (AC-4.2)
+    check_quota(db, user.username, audio_duration, received_at)
 
     temp_name = await save_temp_audio(wav_buffer.getvalue(),TEMP_DIR)
     # Before the try, as in /broadcast (spec 004 AC-4.6).

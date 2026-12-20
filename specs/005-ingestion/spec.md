@@ -171,6 +171,7 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 - **G3.** The size limit (AC-4.1) is checked before the endpoint reads the file, but the bytes are already received and spooled to disk by Starlette (at most 1 MB in memory) before the check (rewritten in T10, plan section 3.1). Rejecting them while they stream in would need a middleware that counts the body; on Cloud Run, the platform limits the request size first.
 - **G4.** Chunk size and overlap (Q5) and the limits (Q2) are first guesses, to be tuned with RAGAS (spec 008) and real use.
 - **G5.** No automatic retry (decided 2026-12-20, to finish the project by mid-January 2027): a source whose ingestion failed, or that stayed `pending` because the process died, keeps its transcription but has no chunks until it is ingested again by hand. The design is ready in `plan.md` section 5.3 and `tasks.md` T9 (`ingestion_attempts` already exists, and ingestion is idempotent).
+- **G6.** The daily audio quota (AC-4.2) is checked before transcribing and counted from the stored rows, so two requests of one user at the same moment can both pass the check and go a little over 60 minutes (check-then-act race, added in T11, plan section 3.2). Accepted: the quota protects resources and bills nobody. A per-user lock or an atomic counter would close it.
 
 ## 7. Open questions
 
