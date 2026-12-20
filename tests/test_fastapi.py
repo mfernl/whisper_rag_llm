@@ -21,7 +21,7 @@ VANILLA_MP3 = REPO_ROOT / "test_audio" / "vanilla.mp3"
 # Tracked in git, so CI has them (temp_audio_RT/ is git-ignored and is the app's own
 # scratch folder: /broadcast writes and deletes files there).
 CHUNKS_DIR = REPO_ROOT / "audio_chopeado"
-NON_WAV_DETAIL = {"detail": "Solo se permiten archivos .wav"}
+NON_WAV_DETAIL = {"detail": "Only .wav files are allowed"}
 
 ADD_IWORDS_CSV = REPO_ROOT / "assets" / "add.csv"
 DELETE_IWORDS_CSV = REPO_ROOT / "assets" / "delete.csv"
@@ -59,15 +59,6 @@ FAKE_SEGMENTS = [
     {"start": "2.40", "end": "5.10", "text": "..."},
     {"start": "5.10", "end": "9.75", "text": "En un lugar de la mancha."},
 ]
-
-@pytest.fixture
-def user_headers(user):
-    """Supports spec 004 R4: the Authorization header of the `user` fixture (articuno).
-    The token is signed directly, not obtained through /login, so this fixture needs no
-    client and works with api_client and transcribing_client alike. /login itself is
-    tested in test_auth.py (spec 003)."""
-    return bearer(create_access_token(user.username))
-
 
 def send_wav(client, endpoint, path, headers, **params):
     """Supports spec 004 R4: PUTs one audio file the way a client does, as the
@@ -159,7 +150,7 @@ def test_duplicated_session(api_client, user_headers):
         response2 = api_client.get("/crearRTsession", headers=user_headers)
 
     assert response2.status_code == 400
-    assert response2.json() == {"detail": "Sesión duplicada"}
+    assert response2.json() == {"detail": "Session already exists"}
 
 
 def test_upload_wav_returns_transcription(transcribing_client, user_headers):
@@ -234,7 +225,7 @@ def test_broadcast_after_close_rejected(transcribing_client, user_headers, no_tr
                         RTsession_id=session_id)
 
     assert response.status_code == 409
-    assert response.json() == {"detail": "La sesión está cerrada"}
+    assert response.json() == {"detail": "The session is closed"}
 
 
 def test_upload_deletes_temp_file_when_transcription_fails(

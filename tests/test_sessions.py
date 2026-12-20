@@ -18,12 +18,6 @@ from tests.helpers import bearer, silent_wav
 
 
 @pytest.fixture
-def headers(user):
-    """Supports spec 005 R2: the Authorization header of the `user` fixture (articuno)."""
-    return bearer(create_access_token(user.username))
-
-
-@pytest.fixture
 def fake_transcription(monkeypatch):
     """Supports spec 005 R2: replaces Whisper. Each call "hears" the next word of
     `words`, as one segment in Whisper's format (times as strings). Returns the list, so a
@@ -41,22 +35,22 @@ def fake_transcription(monkeypatch):
     return calls
 
 
-def create(client, headers):
+def create(client, user_headers):
     """Supports spec 005 R2: opens a session and returns its id."""
-    response = client.get("/crearRTsession", headers=headers)
+    response = client.get("/crearRTsession", headers=user_headers)
     assert response.status_code == 200, response.text
     return response.json()["session_id"]
 
 
-def broadcast(client, headers, session_id, ms=100):
+def broadcast(client, user_headers, session_id, ms=100):
     """Supports spec 005 R2: sends one chunk of `ms` ms of silence to the session."""
-    return client.put("/broadcast", headers=headers, files=silent_wav(ms),
+    return client.put("/broadcast", headers=user_headers, files=silent_wav(ms),
                       params={"RTsession_id": session_id, "iWordDetection": False})
 
 
-def close(client, headers, session_id):
+def close(client, user_headers, session_id):
     """Supports spec 005 R2: closes the session; returns the response."""
-    return client.get("/cerrarRTsession", headers=headers, params={"RTsession_id": session_id})
+    return client.get("/cerrarRTsession", headers=user_headers, params={"RTsession_id": session_id})
 
 
 def stored_requests(db_session, session_id):
@@ -65,12 +59,12 @@ def stored_requests(db_session, session_id):
             .order_by(RealTimeTranscription.received_at, RealTimeTranscription.id).all())
 
 
-def test_create_stores_session(api_client, db_session, user, headers):
+def test_create_stores_session(api_client, db_session, user, user_headers):
     """Spec 005 AC-2.1: /crearRTsession stores an rt_session row with the session_id,
     the user's username and the creation date-time in UTC; the session starts open and
     with its ingestion pending."""
     before = datetime.now(timezone.utc)
-    session_id = create(api_client, headers)
+    session_id = create(api_client, user_headers)
     after = datetime.now(timezone.utc)
 
     row = db_session.query(RealTimeSession).filter_by(session_id=session_id).one()
@@ -80,15 +74,15 @@ def test_create_stores_session(api_client, db_session, user, headers):
     assert row.ingestion_status == "pending"
 
 
-def test_broadcast_stores_one_row_per_request(api_client, db_session, headers, fake_transcription):
+def test_broadcast_stores_one_row_per_request(api_client, db_session, user_headers, fake_transcription):
     """Spec 005 AC-2.2: each /broadcast stores one realtime_transcription row linked to
     the session, with the received date-time (UTC), the audio duration in ms and the
     segments with numeric times, before answering."""
-    session_id = create(api_client, headers)
+    session_id = create(api_client, user_headers)
     before = datetime.now(timezone.utc)
 
-    assert broadcast(api_client, headers, session_id, ms=100).status_code == 200
-    assert broadcast(api_client, headers, session_id, ms=250).status_code == 200
+    assert broadcast(api_client, user_headers, session_id, ms=100).status_code == 200
+    assert broadcast(api_client, user_headers, session_id, ms=250).status_code == 200
 
     rows = stored_requests(db_session, session_id)
     assert [r.audio_duration_ms for r in rows] == [100, 250]
@@ -99,15 +93,15 @@ def test_broadcast_stores_one_row_per_request(api_client, db_session, headers, f
     assert all(r.received_at >= before for r in rows)
 
 
-def test_close_returns_texts_in_order_and_sets_closed_at(api_client, db_session, headers,
+def test_close_returns_texts_in_order_and_sets_closed_at(api_client, db_session, user_headers,
                                                          fake_transcription):
     """Spec 005 AC-2.3: /cerrarRTsession records the close date-time and returns the
     text built from the stored rows, in received order."""
-    session_id = create(api_client, headers)
+    session_id = create(api_client, user_headers)
     for _ in range(3):
-        assert broadcast(api_client, headers, session_id).status_code == 200
+        assert broadcast(api_client, user_headers, session_id).status_code == 200
 
-    response = close(api_client, headers, session_id)
+    response = close(api_client, user_headers, session_id)
 
     assert response.status_code == 200
     assert response.json() == {"session_id": session_id, "full_transcription": "uno dos tres"}
@@ -115,7 +109,7 @@ def test_close_returns_texts_in_order_and_sets_closed_at(api_client, db_session,
     assert row.closed_at is not None
 
 
-def test_owner_and_404_read_from_database(api_client, db_session, user, headers):
+def test_owner_and_404_read_from_database(api_client, db_session, user, user_headers):
     """Spec 005 AC-2.4: the owner check reads rt_session, not memory. A row inserted
     straight into the database (never seen by the API) can be closed by its owner and
     gets 403 for another user; an unknown id gets 404."""
@@ -125,44 +119,44 @@ def test_owner_and_404_read_from_database(api_client, db_session, user, headers)
     zapdos = bearer(create_access_token("zapdos"))
 
     assert close(api_client, zapdos, "7#articuno").status_code == 403
-    assert close(api_client, headers, "0#nobody").status_code == 404
-    assert close(api_client, headers, "7#articuno").status_code == 200
+    assert close(api_client, user_headers, "0#nobody").status_code == 404
+    assert close(api_client, user_headers, "7#articuno").status_code == 200
 
 
-def test_broadcast_on_closed_session_rejected(api_client, db_session, headers, fake_transcription):
+def test_broadcast_on_closed_session_rejected(api_client, db_session, user_headers, fake_transcription):
     """Spec 005 AC-2.5: /broadcast on a closed session answers 409 and stores nothing;
     the check runs before Whisper, so nothing is transcribed either."""
-    session_id = create(api_client, headers)
-    assert close(api_client, headers, session_id).status_code == 200
+    session_id = create(api_client, user_headers)
+    assert close(api_client, user_headers, session_id).status_code == 200
 
-    response = broadcast(api_client, headers, session_id)
+    response = broadcast(api_client, user_headers, session_id)
 
     assert response.status_code == 409
-    assert response.json() == {"detail": "La sesión está cerrada"}
+    assert response.json() == {"detail": "The session is closed"}
     assert stored_requests(db_session, session_id) == []
     assert fake_transcription == []
 
 
-def test_close_twice_rejected(api_client, db_session, headers):
+def test_close_twice_rejected(api_client, db_session, user_headers):
     """Spec 005 plan section 4.2: closing a closed session answers 409 (same rule as
     /broadcast) and keeps the first close time."""
-    session_id = create(api_client, headers)
-    assert close(api_client, headers, session_id).status_code == 200
+    session_id = create(api_client, user_headers)
+    assert close(api_client, user_headers, session_id).status_code == 200
     first = db_session.query(RealTimeSession).filter_by(session_id=session_id).one().closed_at
 
-    response = close(api_client, headers, session_id)
+    response = close(api_client, user_headers, session_id)
 
     assert response.status_code == 409
     db_session.expire_all()
     assert db_session.query(RealTimeSession).filter_by(session_id=session_id).one().closed_at == first
 
 
-def test_closed_during_transcription_stores_nothing(api_client, db_session, headers, monkeypatch):
+def test_closed_during_transcription_stores_nothing(api_client, db_session, user_headers, monkeypatch):
     """Spec 005 AC-2.5 and plan section 4.2: if the session is closed while Whisper runs
     (by the owner or by T7's sweeper), the second check finds it closed: 409, nothing
     stored. The fake transcription closes the session itself, through the request's
     database session (the test's db_session)."""
-    session_id = create(api_client, headers)
+    session_id = create(api_client, user_headers)
 
     async def closes_meanwhile(nombre, input_dir):
         db_session.execute(update(RealTimeSession)
@@ -172,7 +166,7 @@ def test_closed_during_transcription_stores_nothing(api_client, db_session, head
 
     monkeypatch.setattr(main, "generar_transcripcion", closes_meanwhile)
 
-    response = broadcast(api_client, headers, session_id)
+    response = broadcast(api_client, user_headers, session_id)
 
     assert response.status_code == 409
     assert stored_requests(db_session, session_id) == []
@@ -201,17 +195,17 @@ def restartable_app(api_client, fake_embedder, ingestion_on_test_db, monkeypatch
     return main.app
 
 
-def test_session_survives_restart(restartable_app, db_session, headers, fake_transcription):
+def test_session_survives_restart(restartable_app, db_session, user_headers, fake_transcription):
     """Spec 005 AC-2.8: a session created before a restart, and the request stored before
     it, are still usable after it: /broadcast stores, /cerrarRTsession returns both
     texts."""
     with TestClient(restartable_app) as before_restart:
-        session_id = create(before_restart, headers)
-        assert broadcast(before_restart, headers, session_id).status_code == 200
+        session_id = create(before_restart, user_headers)
+        assert broadcast(before_restart, user_headers, session_id).status_code == 200
 
     with TestClient(restartable_app) as after_restart:
-        assert broadcast(after_restart, headers, session_id).status_code == 200
-        response = close(after_restart, headers, session_id)
+        assert broadcast(after_restart, user_headers, session_id).status_code == 200
+        response = close(after_restart, user_headers, session_id)
 
     assert response.status_code == 200
     assert response.json()["full_transcription"] == "uno dos"

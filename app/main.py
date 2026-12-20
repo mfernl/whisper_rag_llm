@@ -98,6 +98,9 @@ app.mount("/docs",StaticFiles(directory=path_swagger,html=True))
 def get_openapi():
     return app.openapi()
 
+NON_WAV_DETAIL = "Only .wav files are allowed"   # /upload and /broadcast (spec 004 AC-4.2)
+
+
 def new_session_id(username: str) -> str:
     """A new real-time session id, "<random>#<username>" (format kept, spec 005 plan
     section 4.2). A repeated id is caught by the unique constraint on rt_session."""
@@ -112,7 +115,7 @@ TEMP_DIR = "./temp_audio"
 os.makedirs(TEMP_DIR, exist_ok=True)
 
 @app.get("/crearRTsession")
-def crear_RTsession(user: User = Depends(require_user), db: Session = Depends(get_db)):
+def create_rt_session(user: User = Depends(require_user), db: Session = Depends(get_db)):
     """Opens a real-time session: one rt_session row (spec 005 AC-2.1). A plain def,
     because its queries block (FastAPI runs it in a thread)."""
     session_id = new_session_id(user.username)
@@ -121,12 +124,12 @@ def crear_RTsession(user: User = Depends(require_user), db: Session = Depends(ge
         db.commit()
     except IntegrityError:   # the unique constraint on session_id: the id is taken
         db.rollback()
-        raise HTTPException(status_code=400, detail="Sesión duplicada")
+        raise HTTPException(status_code=400, detail="Session already exists")
     return {"session_id": session_id}
 
 
 @app.get("/cerrarRTsession")
-def cerrar_RTsession(RTsession_id, user: User = Depends(require_user), db: Session = Depends(get_db)):
+def close_rt_session(RTsession_id, user: User = Depends(require_user), db: Session = Depends(get_db)):
     """Closes the user's open session and returns its text in received order (spec 005
     AC-2.3); a closed session gets 409 (plan section 4.2). The row lock makes a close and
     a /broadcast of the same session wait for each other. A plain def (blocking queries)."""
@@ -152,7 +155,7 @@ async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetecti
     session = get_owned_session(db, RTsession_id, user, lock=True)
 
     if not uploaded_file.filename.lower().endswith(".wav"):
-        raise HTTPException(status_code=400, detail="Solo se permiten archivos .wav")
+        raise HTTPException(status_code=400, detail=NON_WAV_DETAIL)
 
     require_open(session)
     db.commit()   # releases the lock: no lock is held while Whisper runs
@@ -164,22 +167,22 @@ async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetecti
         audio_duration = len(original_audio)   # ms (pydub)
         pcm_audio = original_audio.set_channels(1).set_frame_rate(16000).set_sample_width(2)
 
-        # Convertir a BytesIO para mantenerlo en memoria
+        # Export to an in-memory buffer (BytesIO), not to a file yet
         wav_buffer = io.BytesIO()
         pcm_audio.export(wav_buffer, format="wav")
         wav_buffer.seek(0)
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error procesando el audio: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error processing the audio: {str(e)}")
 
-    audio = await save_temp_audio(wav_buffer.getvalue(),RT_DIR)
+    temp_name = await save_temp_audio(wav_buffer.getvalue(),RT_DIR)
     # Before the try: if transcription fails, finally still knows which file to delete
     # and the original error is not hidden by an UnboundLocalError (spec 004 AC-4.6).
-    path_archivo = os.path.join(RT_DIR,audio)
+    temp_path = os.path.join(RT_DIR,temp_name)
     try:
-        out = await generar_transcripcion(audio,RT_DIR)
+        out = await generar_transcripcion(temp_name,RT_DIR)
     finally:
-        os.remove(path_archivo)
+        os.remove(temp_path)
 
     # Lock again: if the session was closed while Whisper ran, store nothing (409).
     session = get_owned_session(db, RTsession_id, user, lock=True)
@@ -188,34 +191,34 @@ async def transcript_chunk(RTsession_id, uploaded_file: UploadFile, iWordDetecti
                   audio_duration_ms=audio_duration, segments=to_stored_segments(out))
     db.commit()   # stored before answering (AC-2.2); releases the lock
 
-    palabras_detectadas = []
+    detected_words = []
 
     if(iWordDetection):
         with IWORDS_LOCK:
-                palabras_cache = IWORDS_CACHE
+                cached_words = IWORDS_CACHE
 
         for segment in out:
-            for palabra in palabras_cache:
-                if palabra in segment["text"].lower():
-                    if palabra not in palabras_detectadas:
-                        palabras_detectadas.append(palabra)
+            for word in cached_words:
+                if word in segment["text"].lower():
+                    if word not in detected_words:
+                        detected_words.append(word)
 
-                    palabra_db = db.query(IWord).filter_by(word=palabra).first()
-                    if palabra_db:   # user: the request's user, loaded by require_user
-                        # registrar log
+                    word_row = db.query(IWord).filter_by(word=word).first()
+                    if word_row:   # user: the request's user, loaded by require_user
+                        # log the detection
                         log = WordDetectionLog(
-                            word=palabra_db.word,
+                            word=word_row.word,
                             detectedAt=datetime.now(),
                             detectedBy=user.username,
                             transcriptionType="broadcast:" + RTsession_id
                         )
                         db.add(log)
-                        palabra_db.lastDetectedAt = datetime.now()
-                        palabra_db.lastDetectedBy = user.username
-                        palabra_db.transcriptionType = "broadcast:" + RTsession_id
+                        word_row.lastDetectedAt = datetime.now()
+                        word_row.lastDetectedBy = user.username
+                        word_row.transcriptionType = "broadcast:" + RTsession_id
 
         db.commit()   # one commit for the whole loop; get_db closes the session
-        return {"session": RTsession_id,"transcripcion": out, "aviso_terminos_detectados": palabras_detectadas}
+        return {"session": RTsession_id,"transcripcion": out, "aviso_terminos_detectados": detected_words}
 
 
     return {"session": RTsession_id,"transcripcion": out}
@@ -232,12 +235,12 @@ async def save_temp_audio(audio_bytes,DIR):
 
 
 @app.put("/upload")
-async def upload_archivo(request: Request, uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
+async def upload_file(request: Request, uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
 
     received_at = datetime.now(timezone.utc)
 
     if not uploaded_file.filename.lower().endswith(".wav"):
-        raise HTTPException(status_code=400, detail="Solo se permiten archivos .wav")
+        raise HTTPException(status_code=400, detail=NON_WAV_DETAIL)
 
     startTranscription = datetime.now()
 
@@ -254,13 +257,13 @@ async def upload_archivo(request: Request, uploaded_file: UploadFile, iWordDetec
         audio_duration = len(original_audio)
         pcm_audio = original_audio.set_channels(1).set_frame_rate(16000).set_sample_width(2)
 
-        # Convertir a BytesIO para mantenerlo en memoria
+        # Export to an in-memory buffer (BytesIO), not to a file yet
         wav_buffer = io.BytesIO()
         pcm_audio.export(wav_buffer, format="wav")
-        wav_buffer.seek(0) #mueve el puntero al inicio para leer el archivo 
+        wav_buffer.seek(0) # move to the start, so the buffer is read from the beginning
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error procesando el audio: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error processing the audio: {str(e)}")
 
     params = {
         "channels": pcm_audio.channels,
@@ -269,13 +272,13 @@ async def upload_archivo(request: Request, uploaded_file: UploadFile, iWordDetec
         "frame_count": len(pcm_audio.get_array_of_samples())
     }
 
-    name = await save_temp_audio(wav_buffer.getvalue(),TEMP_DIR)
+    temp_name = await save_temp_audio(wav_buffer.getvalue(),TEMP_DIR)
     # Before the try, as in /broadcast (spec 004 AC-4.6).
-    path_archivo = os.path.join(TEMP_DIR,name)
+    temp_path = os.path.join(TEMP_DIR,temp_name)
     try:
-        out = await generar_transcripcion(name,TEMP_DIR) #Temp dir, files are deleted after 
+        out = await generar_transcripcion(temp_name,TEMP_DIR) # the temp file is deleted below
     finally:
-        os.remove(path_archivo)
+        os.remove(temp_path)
 
     endTranscription = datetime.now()
     spentTranscripting = endTranscription - startTranscription
@@ -289,8 +292,8 @@ async def upload_archivo(request: Request, uploaded_file: UploadFile, iWordDetec
     TIME_SPENT_TRANSCRIPTING = TIME_SPENT_TRANSCRIPTING + spentTranscripting
 
     if(iWordDetection):
-        palabras_detectadas = iword_detection(db,out,user)
-        return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "batch_id": batch_id, "transcription": out, "aviso_terminos_detectados": palabras_detectadas}
+        detected_words = iword_detection(db,out,user)
+        return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "batch_id": batch_id, "transcription": out, "aviso_terminos_detectados": detected_words}
 
     return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "batch_id": batch_id, "transcription": out}
 
@@ -347,30 +350,30 @@ def iword_detection(db:Session, out:list[dict], user:User) -> list[str]:
     lastDetectedAt and lastDetectedBy with the requesting user. Each word appears once in
     the returned list, in the order it was first found.
     """
-    palabras_detectadas = []
+    detected_words = []
     with IWORDS_LOCK:
-        palabras_cache = IWORDS_CACHE
+        cached_words = IWORDS_CACHE
 
     for segment in out:
-        for palabra in palabras_cache:
-            if palabra in segment["text"].lower():
-                if palabra not in palabras_detectadas:
-                    palabras_detectadas.append(palabra)
+        for word in cached_words:
+            if word in segment["text"].lower():
+                if word not in detected_words:
+                    detected_words.append(word)
 
-                palabra_db = db.query(IWord).filter_by(word=palabra).first()
-                if palabra_db:   # user: the request's user, loaded by require_user
-                    # log
+                word_row = db.query(IWord).filter_by(word=word).first()
+                if word_row:   # user: the request's user, loaded by require_user
+                    # log the detection
                     log = WordDetectionLog(
-                        word=palabra_db.word,
+                        word=word_row.word,
                         detectedAt=datetime.now(),
                         detectedBy=user.username
                     )
                     db.add(log)
-                    palabra_db.lastDetectedAt = datetime.now()
-                    palabra_db.lastDetectedBy = user.username
+                    word_row.lastDetectedAt = datetime.now()
+                    word_row.lastDetectedBy = user.username
 
     db.commit()   # one commit for the whole loop; get_db closes the session
-    return palabras_detectadas
+    return detected_words
     
 def transcription_worker(model):
     while True:

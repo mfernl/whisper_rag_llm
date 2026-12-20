@@ -163,6 +163,16 @@ def user(db_session):
      return user1
 
 @pytest.fixture
+def user_headers(user):
+    """Supports spec 004 R4 and spec 005 R2: the Authorization header of the `user` fixture
+    (articuno). The token is signed directly, not obtained through /login, so this fixture
+    needs no client and works with api_client and transcribing_client alike. /login itself
+    is tested in test_auth.py (spec 003). In conftest.py so every test file can use it."""
+    from app.auth import create_access_token
+    from tests.helpers import bearer
+    return bearer(create_access_token(user.username))
+
+@pytest.fixture
 def admin(db_session):
     """Supports spec 003 AC-3.4, AC-7.1, AC-7.2 and spec 004 AC-4.5: an admin, "lugia",
     stored as the create-admin script stores one (a users row with is_admin true,

@@ -12,9 +12,9 @@ from sqlalchemy.orm import Session
 
 from app.models import RealTimeSession, RealTimeTranscription, User
 
-SESSION_NOT_FOUND = "No se ha encontrado la sesión"
-SESSION_NOT_OWNED = "No autorizado para operar en este canal"
-SESSION_CLOSED = "La sesión está cerrada"
+SESSION_NOT_FOUND = "Session not found"
+SESSION_NOT_OWNED = "Not allowed to use this session"
+SESSION_CLOSED = "The session is closed"
 
 
 def get_owned_session(db: Session, session_id: str, user: User, *, lock: bool = False) -> RealTimeSession:
