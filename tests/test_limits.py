@@ -45,7 +45,7 @@ class TestCheckSize:
             check_size(UploadFile(io.BytesIO(), size=MAX_UPLOAD_BYTES + 1), MAX_UPLOAD_BYTES)
 
         assert error.value.status_code == 413
-        assert "25 MB" in error.value.detail
+        assert "30 MB" in error.value.detail
 
     def test_unknown_size_is_413(self):
         """Spec 005 AC-4.1 (plan section 3.1): UploadFile.size can be None; an unknown
@@ -57,7 +57,7 @@ class TestCheckSize:
 
 
 def test_upload_over_25_mb_rejected(api_client, db_session, user_headers, no_transcription):
-    """Spec 005 AC-4.1: /upload with more than 25 MB (10^6 bytes each, plan P4) answers
+    """Spec 005 AC-4.1: /upload with more than 30 MB (10^6 bytes each, plan P4) answers
     413, stores no batch, and neither decodes nor transcribes the file."""
     response = api_client.put("/upload", headers=user_headers, files=oversized(MAX_UPLOAD_BYTES),
                               params={"iWordDetection": False})
@@ -95,7 +95,7 @@ def test_normal_upload_has_its_size(api_client, user_headers, monkeypatch):
     assert response.status_code == 200, response.text
 
 
-@pytest.mark.parametrize("path, limit", [("/upload", "25 MB"), ("/broadcast", "2 MB")])
+@pytest.mark.parametrize("path, limit", [("/upload", "30 MB"), ("/broadcast", "2 MB")])
 def test_limits_in_openapi(api_client, path, limit):
     """Spec 005 AC-4.3: the OpenAPI description of /upload and /broadcast states the size
     limit, so a client reading /openapi.json (or the Swagger UI) knows it."""

@@ -144,7 +144,7 @@
 ### T10. Size limits
 - **Closes:** AC-4.1, AC-4.3, G3 · **Depends on:** T3, T6.
 - **Steps:**
-  - Tests first: `/upload` over 25 MB and `/broadcast` over 2 MB (10^6 bytes, plan P4) → 413, nothing stored, no decoding; a normal upload has `UploadFile.size` set; the OpenAPI descriptions mention the limits.
+  - Tests first: `/upload` over 25 MB (30 MB since 2026-12-20) and `/broadcast` over 2 MB (10^6 bytes, plan P4) → 413, nothing stored, no decoding; a normal upload has `UploadFile.size` set; the OpenAPI descriptions mention the limits.
   - `app/limits.py`: constants and the check (plan section 3.1); `description=` on both endpoints.
   - Spec: G3 rewritten as "bytes are received and spooled to disk before the check" (plan section 3.1).
 - **Done when:** new tests pass.
@@ -152,6 +152,7 @@
 - **Done 2026-12-20:** 8 new tests in `tests/test_limits.py`; full suite 201 passed, 0 skipped, 5 deselected. Notes:
   - `app/limits.py`: `MAX_UPLOAD_BYTES`, `MAX_BROADCAST_BYTES`, `check_size(upload, limit)` (413 if over the limit or the size is unknown; exactly the limit is allowed). Called right after the `.wav` check, before `read()`. In `/broadcast` it comes after the owner check and before the expiry check, so an oversized request changes no session state.
   - `description=` on `/upload` and `/broadcast` (AC-4.3): it replaces the docstring in `/openapi.json`; the docstrings stay as notes for developers.
+  - 2026-12-20, after T10: `/upload` limit raised to 30 MB (spec Q2); its memory is tested in T12.
   - Two spec 004 tests sent the whole `vanilla.wav` (over 2 MB) to `/broadcast` and got 413: they now send one real chunk, `CHUNK_WAV` (524 KB), as a client does.
   - Spec gap G3 rewritten: the bytes are still received and spooled to disk before the check.
 
@@ -171,6 +172,7 @@
 - **Steps:**
   - `compose.yaml`: `memory: 2G` and `memswap_limit: 2G` (spec Q11).
   - Measure as in spec 004 T13 (swap off, `memory.peak` and `anon` from the cgroup, `docker inspect` for `OOMKilled`): idle with both models loaded, then `/upload` of `vanilla.wav` with ingestion.
+  - Added 2026-12-20: also `/upload` of a WAV just under the 30 MB limit (spec Q2), e.g. 16 kHz mono 16-bit, about 15 minutes. Record the peak memory, the time taken and whether it fits the 2 GiB target. The decoding keeps several copies of the audio at once, and the temp file counts against memory on Cloud Run (constitution section 2). If it doesn't fit, lower the limit and update AC-4.1.
   - `docs/architecture.md` section 10: the numbers against the 2 GiB target.
 - **Done when:** the measurement is recorded; no OOM kill.
 - **Commit:** `chore(compose): 2 GiB without swap; measure memory with MiniLM`

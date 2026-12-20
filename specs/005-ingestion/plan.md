@@ -95,7 +95,7 @@ Checked in Starlette 1.10.0 (the installed version, `starlette/formparsers.py:13
 
 - Rule: **`if uploaded_file.size is None or uploaded_file.size > limit: 413`**, before `await uploaded_file.read()`. `size` can be `None` according to the constructor signature; rejecting `None` is the safe side. A test checks that a normal multipart upload has a `size`.
 - What this does **not** prevent: the bytes are still received and spooled to disk before the check. Rejecting them earlier needs a middleware that counts the body as it streams in (a `Content-Length` check alone is skipped by chunked requests). Not worth it now: on Cloud Run, requests are limited before they reach the app ([Cloud Run quotas: request size](https://cloud.google.com/run/quotas)). It goes into the spec's known gaps when the spec is updated.
-- Limits as constants in `app/limits.py`: `MAX_UPLOAD_BYTES = 25 * 1000 * 1000`, `MAX_BROADCAST_BYTES = 2 * 1000 * 1000` (MB = 10^6 bytes, P4).
+- Limits as constants in `app/limits.py`: `MAX_UPLOAD_BYTES = 30 * 1000 * 1000` (25 MB until 2026-12-20, spec Q2), `MAX_BROADCAST_BYTES = 2 * 1000 * 1000` (MB = 10^6 bytes, P4).
 - AC-4.3: the endpoints get `description=` text with the limits, so `/openapi.json` shows them ([FastAPI: path operation configuration](https://fastapi.tiangolo.com/tutorial/path-operation-configuration/)).
 
 ### 3.2 Audio duration and daily quota (AC-4.2)

@@ -296,7 +296,7 @@ async def save_temp_audio(audio_bytes,DIR):
 
 @app.put("/upload", description=(
     "Transcribe one recording, store it and ingest it for search. "
-    "Only .wav files (400). At most 25 MB per request (413; 1 MB = 10^6 bytes)."))
+    "Only .wav files (400). At most 30 MB per request (413; 1 MB = 10^6 bytes)."))
 async def upload_file(request: Request, uploaded_file: UploadFile, iWordDetection: bool, user: User = Depends(require_user), db: Session = Depends(get_db)):
 
     received_at = datetime.now(timezone.utc)

@@ -6,7 +6,9 @@ T10: the size of one file. T11 adds the daily audio quota.
 from fastapi import HTTPException, UploadFile
 
 # MB = 10^6 bytes (plan P4), the unit people read in the error and in the OpenAPI text.
-MAX_UPLOAD_BYTES = 25 * 1000 * 1000      # /upload: one whole recording
+# /upload: one whole recording. 30 MB (raised from 25 on 2026-12-20) is the most that fits
+# under Cloud Run's 32 MiB HTTP/1 request limit with room for the multipart overhead.
+MAX_UPLOAD_BYTES = 30 * 1000 * 1000
 MAX_BROADCAST_BYTES = 2 * 1000 * 1000    # /broadcast: one chunk of a real-time session
 
 
