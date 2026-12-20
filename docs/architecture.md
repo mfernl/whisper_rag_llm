@@ -185,7 +185,7 @@ checkout ─► Python 3.11 (pip cache) ─► ffmpeg ─► torch CPU ─► re
 - **Checked on 2026-12-14** (spec 004 T12): a pull request with a failing test showed "Merging is blocked"; a direct `git push` to `main` was rejected with `GH013: Repository rule violations` (required check `test`, changes must be made through a pull request).
 - **Renaming the job `test` breaks the rule**: pull requests would wait forever for a check that never comes. Rename it in the ruleset in the same change.
 
-## 10. Memory on the 512 MB limit [measured 2026-12-14 locally and 2026-12-15 on Render, Whisper tiny only]
+## 10. Memory [512 MB: measured 2026-12-14 locally and 2026-12-15 on Render, Whisper tiny only · 2 GiB with Whisper and MiniLM: measured 2026-12-20, spec 005 T12]
 
 **Result: the API does not fit in 512 MiB of RAM, locally or on Render's free plan.** Locally, with no swap, transcribing a 7-second file (`vanilla.wav`) makes the kernel kill the API (out-of-memory kill), with or without uvicorn's `--reload` (spec 004 R8, AC-8.1). Background on the terms (cgroups, anonymous memory, page cache, swap, exit code 137): `docs/theory/containers-and-memory.md`.
 
@@ -207,6 +207,27 @@ The same request (`PUT /upload` with `vanilla.wav`, Whisper `tiny`) on a Free we
 ### Decision
 
 **Decided 2026-12-15 (ADR 0007): the API moves to Google Cloud Run with 2 GiB and 1 vCPU per instance** (Frankfurt, at most 1 instance, Whisper baked into the image); the database stays on Render's free Postgres. Options that were weighed: transcribe in the Phase 9 worker, a lighter Whisper runtime, a paid Render plan, other free hosts (most also give 512 MB). On Cloud Run the container's writable file system is in memory, so uploaded audio counts against the 2 GiB. Measure again in spec 005, when MiniLM is added.
+
+### On the 2 GiB target with Whisper and MiniLM (spec 005 T12, 2026-12-20)
+
+**Result: it fits.** With both models loaded, 2 GiB and no swap, the highest anonymous memory over six uploads of a 30 MB file (the `/upload` limit) was **1379 MiB, about 670 MiB below the limit**; no out-of-memory kill. Same method as above (production command, no `--reload`; `memory.max` 2 GiB, `memory.swap.max` 0, checked in the container).
+
+| Moment | Anonymous memory (`anon`) | Page cache (`file`) | Notes |
+|---|---|---|---|
+| Idle, both models loaded | 577 MiB | 1021 MiB | MiniLM adds about 200 MiB to Whisper alone (375 MiB in run 3 above) |
+| `/upload` of `vanilla.wav` (33 s of audio, 6.4 MB), with ingestion | peak **695 MiB** | 1305 MiB | 200 in 7.3 s; 1 chunk stored, `ingestion_status` done |
+| `/upload` of a 30 MB WAV (29.99 MB: 15.6 min of speech, 16 kHz mono 16-bit), run 1 | peak **1083 MiB** | down to 762 MiB | 200 in 73.7 s; 238 segments, 33 chunks, `done` |
+| Same file, runs 2 to 6 (runs 2 and 3 as one user, 4 to 6 as a second user) | peaks 1259, **1379**, 1305, 1340, 1260 MiB | about 570 MiB | 200 in 75 to 82 s each |
+| Between requests, after the first big upload | about 951 MiB, stable | | |
+
+- **No leak:** after the first big upload the memory between requests stays at about 951 MiB, and the peaks stop rising (they vary by about 120 MiB from run to run). Python and its allocator keep memory they have used once instead of giving it back to the system, so the resting level after a big request is higher than at startup (my reading of the numbers; [Python docs: memory management](https://docs.python.org/3/c-api/memory.html) describes the allocator).
+- **`memory.current` sat at the 2 GiB limit** during every upload, and the kernel hit the limit 4659 times (`memory.events max`). That is page cache being reclaimed, not a problem: `oom` and `oom_kill` stayed 0. As learned in run 1 above, this is why `anon` is the number to compare, and why swap must be off.
+- **The quota works in the real app:** a fourth 15.6-minute upload by the same user got 429 in 0.14 s (spec 005 AC-4.2).
+- **For Cloud Run (spec 010):** add the in-memory file system: the uploaded file spooled by Starlette (about 30 MB) and the temp WAV for Whisper (about 30 MB), so about 1.45 GiB at the measured peak; still under 2 GiB. Only one request at a time was measured: Whisper runs one job at a time (worker queue), but decoding and ingestion of two big uploads could overlap. Spec 010 should set Cloud Run's request concurrency low and check the request timeout: here 15.6 min of audio took about 75 s on 8 host CPUs (no CPU limit); with 1 vCPU it will be slower.
+
+**Method:** `docker compose up` with a temporary override file (not committed) that runs `uvicorn app.main:app` without `--reload`; a shell loop in the container wrote `memory.current`, `memory.peak`, `anon` and `file` from `memory.stat`, `memory.swap.current` and `oom_kill` every 0.2 s; `docker inspect` showed `OOMKilled=false`. Two test users (`memcheck_t12`, `memcheck_t12b`) with their batches are left in the dev database; their tokens were signed with the app's `create_access_token`, so no password was used. The 30 MB file was `vanilla.wav` converted to 16 kHz mono 16-bit and repeated: the longest audio that fits in 30 MB, so the most work for Whisper and ingestion.
+
+**Limits:** Docker Desktop on WSL 2, not Cloud Run; speech repeated from one recording (Whisper's work is realistic, the chunk texts repeat); one request at a time.
 
 **Method:**
 - `docker compose up --build` on Docker Desktop 29.10.1 (WSL 2, cgroup v2), dev database migrated with `alembic upgrade head`. Runs 2 and 3 used a temporary override file (not committed) with `memswap_limit: 512m`, which sets RAM + swap = 512 MiB, so no swap; run 3 also replaced the command.

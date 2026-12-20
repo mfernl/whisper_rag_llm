@@ -183,6 +183,11 @@
 - **Done when:** the measurement is recorded; no OOM kill.
 - **Commit:** `chore(compose): 2 GiB without swap; measure memory with MiniLM`
 - **Step 1 brought forward (2026-12-17):** after T2 the API sat at the 512 MiB limit right after startup, so `compose.yaml` got `memory: 2G` and `memswap_limit: 2G` then (checked: `memory.max` 2 GiB, `memory.swap.max` 0). Right after startup: `anon` 611 MiB, `file` 1022 MiB. The measurement is still to do here.
+- **Done 2026-12-20:** measured and recorded in `docs/architecture.md` section 10. It fits, so the 30 MB limit and AC-4.1 stay. Notes:
+  - Idle with both models: `anon` 577 MiB. `vanilla.wav` with ingestion: peak 695 MiB, 7.3 s. A 30 MB WAV (15.6 min, 16 kHz mono 16-bit): peaks 1083 to 1379 MiB over six runs, 74 to 82 s each, 33 chunks; about 951 MiB between requests, stable (no leak). No OOM kill, swap 0.
+  - A fourth big upload by the same user got 429 (T11's quota, in the real app).
+  - For spec 010: add about 60 MB of in-memory files on Cloud Run (still under 2 GiB); set a low request concurrency and check the request timeout with 1 vCPU.
+  - The commit has no code change: `compose.yaml` already had the limits (step 1 above), so the commit is `docs:` instead of `chore(compose):`.
 
 ### T13. Close the spec
 - **Closes:** AC-6.2, all · **Depends on:** T1-T12.
