@@ -219,7 +219,7 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 | AC-7.1 | Review of `requirements.txt` and constitution section 1 | No |
 | AC-7.2 | Review of `docs/architecture.md` sections 4 and 6 | No |
 | AC-7.3 | Review of `specs/005-ingestion/spec.md` | No |
-| AC-8.1 | Tests: a user lists only their own sources; an admin lists all, with owners | No |
+| AC-8.1 | `tests/test_transcriptions.py`: a user lists only their own sources; an admin lists all, with owners | Yes (T10) |
 
 ### Results of the by-hand runs
 To be filled in: retrieval evaluation per setup and the gate decision (AC-1.6, AC-1.7), the relevance threshold (AC-1.8), end-to-end answers (AC-4.7), live injection test (AC-5.5).

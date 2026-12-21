@@ -2,6 +2,7 @@ from fastapi import FastAPI, UploadFile, HTTPException, Depends, Body, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from typing import Literal
 import os
 from pydub import AudioSegment
 import random
@@ -16,11 +17,13 @@ import psutil
 import asyncio
 from queue import Queue
 from threading import Thread
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.database import get_db, SessionLocal, get_engine
 from app.config import get_secret_key, get_whisper_cache_dir
-from app.models import User, IWord, WordDetectionLog, BatchTranscription, RealTimeSession, time_now
+from app.models import (User, IWord, WordDetectionLog, BatchTranscription, RealTimeSession,
+                        RealTimeTranscription, time_now)
 from app.sessions import (close_expired_sessions, close_if_expired, close_session,
                           full_transcription, get_owned_session, require_open, store_request,
                           sweep_forever)
@@ -368,6 +371,72 @@ async def upload_file(request: Request, uploaded_file: UploadFile, iWordDetectio
         return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "batch_id": batch_id, "transcription": out, "aviso_terminos_detectados": detected_words}
 
     return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "batch_id": batch_id, "transcription": out}
+
+
+class SourceOut(BaseModel):
+    """One source in GET /transcriptions (spec 006 AC-8.1, plan section 7). `closed_at` is
+    always present (null for batches and open sessions); `username` only in an admin's list,
+    the same rule as /ask's citations."""
+    type: Literal["batch", "session"]
+    id: str
+    created_at: datetime
+    duration_ms: int
+    closed_at: datetime | None
+    ingestion_status: str
+    username: str | None = None
+
+
+def as_utc(moment: datetime | None) -> datetime | None:
+    """The database returns timestamptz in its session time zone; the API always answers
+    in UTC, so the JSON ends in "Z" whatever that setting is."""
+    return None if moment is None else moment.astimezone(timezone.utc)
+
+
+def list_sources(db: Session, user: User) -> list[dict]:
+    """The user's batches and sessions, newest first; every user's, with the owner, for an
+    admin (spec 006 AC-8.1). Two queries merged in Python (plan section 7): the two tables
+    have different columns, and a user has a few dozen sources at most."""
+    batches = db.query(BatchTranscription.batch_id, BatchTranscription.received_at,
+                       BatchTranscription.audio_duration_ms,
+                       BatchTranscription.ingestion_status, BatchTranscription.username)
+    # Outer join: an open session with no /broadcast yet has no rows to sum, and is still
+    # listed, with duration 0. Grouping by the primary key lets Postgres select the
+    # session's other columns.
+    sessions = (db.query(RealTimeSession.session_id, RealTimeSession.created_at,
+                         func.coalesce(func.sum(RealTimeTranscription.audio_duration_ms), 0),
+                         RealTimeSession.ingestion_status, RealTimeSession.username,
+                         RealTimeSession.closed_at)
+                .outerjoin(RealTimeTranscription,
+                           RealTimeTranscription.session_id == RealTimeSession.session_id)
+                .group_by(RealTimeSession.id))
+    if not user.is_admin:   # the owner filter, in SQL (constitution section 5, Ownership)
+        batches = batches.filter(BatchTranscription.username == user.username)
+        sessions = sessions.filter(RealTimeSession.username == user.username)
+
+    sources = [{"type": "batch", "id": batch_id, "created_at": as_utc(created_at),
+                "duration_ms": duration_ms, "closed_at": None, "ingestion_status": status,
+                "username": username}
+               for batch_id, created_at, duration_ms, status, username in batches]
+    sources += [{"type": "session", "id": session_id, "created_at": as_utc(created_at),
+                 "duration_ms": duration_ms, "closed_at": as_utc(closed_at),
+                 "ingestion_status": status, "username": username}
+                for session_id, created_at, duration_ms, status, username, closed_at in sessions]
+    if not user.is_admin:
+        for source in sources:
+            del source["username"]
+    return sorted(sources, key=lambda source: source["created_at"], reverse=True)
+
+
+@app.get("/transcriptions", response_model=list[SourceOut], response_model_exclude_unset=True,
+         description=(
+    "List your transcriptions: batches (/upload) and real-time sessions, newest first, "
+    "with their ingestion status. Admins get every user's, with the owner. "
+    "The ids are the ones /ask cites."))
+def get_transcriptions(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Spec 006 R8. A plain def: the queries block, so FastAPI runs it in a thread.
+    exclude_unset keeps `username` out of a user's list (it is never set there) while
+    keeping `closed_at: null`, which is always set."""
+    return list_sources(db, user)
 
 
 def to_stored_segments(out: list[dict]) -> list[dict]:

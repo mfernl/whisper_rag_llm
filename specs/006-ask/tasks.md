@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/006-ask/spec.md` · **Plan:** `specs/006-ask/plan.md`
 - **Issue:** #12 · **Branch:** `006-ask` (the pull request says `Closes #12`)
-- **Last updated:** 2026-12-21 (draft)
+- **Last updated:** 2026-12-21 (approved; T10 done)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 006 AC-x.y: ...`, and each task names the criteria (AC) and gaps (G) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. Every push to `006-ask` runs in CI once the pull request is open (from T1 on).
@@ -132,6 +132,7 @@
   - `app/main.py` (plan section 7): two queries, merged in Python.
 - **Done when:** the tests pass.
 - **Commit:** `feat(api): GET /transcriptions lists the asker's sources`
+- **Done 2026-12-21:** 6 tests in `tests/test_transcriptions.py` (own sources newest first; fields of a batch and a session, a session's duration = sum of its requests; open session without requests = duration 0; empty list; admin sees all with `username`; 401). A Pydantic `SourceOut` with `response_model_exclude_unset` keeps `username` out of a user's list and `closed_at: null` in it; dates converted to UTC, so the JSON ends in `Z`. Full suite: 218 passed, 5 deselected.
 
 ## Block E: by-hand runs and closing
 
