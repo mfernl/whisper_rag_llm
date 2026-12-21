@@ -22,7 +22,7 @@
 - **Steps:**
   - `evaluation/` with `__init__.py`, `recordings/`, `segments/`, `results/`.
   - The recordings as short mp3 files in `evaluation/recordings/`: three in Spanish, one in English, each with its `language` in `questions.json`; every audible person agreed to a public repository (AC-1.1). Check each file is far below GitHub's 50 MiB warning.
-  - `evaluation/questions.json` in the format of plan section 2.1: 15-20 answerable questions (both languages, recording, `start_s`, `end_s`, answer) and 3-5 unanswerable ones.
+  - `evaluation/questions.json` in the format of plan section 2.1: 15-20 answerable questions (both languages, recording, `start_s`, `end_s`, answer) and 3-5 unanswerable ones. One time range per question (decided 2026-12-21): write questions whose answer is said in one place; a range may cover more than one chunk.
   - `evaluation/export_segments.py` (plan section 2.2): Whisper `tiny`, modes `es`, `translate`, `auto`; `es_segmento_valido` and `to_stored_segments` imported from `app.main`; one JSON file per recording and mode, with the detected language. Check first that importing `app.main` needs no `.env` (the tests already import it).
   - Run it once; commit the segment files.
   - Push the branch and open the pull request to `main` as a **draft** (`Closes #12`); the description is finished in T12.
