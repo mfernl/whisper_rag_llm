@@ -53,7 +53,7 @@ Why new modules instead of more code in `main.py`: as in spec 005, the logic has
 ```json
 {
   "recordings": [
-    {"id": "r1", "file": "recordings/r1.mp3", "description": "team meeting, 4 min"}
+    {"id": "r1", "file": "recordings/r1.mp3", "language": "es", "description": "team meeting, 4 min"}
   ],
   "questions": [
     {"id": "q01", "answerable": true,
@@ -68,6 +68,7 @@ Why new modules instead of more code in `main.py`: as in spec 005, the logic has
 }
 ```
 - Both languages for every question: setup 4 asks in English (spec G9).
+- Three recordings in Spanish, one in English (AC-1.1). Each recording entry has `"language": "es"` or `"en"`, so the script can split the results by recording language.
 - Times in seconds, as you hear them in a player; the script converts to milliseconds.
 - Spec 008 (RAGAS) reuses this file, so it keeps the expected answer now.
 
@@ -96,7 +97,7 @@ Overlap: `chunk_start < expected_end and expected_start < chunk_end` (touching a
 - Searches across every recording, so a question can wrongly retrieve a chunk from another recording, as a real user with several recordings would.
 - Models are loaded one at a time, so memory stays near one model.
 - Setup 5 uses the best embedding model of setups 1-4 (highest MRR, then hit rate at 5); the script picks it from the results of 1-4.
-- Output: a Markdown table (setup, hit rate at 1, 3, 5, MRR, questions that missed) to paste into spec section 5 and later the README, plus `results/<date>.json` with every rank and similarity.
+- Output: a Markdown table (setup, hit rate at 1, 3, 5, MRR, questions that missed), once for all questions and once each for the Spanish recordings and the English recording (AC-1.6), to paste into spec section 5 and later the README, plus `results/<date>.json` with every rank and similarity.
 - **Threshold (AC-1.8)**, for the chosen setup: the similarity of each answerable question's first hit, and the top similarity of each unanswerable question. Suggested threshold = the lowest first-hit similarity among answerable questions that have a hit; the script reports how many unanswerable questions fall below it (those get "I don't know" without an LLM call).
 
 ### 2.5 After the gate (AC-1.7)
