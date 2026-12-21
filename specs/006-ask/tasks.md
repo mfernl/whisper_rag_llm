@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/006-ask/spec.md` · **Plan:** `specs/006-ask/plan.md`
 - **Issue:** #12 · **Branch:** `006-ask` (the pull request says `Closes #12`)
-- **Last updated:** 2026-12-21 (approved; T10 done)
+- **Last updated:** 2026-12-21 (approved; T2, T10 done)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 006 AC-x.y: ...`, and each task names the criteria (AC) and gaps (G) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. Every push to `006-ask` runs in CI once the pull request is open (from T1 on).
@@ -36,6 +36,7 @@
   - `evaluation/metrics.py` (plan section 2.3): pure functions, no model, no database.
 - **Done when:** the new tests pass in the default run and in CI.
 - **Commit:** `feat(evaluation): hit rule, hit rate at k and MRR`
+- **Done 2026-12-21:** 24 tests in `tests/test_evaluation_metrics.py` (hit rule 9, first hit rank 5, hit rate at k 6, MRR 4), all without Docker. A ranked chunk is `(recording, start_ms, end_ms)`; `Expected` is a frozen dataclass in milliseconds; an empty list of ranks raises `ValueError`.
 
 ### T3. Compare the five setups; the gate; the threshold
 - **Closes:** AC-1.5, AC-1.6, AC-1.7, AC-1.8 · **Depends on:** T1, T2.

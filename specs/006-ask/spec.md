@@ -181,8 +181,8 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 |---|---|---|
 | AC-1.1 | Review of the evaluation set file and recordings (count, fields per question, unanswerable questions) | No |
 | AC-1.2 | Review: the exported segment files exist per recording and Whisper mode; the evaluation uses the spec 005 chunker | No |
-| AC-1.3 | Unit tests of the hit rule: overlap counts, wrong recording or no overlap doesn't | No |
-| AC-1.4 | Unit tests of hit rate at k and MRR on a hand-made ranking | No |
+| AC-1.3 | `tests/test_evaluation_metrics.py`: overlap counts, wrong recording, no overlap or touching at one instant doesn't | Yes (T2) |
+| AC-1.4 | `tests/test_evaluation_metrics.py`: hit rate at k and MRR on a hand-made ranking; the report per setup comes with T3 | Partly (T2: the metrics) |
 | AC-1.5 | Review: the evaluation runs the five setups | No |
 | AC-1.6 | By-hand run (outside the default run); result recorded below | No |
 | AC-1.7 | Marco's decision recorded below; if the setup changes, the ADR, constitution amendment and re-measurements exist | No |
