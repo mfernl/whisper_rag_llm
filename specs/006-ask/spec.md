@@ -2,7 +2,7 @@
 
 - **Status:** Approved 2026-12-21 (Marco answered Q1-Q14 the same day, section 7; Q15 is decided at the gate only if it applies)
 - **Phase:** 6
-- **Issue / branch:** to be opened · `006-ask` (the PR closes the issue). Drafted on the worktree branch `claude/006-ask-9f1088`, rebased on `main` after PR #11.
+- **Issue / branch:** #12 · `006-ask` (the PR closes the issue). Rebased on `main` after PR #11.
 - **Last updated:** 2026-12-21
 - **Depends on:** spec 005 merged (PR #10, chunks in `trcpt_embedding`); ADR 0008 accepted (PR #11, LLM provider)
 - **Related:** `specs/005-ingestion/spec.md` (chunks, their times, out-of-scope items left to this spec), `docs/decisions/0008-llm-provider.md`, `docs/decisions/0007-deploy-the-api-on-cloud-run.md` (2 GiB, budget), `specs/constitution.md` (section 1 LLM and embedding rows, section 3 quality gates, section 5 ownership, retrieval isolation and third parties), `specs/000-vision.md` (sections 2, 4, 7), `docs/architecture.md` sections 4 and 6, `specs/004-ci/spec.md` (word error rate, T6)
@@ -162,7 +162,7 @@ The layers below follow OWASP LLM01's mitigations: constrain model behaviour (AC
 - **AC-6.3** IF the provider returns an error, THEN THE API SHALL answer **502**; IF it doesn't answer within **30 s**, THEN **504** (Q9). No automatic retries.
 - **AC-6.4** THE LLM client SHALL be created once at startup and reachable through a dependency, so the test suite replaces it with a fake (like `app.state.embedder`, spec 005 AC-3.6). The default test run SHALL make no network call to an LLM provider.
 - **AC-6.5** WHEN an LLM call ends, THE API SHALL log one line with: the ids of the chunks sent, the input and output token counts from the provider's usage data, and the latency. It SHALL NOT log the question or the chunk texts (Q11). (Chunk ids mean nothing without the database; ADR 0008, "still to verify", needs the real token counts.)
-- **AC-6.6** IF a user, admin or not, has already asked **100 questions in the current UTC calendar day**, THEN THE API SHALL answer **429** and SHALL NOT call the embedder or the LLM (Q10). Questions answered "I don't know" without an LLM call (AC-4.5) count too. The count is kept without the question's text; where it is stored is chosen in the plan (section 3.6 pattern).
+- **AC-6.6** IF a user, admin or not, has already asked **100 questions in the current UTC calendar day**, THEN THE API SHALL answer **429** and SHALL NOT call the embedder or the LLM (Q10). Questions answered "I don't know" without an LLM call (AC-4.5) count too. A question counts when it is received and passes authentication, validation and the key check, even if it later fails with 502 or 504 (plan P2, 2026-12-21). The count is kept without the question's text; where it is stored is chosen in the plan (section 3.6 pattern).
 
 ### R7. Documentation and the fixed stack
 - **AC-7.1** THE `langchain-anthropic` version SHALL be pinned in `requirements.txt` and in constitution section 1's LLM row (an amendment; version taken from `main` at that time).
@@ -215,7 +215,7 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 | AC-6.3 | Tests: fake LLM raising a provider error gives 502; a timeout gives 504 | No |
 | AC-6.4 | Test: the dependency override is used; the default run has no provider key set | No |
 | AC-6.5 | Test: the log line has chunk ids and token counts, no question or chunk text | No |
-| AC-6.6 | Tests: the 101st question of the UTC day gives 429 for a user and for an admin; the previous day doesn't count | No |
+| AC-6.6 | Tests: the 101st question of the UTC day gives 429 for a user and for an admin; the previous day doesn't count; a question that ends in 502 counts, a 422 doesn't | No |
 | AC-7.1 | Review of `requirements.txt` and constitution section 1 | No |
 | AC-7.2 | Review of `docs/architecture.md` sections 4 and 6 | No |
 | AC-7.3 | Review of `specs/005-ingestion/spec.md` | No |
