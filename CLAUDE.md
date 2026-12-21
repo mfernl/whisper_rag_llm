@@ -1,7 +1,7 @@
 # CLAUDE.md — whisper_rag_llm
 
 > Loaded at the start of every session: **how we work** and **where to pick up**. Keep it short; history lives in `specs/*/tasks.md` and git.
-> Last updated: 2026-12-20.
+> Last updated: 2026-12-21.
 
 ## 1. How Claude works in this project
 
@@ -55,9 +55,8 @@ Shared rules: `specs/constitution.md` (v4.4.0: LLM rows from ADR 0008; v4.3.0: n
   - Full suite: **212 passed, 0 skipped, 5 deselected** (2026-12-20).
   - Test users `memcheck_t12` and `memcheck_t12b` (no known password) and their batches are in the dev database.
   - `tests/test.py` is Marco's local scratch file, excluded via `.git/info/exclude`.
-- **Branches rebased on `main` after the merge (2026-12-20, not pushed):**
-  - `claude/fervent-austin-454540` (worktree `.claude/worktrees/fervent-austin-454540`): **ADR 0008 Accepted** (Claude Haiku 5.5 for `/ask` and the agent; Gemini free tier as the RAGAS judge; MiniLM for RAGAS embeddings; no EU residency; 5 USD prepaid Anthropic credits), constitution v4.4.0 in its own commit, and this CLAUDE.md update. **Next: Marco pushes it and opens the PR** (it also carries this file's state after the spec 005 merge).
-  - `claude/006-ask-9f1088` (`ba97916`, worktree `.claude/worktrees/006-ask-9f1088`): draft `specs/006-ask/spec.md`, **Q1-Q13 open for Marco (planned for 2026-12-21)**. Before approval: refresh its section 3 (written as of `6ad5caa`, before the T10/T11 limits), line 5 (says "rebased once spec 005 merges"), and its references to ADR 0008 (now Accepted). Finding: Whisper runs with `language="es"` (`app/main.py`) but MiniLM is an English model; measure with the retrieval evaluation first (spec 006 Q6).
+- **ADR 0008** merged in PR #11 (`39cd6a0`, 2026-12-21): Claude Haiku 5.5 for `/ask` and the agent, Gemini free tier as the RAGAS judge, constitution v4.4.0.
+- **Phase 6** (`/ask` with citations, `specs/006-ask`): **spec approved 2026-12-21** on branch `claude/006-ask-9f1088` (worktree `.claude/worktrees/006-ask-9f1088`, not pushed). Issue not opened yet (Marco). Key decisions: R1 retrieval evaluation first on 3-4 real recordings committed to the repo (Whisper segments exported once to JSON), comparing 5 setups (Whisper `es` / `translate` / auto-detect x MiniLM / multilingual MiniLM / multilingual-e5-small); gate: hit rate at 5 >= 0.8 and MRR >= 0.8 before the prompt work (Marco will revisit it when results exist); results recorded for the README. Structured output with chunk ids, chunk-range citations, threshold + LLM for "I don't know", k = 5, output filter (AC-5.7), `live_llm` marker for the live injection test, 100 questions per user per day, `GET /transcriptions`. Q15 (English questions if the translate setup wins) decided at the gate. **Next: `plan.md`.**
 - Roadmap (`specs/000-vision.md` section 7): 3 security fixes · 4 CI · 5 storage + ingestion · 6 `/ask` with citations · 7 LangGraph agent · 8 RAGAS · ~~9 worker~~ (cut 2026-12-20) · 10 README + CD to Cloud Run.
 - Constitution section 1 has no TODO left (LLM rows added in v4.4.0). Small PATCH pending: section 2's memory line still says "measured again in spec 005"; it was measured (fits in 2 GiB, `docs/architecture.md` section 10).
 - **Memory (T13, 2026-12-14; Render spike, 2026-12-15): the API does NOT fit in 512 MiB without swap, nor on Render's free plan** (OOM kill while transcribing `vanilla.wav`; `docs/architecture.md` section 10). Decided by ADR 0007: Cloud Run with 2 GiB. **Spec 005 T12 (2026-12-20): with MiniLM it fits in 2 GiB** (peak 1379 MiB on a 30 MB upload); for spec 010, add about 60 MB of in-memory files on Cloud Run, set a low request concurrency, check the request timeout with 1 vCPU. Measure with swap off (`memswap_limit`), never trust `memory.peak` or `anon` alone. Theory notes: `docs/theory/`.
@@ -65,7 +64,7 @@ Shared rules: `specs/constitution.md` (v4.4.0: LLM rows from ADR 0008; v4.3.0: n
 ## 5. Next steps
 
 **Plan to finish by 2027-01-15 (decided 2026-12-20; vision section 7 has the order of cuts):**
-- [ ] Week 1 (to 12-27): ~~spec 005, PR #10 merged, branches rebased, ADR 0008 accepted~~ (done 2026-12-20); push the ADR branch and merge its PR (Marco). Marco: answer spec 006 Q1-Q13, check the Google Cloud prepayment, write 15-20 question/answer pairs on 3-4 transcripts (expected fragment and timestamp).
+- [ ] Week 1 (to 12-27): ~~spec 005, PR #10 merged, branches rebased, ADR 0008 accepted~~ (done 2026-12-20); push the ADR branch and merge its PR (Marco). ~~Marco: answer spec 006 Q1-Q13~~ (spec approved 2026-12-21); check the Google Cloud prepayment; record 3-4 real recordings and write 15-20 answerable + 3-5 unanswerable questions (expected recording, time range, answer).
 - [ ] Week 2 (to 01-03): spec 006 `/ask` with citations: retrieval eval first (right chunk in top k), then retrieval + prompt, prompt-injection test. In parallel: Dockerfile with Whisper baked in, Cloud Run config.
 - [ ] Week 3 (to 01-10): spec 007 agent (two tools, at most 3 days), spec 008 RAGAS (2 days). In parallel: README draft.
 - [ ] Week 4 (buffer, to 01-15): spec 010 deploy (Marco: Google Cloud account, billing, budget), README with RAGAS numbers and the demo link, first public post.
