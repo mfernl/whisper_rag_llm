@@ -55,3 +55,12 @@ def get_embeddings_cache_dir() -> str:
     """
     return os.getenv("EMBEDDINGS_CACHE_DIR", DEFAULT_EMBEDDINGS_CACHE_DIR)
 
+
+# The model of constitution section 1 (ADR 0008).
+DEFAULT_LLM_MODEL = "claude-haiku-5-5"
+
+
+def get_llm_model() -> str:
+    """Return the id of the LLM that answers /ask (spec 006 AC-6.1): LLM_MODEL if set, else
+    the constitution's model. Not a secret, so a default is fine; read once, at startup."""
+    return os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL)

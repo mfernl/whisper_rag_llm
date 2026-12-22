@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/006-ask/spec.md` · **Plan:** `specs/006-ask/plan.md`
 - **Issue:** #12 · **Branch:** `006-ask` (the pull request says `Closes #12`)
-- **Last updated:** 2026-12-21 (approved; T2, T10 done)
+- **Last updated:** 2026-12-21 (approved; T2, T10 done); 2026-12-22 (T5 done)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 006 AC-x.y: ...`, and each task names the criteria (AC) and gaps (G) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. Every push to `006-ask` runs in CI once the pull request is open (from T1 on).
@@ -89,6 +89,7 @@
   - `.env` example line (no value) and the cheat sheet: how to set the key.
 - **Done when:** the tests pass with no key set; no test creates a real `ChatAnthropic`; CI green.
 - **Commit:** `feat(llm): Claude Haiku 5.5 behind an AnswerGenerator port`
+- **Done 2026-12-22:** 17 new tests (15 in `tests/test_llm.py`, 2 in `tests/test_app_startup.py`); 259 passed, 5 deselected. The open facts are answered in plan section 4.3. Also pinned: `anthropic` 2.24.0, because `app/llm.py` imports its exceptions. An autouse fixture (`no_llm_key`) removes `ANTHROPIC_API_KEY` from every test not marked `live_llm`. New `.env.example`. The constitution is v4.5.0, in its own commit.
 
 ### T6. The prompt: `SYSTEM_PROMPT` and `build_messages()`
 - **Closes:** AC-4.1, AC-5.1, AC-5.2, AC-5.3 · **Depends on:** T4 (`RetrievedChunk`).

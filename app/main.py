@@ -38,6 +38,7 @@ from app.auth import (check_logout, check_refresh_token, create_access_token, cr
 from app.embeddings import Embedder, load_embedding_model
 from app.ingestion import BatchSource, IngestionSource, SessionSource, ingest
 from app.limits import MAX_BROADCAST_BYTES, MAX_UPLOAD_BYTES, check_quota, check_size
+from app.llm import load_answer_generator
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
@@ -74,6 +75,7 @@ async def lifespan(app: FastAPI):
 
     app.state.model = load_whisper_model()
     app.state.embedder = load_embedding_model()
+    app.state.answer_generator = load_answer_generator()   # None without a key (spec 006 AC-6.2)
     app.state.worker = Thread(target=transcription_worker, args=(app.state.model,), daemon=True)
     app.state.worker.start()
     # The sweeper closes expired real-time sessions (spec 005 AC-2.6). Kept on app.state:

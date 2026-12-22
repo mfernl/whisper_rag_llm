@@ -22,6 +22,7 @@ Reasons:
 - `httpx2` is a test-only dependency: the Dockerfile installs `requirements.txt` only, so the image doesn't change.
 
 ## Consequences
+- **Update 2026-12-22 (spec 006 T5):** `httpx` 0.28.1 is installed again, because `langchain-core` requires it, and `httpx2` is now also in the image (the Anthropic SDK requires it). The decision doesn't change: Starlette still uses `httpx2` first. Don't uninstall `httpx` any more: LangChain needs it.
 - **An existing venv keeps the old packages** until removed by hand: `pip uninstall -y httpx httpcore`, then `pip install -r requirements-dev.txt`. A new venv (and CI, which builds one per run) gets only `httpx2` and `httpcore2`.
 - If a future test needs an HTTP client directly (e.g. an `AsyncClient`), it imports `httpx2`, not `httpx`.
 - If Starlette ever requires a different version of `httpx2`, the pin changes here and in constitution section 1 together.

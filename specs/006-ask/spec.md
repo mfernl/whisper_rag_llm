@@ -206,17 +206,17 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 | AC-5.1 | Test: no chunk or question text in the system message (fake LLM records the messages) | No |
 | AC-5.2 | Test: a chunk containing the delimiter and quotes stays inside its data block, encoded | No |
 | AC-5.3 | Test: the system prompt contains the untrusted-content policy | No |
-| AC-5.4 | Test: the chat-model call is made with no tools bound | No |
+| AC-5.4 | `tests/test_llm.py`: the chat-model call is made with no tools bound | Yes (T5) |
 | AC-5.5 | By-hand live test against the real LLM, `live_llm` marker, 5 runs; result recorded below | No |
 | AC-5.6 | Test: the injection fixture through `/ask` with a fake LLM; canary only in the data part | No |
 | AC-5.7 | Tests: a fake LLM statement containing a long piece of the system prompt, or the leak marker, is removed and the removal logged; a normal statement is kept | No |
-| AC-6.1 | Review: settings read from the environment; test that the key is not in the logs of an `/ask` call | No |
-| AC-6.2 | Tests: the app starts without a key; `/ask` without a key gives 503 | No |
-| AC-6.3 | Tests: fake LLM raising a provider error gives 502; a timeout gives 504 | No |
-| AC-6.4 | Test: the dependency override is used; the default run has no provider key set | No |
+| AC-6.1 | Review and `tests/test_llm.py`: settings read from the environment; test that the key is not in the logs of an `/ask` call | Partly (T5; the log test is T8) |
+| AC-6.2 | Tests: the app starts without a key (`tests/test_app_startup.py`); `/ask` without a key gives 503 | Partly (T5; the 503 is T8) |
+| AC-6.3 | Tests: the adapter translates the provider's errors, one attempt (`tests/test_llm.py`); a provider error gives 502, a timeout 504 | Partly (T5; the status codes are T8) |
+| AC-6.4 | Tests: the client is created once at startup (`tests/test_app_startup.py`); the default run has no provider key (`no_llm_key` in `conftest.py`); `/ask` uses the replacement | Partly (T5; `/ask` is T8) |
 | AC-6.5 | Test: the log line has chunk ids and token counts, no question or chunk text | No |
 | AC-6.6 | Tests: the 101st question of the UTC day gives 429 for a user and for an admin; the previous day doesn't count; a question that ends in 502 counts, a 422 doesn't | No |
-| AC-7.1 | Review of `requirements.txt` and constitution section 1 | No |
+| AC-7.1 | Review of `requirements.txt` and constitution section 1 | Yes (T5) |
 | AC-7.2 | Review of `docs/architecture.md` sections 4 and 6 | No |
 | AC-7.3 | Review of `specs/005-ingestion/spec.md` | No |
 | AC-8.1 | `tests/test_transcriptions.py`: a user lists only their own sources; an admin lists all, with owners | Yes (T10) |

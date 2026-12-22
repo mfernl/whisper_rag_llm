@@ -185,6 +185,15 @@ class AnthropicGenerator:               # the only module that imports langchain
 - Errors: the adapter catches the provider's timeout and API errors and raises `LLMTimeout` / `LLMProviderError`, so `main.py` and `ask.py` never import `anthropic` or LangChain. Which exception classes reach us through LangChain (e.g. `anthropic.APITimeoutError`, `anthropic.APIStatusError`, a parsing error) is checked in T5. A parsing failure (for example, the answer cut off at `max_tokens`) counts as a provider error: 502.
 - Created once in `lifespan` and kept on `app.state.answer_generator` (AC-6.4); tests replace it, like `app.state.embedder`.
 
+**Checked in T5 (2026-12-22)**, with the installed `langchain-anthropic` 1.9.2 and `anthropic` 2.24.0, by running the real `ChatAnthropic` against a fake HTTP server on this machine (no key, no network):
+- **Timeout:** the parameter is `timeout` (an alias of `default_request_timeout`). It limits the wait for the response, not the exact total time.
+- **Token counts:** `include_raw=True` returns `raw`, `parsed` and `parsing_error`; `raw.usage_metadata` has `input_tokens` and `output_tokens`.
+- **Exceptions:** LangChain raises subclasses of the SDK's own errors, so catching `anthropic.APITimeoutError` and then `anthropic.APIError` covers them (500, 529, 429, 400, 401, no connection). A cut answer (`OutputParserException`) and a refusal (`ModelRefusalError`) aren't raised: they come back in `parsing_error`, with `parsed` set to `None`. Both are provider errors (502).
+- **No retries:** one request each time with `max_retries=0`.
+- **Not in the plan: thinking is on.** With `effort` set, LangChain also sends `thinking: {"type": "adaptive"}`. Thinking is billed as output and counts against `max_tokens` (2048), so T11 checks how close real answers get (P4).
+- **Cost of the import:** about 78 MiB more memory on top of the embedding libraries, and a few seconds at startup. It still fits in 2 GiB (`docs/architecture.md` section 10: 1379 MiB peak).
+- **Tracing:** `langchain-core` brings `langsmith`, which sends prompts to LangSmith only if tracing is switched on (`LANGSMITH_TRACING`). Never set it here: transcripts would reach another third party (constitution section 5).
+
 ### 4.4 Validation (`answers.py`, AC-4.2-4.4, AC-5.7): a pipeline of small pure filters
 ```python
 def validate_answer(answer: LLMAnswer, labels: set[str]) -> ValidatedAnswer

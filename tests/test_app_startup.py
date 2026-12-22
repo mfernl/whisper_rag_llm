@@ -121,6 +121,33 @@ class TestLifespan:
         assert not main.app.state.worker.is_alive()
         assert seen["embedder"] is fake_embedder
 
+    def test_app_starts_without_an_llm_key(self, pg_engine, fake_loader, fake_embedder,
+                                           monkeypatch):
+        """Spec 006 AC-6.2: the API starts with no ANTHROPIC_API_KEY (conftest.py removes it);
+        the generator is None, which /ask answers with 503."""
+        monkeypatch.setattr(main.app.state, "answer_generator", "left over", raising=False)
+        seen = {}
+
+        run_lifespan(lambda: seen.update(generator=main.app.state.answer_generator))
+
+        assert seen == {"generator": None}
+
+    def test_answer_generator_is_created_once(self, pg_engine, fake_loader, fake_embedder,
+                                              monkeypatch):
+        """Spec 006 AC-6.4: startup creates the LLM client once and keeps it on app.state,
+        where the tests can replace it."""
+        calls = []
+        generator = object()
+        monkeypatch.setattr(main.app.state, "answer_generator", None, raising=False)
+        monkeypatch.setattr(main, "load_answer_generator",
+                            lambda: calls.append(1) or generator)
+        seen = {}
+
+        run_lifespan(lambda: seen.update(generator=main.app.state.answer_generator))
+
+        assert seen == {"generator": generator}
+        assert calls == [1]
+
 
 @pytest.fixture
 def load_model_calls(monkeypatch):

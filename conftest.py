@@ -39,6 +39,7 @@ from sqlalchemy.orm import sessionmaker
 from pathlib import Path
 from docker.errors import DockerException
 import warnings
+from app.llm import GeneratedAnswer, LLMAnswer
 from app.models import User, RealTimeSession, BatchTranscription
 from app.security import hash_password
 from fastapi.testclient import TestClient
@@ -352,4 +353,48 @@ def app_embedder(fake_embedder, monkeypatch):
 def ingesting_client(api_client, app_embedder, ingestion_on_test_db):
     """Supports spec 005 T5: api_client whose /upload can ingest: the app has the fake
     embedder, and the ingestion thread's own session works on the test database."""
+    return api_client
+
+
+@pytest.fixture(autouse=True)
+def no_llm_key(request, monkeypatch):
+    """Supports spec 006 AC-6.4: every test runs without ANTHROPIC_API_KEY, even if the
+    developer's terminal has one, so no test can reach (and pay for) the real LLM by
+    accident. Only the tests marked live_llm keep it (spec 006 T11)."""
+    if "live_llm" not in request.keywords:
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+
+class FakeAnswerGenerator:
+    """Supports spec 006: stands in for the LLM in tests (no key, no network, no cost).
+    A test sets `answer` to script the reply, or `error` to an LLMTimeout or an
+    LLMProviderError to simulate a failure."""
+
+    def __init__(self):
+        self.calls = []      # (system, user) of each generate() call
+        self.answer = LLMAnswer(answered=False, statements=[])
+        self.error = None
+
+    def generate(self, system, user):
+        self.calls.append((system, user))
+        if self.error is not None:
+            raise self.error
+        return GeneratedAnswer(self.answer, input_tokens=900, output_tokens=60)
+
+
+@pytest.fixture
+def fake_answer_generator(monkeypatch):
+    """Supports spec 006 AC-6.4: puts a FakeAnswerGenerator on app.state, where lifespan
+    would put the real one, and gives the test the same object. raising=False as in
+    app_embedder."""
+    import app.main as main
+    fake = FakeAnswerGenerator()
+    monkeypatch.setattr(main.app.state, "answer_generator", fake, raising=False)
+    return fake
+
+
+@pytest.fixture
+def asking_client(api_client, app_embedder, fake_answer_generator):
+    """Supports spec 006 R3 to R6: api_client whose /ask can run: the app has the fake
+    embedder and the fake LLM."""
     return api_client
