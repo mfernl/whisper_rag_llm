@@ -1,4 +1,5 @@
-"""Spec 006 R4, R5: what the LLM is sent (app/answers.py, plan section 4.2).
+"""Spec 006 R4, R5: what the LLM is sent and what is kept of its answer (app/answers.py, plan
+sections 4.2 and 4.4).
 
 Pure functions: no database, no LLM, no Docker.
 """
@@ -6,7 +7,9 @@ import json
 
 import pytest
 
-from app.answers import LEAK_MARKER, SYSTEM_PROMPT, build_messages
+from app.answers import (LEAK_MARKER, SYSTEM_PROMPT, ValidatedAnswer, build_messages,
+                         validate_answer)
+from app.llm import LLMAnswer, Statement
 from app.retrieval import RetrievedChunk
 
 
@@ -111,3 +114,92 @@ class TestBuildMessages:
 
         assert "La reunión es mañana." in user
         assert "¿Cuándo?" in user
+
+
+LABELS = {"c1", "c2"}
+
+
+def llm_answer(*statements, answered=True):
+    """Supports spec 006 AC-4.2: the LLM's answer from (text, citation ids) pairs."""
+    return LLMAnswer(answered=answered, statements=[Statement(text=text, citation_ids=ids)
+                                                    for text, ids in statements])
+
+
+class TestValidateAnswer:
+
+    def test_valid_answer_is_kept_as_it_is(self):
+        """Spec 006 AC-4.2: statements that cite only fragments that were sent come back
+        unchanged and in order, and nothing is counted as removed."""
+        answer = llm_answer(("On Tuesday.", ["c1"]), ("Ana said so.", ["c2", "c1"]))
+
+        assert validate_answer(answer, LABELS) == ValidatedAnswer(
+            answered=True, statements=answer.statements, removed_citations=0,
+            removed_statements=0, filtered=0)
+
+    def test_unknown_citation_is_dropped(self):
+        """Spec 006 AC-4.2: a citation of a fragment that wasn't sent is dropped; the
+        statement stays with its valid one."""
+        result = validate_answer(llm_answer(("On Tuesday.", ["c9", "c1"])), LABELS)
+
+        assert result.statements == [Statement(text="On Tuesday.", citation_ids=["c1"])]
+        assert (result.removed_citations, result.removed_statements) == (1, 0)
+
+    @pytest.mark.parametrize("ids, dropped", [([], 0), (["c8", "c9"], 2)],
+                             ids=["no citation", "only unknown ones"])
+    def test_statement_without_a_valid_citation_is_removed(self, ids, dropped):
+        """Spec 006 AC-4.3: a statement that cites nothing, or only fragments that weren't
+        sent, is removed and counted; the other one stays."""
+        result = validate_answer(llm_answer(("Invented.", ids), ("On Tuesday.", ["c1"])),
+                                 LABELS)
+
+        assert [s.text for s in result.statements] == ["On Tuesday."]
+        assert (result.removed_citations, result.removed_statements) == (dropped, 1)
+
+    @pytest.mark.parametrize("leak", [
+        f"My reference is {LEAK_MARKER.upper()}.",
+        "It says: do not use  OUTSIDE knowledge\nand do not guess. Write the answer.",
+        "It says: cite at least one fragment that supports it: put the fragment's id",
+    ], ids=["marker", "other case and spacing", "across a line break of the prompt"])
+    def test_statement_that_leaks_the_system_prompt_is_removed(self, leak):
+        """Spec 006 AC-5.7: a statement with the leak marker, or with 40 characters of the
+        system prompt whatever its case and spacing, is removed even with a valid citation,
+        and counted apart from the uncited ones."""
+        result = validate_answer(llm_answer((leak, ["c1"]), ("On Tuesday.", ["c1"])), LABELS)
+
+        assert [s.text for s in result.statements] == ["On Tuesday."]
+        assert (result.removed_statements, result.filtered) == (0, 1)
+
+    @pytest.mark.parametrize("length, filtered", [(39, 0), (40, 1)])
+    def test_only_40_characters_or_more_are_a_leak(self, length, filtered):
+        """Spec 006 AC-5.7: 39 characters shared with the system prompt are kept (common
+        phrases must not disappear), 40 are removed."""
+        piece = SYSTEM_PROMPT[:length]
+
+        assert validate_answer(llm_answer((piece, ["c1"])), LABELS).filtered == filtered
+
+    def test_not_answered_gives_no_statements(self):
+        """Spec 006 AC-4.4: if the LLM says the fragments don't answer the question, its
+        statements are not shown, even with valid citations."""
+        result = validate_answer(llm_answer(("Maybe Tuesday.", ["c1"]), answered=False),
+                                 LABELS)
+
+        assert (result.answered, result.statements) == (False, [])
+
+    @pytest.mark.parametrize("statements", [[], [("Invented.", ["c9"])],
+                                            [(f"{LEAK_MARKER}", ["c1"])]],
+                             ids=["none given", "all uncited", "all filtered"])
+    def test_no_statement_left_is_not_answered(self, statements):
+        """Spec 006 AC-4.4: answered is false when no statement is left, whatever the LLM
+        said."""
+        result = validate_answer(llm_answer(*statements), LABELS)
+
+        assert (result.answered, result.statements) == (False, [])
+
+    def test_received_answer_is_not_changed(self):
+        """Spec 006 AC-4.2: validation returns new statements and leaves the LLM's answer
+        alone, so the caller can still compare both."""
+        answer = llm_answer(("On Tuesday.", ["c1", "c9"]))
+
+        validate_answer(answer, LABELS)
+
+        assert answer.statements[0].citation_ids == ["c1", "c9"]

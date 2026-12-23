@@ -197,9 +197,9 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 | AC-3.3 | Test: response fields with a fake LLM; admin citations carry `username`, user citations don't | No |
 | AC-3.4 | Test: the OpenAPI description of `/ask` names the provider and what is sent | No |
 | AC-4.1 | Test: the system prompt sent to the fake LLM contains the three rules | Partly (T6: the prompt; through `/ask` in T8) |
-| AC-4.2 | Test: a fake LLM citing an id that wasn't retrieved; the citation is dropped | No |
-| AC-4.3 | Test: a statement with only invalid citations is removed | No |
-| AC-4.4 | Tests: all statements removed, or the fake LLM says "not in the sources": "I don't know", 200 | No |
+| AC-4.2 | Test: a fake LLM citing an id that wasn't retrieved; the citation is dropped | Yes (T5, T7) |
+| AC-4.3 | Test: a statement with only invalid citations is removed | Partly (T7; the log line in T8) |
+| AC-4.4 | Tests: all statements removed, or the fake LLM says "not in the sources": "I don't know", 200 | Partly (T7; status 200 through `/ask` in T8) |
 | AC-4.5 | Test: chunks below the threshold; "I don't know" and the fake LLM is not called | No |
 | AC-4.6 | Test: a fake LLM that writes wrong times in its text; the citation times equal the database row | No |
 | AC-4.7 | By-hand end-to-end run on the evaluation set; result recorded below | No |
@@ -209,7 +209,7 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 | AC-5.4 | `tests/test_llm.py`: the chat-model call is made with no tools bound | Yes (T5) |
 | AC-5.5 | By-hand live test against the real LLM, `live_llm` marker, 5 runs; result recorded below | No |
 | AC-5.6 | Test: the injection fixture through `/ask` with a fake LLM; canary only in the data part | No |
-| AC-5.7 | Tests: a fake LLM statement containing a long piece of the system prompt, or the leak marker, is removed and the removal logged; a normal statement is kept | No |
+| AC-5.7 | Tests: a fake LLM statement containing a long piece of the system prompt, or the leak marker, is removed and the removal logged; a normal statement is kept | Partly (T7; the log line in T8) |
 | AC-6.1 | Review and `tests/test_llm.py`: settings read from the environment; test that the key is not in the logs of an `/ask` call | Partly (T5; the log test is T8) |
 | AC-6.2 | Tests: the app starts without a key (`tests/test_app_startup.py`); `/ask` without a key gives 503 | Partly (T5; the 503 is T8) |
 | AC-6.3 | Tests: the adapter translates the provider's errors, one attempt (`tests/test_llm.py`); a provider error gives 502, a timeout 504 | Partly (T5; the status codes are T8) |
