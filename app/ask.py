@@ -6,6 +6,7 @@ tell apart.
 """
 import logging
 import time
+from datetime import datetime
 from typing import Literal
 
 from fastapi import HTTPException
@@ -14,8 +15,9 @@ from sqlalchemy.orm import Session
 
 from app.answers import build_messages, label_chunks, validate_answer
 from app.embeddings import Embedder, embed_query
+from app.limits import check_question_quota
 from app.llm import AnswerGenerator, LLMProviderError, LLMTimeout
-from app.models import User
+from app.models import AskLog, User
 from app.retrieval import RELEVANCE_THRESHOLD, RetrievedChunk, search_chunks
 
 logger = logging.getLogger(__name__)
@@ -66,17 +68,25 @@ def _cite(label: str, chunk: RetrievedChunk, *, show_owner: bool) -> CitationOut
 
 
 def ask_question(db: Session, embedder: Embedder, generator: AnswerGenerator | None,
-                 user: User, question: str) -> AskResponse:
+                 user: User, question: str, now: datetime) -> AskResponse:
     """Answer `question` from the recordings `user` may read. The step numbers are those of
-    plan section 5; step 4, the daily limit, comes with T9."""
+    plan section 5. `now` is a parameter so tests can fix the day of the limit."""
+    # Read before the first commit: afterwards SQLAlchemy would load the user again.
+    username, is_admin = user.username, user.is_admin
+
     # Step 3: no LLM key configured (AC-6.2).
     if generator is None:
         raise HTTPException(status_code=503, detail="/ask is not available: no LLM is configured")
 
+    # Step 4: the daily limit (AC-6.6). The question is recorded now, so it counts whatever
+    # happens next, a 502 or 504 included (plan P2).
+    check_question_quota(db, username, now)
+    db.add(AskLog(username=username, asked_at=now))
+    db.commit()
+
     # Step 5: search. None searches every user's chunks, so it is only for admins (AC-2.4).
-    is_admin = user.is_admin
     chunks = search_chunks(db, embed_query(embedder, question),
-                           username=None if is_admin else user.username)
+                           username=None if is_admin else username)
     # End the transaction the reads opened: the LLM can take 30 s, and its connection would
     # be out of the pool all that time. The chunks are plain objects, so they stay valid.
     db.commit()

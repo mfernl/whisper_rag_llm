@@ -457,15 +457,15 @@ class AskRequest(BaseModel):
     "`answered` is false. Admins ask about every user's recordings. "
     "Sends your question and the retrieved transcript fragments to Anthropic (Claude Haiku "
     "5.5) to write the answer. Audio and embeddings never leave the server. "
-    "At most 500 characters (422). No LLM configured: 503; the LLM fails: 502; it takes too "
-    "long: 504."))
+    "At most 500 characters (422). At most 100 questions per user and UTC day (429). "
+    "No LLM configured: 503; the LLM fails: 502; it takes too long: 504."))
 def ask(body: AskRequest, request: Request, user: User = Depends(require_user),
         db: Session = Depends(get_db)):
     """Spec 006 R3. A plain def: the embedding, the search and the LLM call all block, so
     FastAPI runs it in a thread and the event loop keeps serving others. exclude_none keeps
     `username` out of a normal user's citations."""
     return ask_question(db, request.app.state.embedder, request.app.state.answer_generator,
-                        user, body.question)
+                        user, body.question, time_now())
 
 
 def to_stored_segments(out: list[dict]) -> list[dict]:

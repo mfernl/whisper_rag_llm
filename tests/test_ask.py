@@ -6,6 +6,7 @@ decides whether the search finds something relevant (plan section 5).
 import json
 import logging
 import socket
+from datetime import datetime, timezone
 
 import numpy as np
 import pytest
@@ -16,7 +17,8 @@ from app.ask import format_time
 from app.embeddings import embed_query
 from app.llm import (LLMAnswer, LLMProviderError, LLMTimeout, Statement,
                      load_answer_generator)
-from app.models import BatchTranscription, TranscriptionEmbeddings, time_now
+from app.limits import DAILY_QUESTION_LIMIT
+from app.models import AskLog, BatchTranscription, TranscriptionEmbeddings, time_now
 from app.retrieval import RELEVANCE_THRESHOLD
 from tests.helpers import bearer
 
@@ -102,6 +104,12 @@ class TestRequest:
         assert "Anthropic (Claude Haiku 5.5)" in text
         assert "your question and the retrieved transcript fragments" in text
         assert "Audio and embeddings never leave the server" in text
+
+    def test_description_states_the_daily_limit(self):
+        """Spec 006 AC-6.6: the OpenAPI text gives the limit and its status code."""
+        text = main.app.openapi()["paths"]["/ask"]["post"]["description"]
+
+        assert "100 questions per user and UTC day (429)" in text
 
 
 class TestAnswer:
@@ -252,6 +260,68 @@ class TestProviderFailure:
         assert record.levelno == logging.WARNING
         assert f"chunks=[{chunk_id}]" in record.getMessage()
         assert str(error) in record.getMessage()
+
+
+class TestDailyLimit:
+
+    NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+
+    @pytest.fixture(autouse=True)
+    def fixed_clock(self, monkeypatch):
+        """Supports spec 006 AC-6.6: /ask sees a fixed time, so no test crosses midnight."""
+        monkeypatch.setattr(main, "time_now", lambda: self.NOW)
+
+    def asked(self, db_session):
+        """Supports spec 006 AC-6.6: (username, asked_at) of every recorded question."""
+        return [(q.username, q.asked_at) for q in db_session.query(AskLog)]
+
+    @pytest.mark.parametrize("who", ["user", "admin"])
+    def test_the_101st_question_429(self, who, request, asking_client, db_session,
+                                    app_embedder, fake_answer_generator):
+        """Spec 006 AC-6.6: after 99 questions today the 100th is answered and the 101st gets
+        429, for a user and for an admin, without calling the embedder or the LLM and
+        without being recorded."""
+        from app.auth import create_access_token
+        account = request.getfixturevalue(who)
+        headers = bearer(create_access_token(account.username))
+        db_session.add_all([AskLog(username=account.username, asked_at=self.NOW)
+                            for _ in range(DAILY_QUESTION_LIMIT - 1)])
+        db_session.commit()
+        assert ask(asking_client, headers).status_code == 200
+        app_embedder.calls.clear()
+
+        response = ask(asking_client, headers)
+
+        assert response.status_code == 429
+        assert (app_embedder.calls, fake_answer_generator.calls) == ([], [])
+        assert len(self.asked(db_session)) == DAILY_QUESTION_LIMIT
+
+    def test_dont_know_counts(self, asking_client, user_headers, db_session):
+        """Spec 006 AC-6.6: a question answered "I don't know" without the LLM is recorded,
+        with its user and time."""
+        assert ask(asking_client, user_headers).json() == DONT_KNOW
+
+        assert self.asked(db_session) == [("articuno", self.NOW)]
+
+    def test_failed_llm_call_counts(self, asking_client, user_headers, btch, add_chunk,
+                                    db_session, fake_answer_generator):
+        """Spec 006 AC-6.6 (plan P2): the question counts when it is received, so one that
+        ends in 502 is recorded too."""
+        add_chunk()
+        fake_answer_generator.error = LLMProviderError("it failed")
+
+        assert ask(asking_client, user_headers).status_code == 502
+        assert len(self.asked(db_session)) == 1
+
+    def test_refused_requests_do_not_count(self, asking_client, user_headers, db_session):
+        """Spec 006 AC-6.6 (plan P2): a 401, a 422 and a 503 run no question, so they don't
+        use up the limit."""
+        assert ask(asking_client, headers={}).status_code == 401
+        assert ask(asking_client, user_headers, question=" ").status_code == 422
+        main.app.state.answer_generator = None   # see the 503 test
+        assert ask(asking_client, user_headers).status_code == 503
+
+        assert self.asked(db_session) == []
 
 
 class TestLog:

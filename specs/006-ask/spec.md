@@ -215,7 +215,7 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 | AC-6.3 | Tests: the adapter translates the provider's errors, one attempt (`tests/test_llm.py`); a provider error gives 502, a timeout 504 | Yes (T5, T8) |
 | AC-6.4 | Tests: the client is created once at startup (`tests/test_app_startup.py`); the default run has no provider key (`no_llm_key` in `conftest.py`); `/ask` uses the replacement | Yes (T5, T8) |
 | AC-6.5 | Test: the log line has chunk ids and token counts, no question or chunk text | Yes (T8) |
-| AC-6.6 | Tests: the 101st question of the UTC day gives 429 for a user and for an admin; the previous day doesn't count; a question that ends in 502 counts, a 422 doesn't | No |
+| AC-6.6 | Tests: the 101st question of the UTC day gives 429 for a user and for an admin; the previous day doesn't count; a question that ends in 502 counts, a 422 doesn't | Yes (T9) |
 | AC-7.1 | Review of `requirements.txt` and constitution section 1 | Yes (T5) |
 | AC-7.2 | Review of `docs/architecture.md` sections 4 and 6 | No |
 | AC-7.3 | Review of `specs/005-ingestion/spec.md` | No |
