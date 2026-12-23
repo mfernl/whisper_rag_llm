@@ -3,6 +3,8 @@
 No test here creates a real ChatAnthropic or needs a key: the adapter gets a hand-written
 fake chat model that records what it was asked for (AC-6.4).
 """
+import json
+
 import anthropic
 import httpx2
 import pytest
@@ -46,6 +48,18 @@ class FakeChatModel:
         raw = AIMessage(content="", usage_metadata={"input_tokens": 900, "output_tokens": 60,
                                                     "total_tokens": 960})
         return {"raw": raw, "parsed": self.parsed, "parsing_error": self.parsing_error}
+
+
+class TestAnswerSchema:
+
+    def test_schema_has_no_internal_notes(self):
+        """Spec 006 AC-4.2: the docstrings of LLMAnswer and Statement go to the provider as
+        descriptions in the JSON schema, so they are part of the prompt: they must not
+        mention our criteria or files."""
+        schema = json.dumps(LLMAnswer.model_json_schema())
+
+        assert "AC-" not in schema
+        assert "app/" not in schema
 
 
 class TestAnthropicGenerator:

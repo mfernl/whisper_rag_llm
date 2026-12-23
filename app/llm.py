@@ -20,15 +20,18 @@ LLM_TIMEOUT_SECS = 30
 LLM_MAX_TOKENS = 2048
 
 
+# The docstrings of the next two classes go to the provider inside the JSON schema: they are
+# part of the prompt, so our own notes stay in comments.
 class Statement(BaseModel):
     """One claim of the answer and the labels ("c1".."c5") of the fragments it comes from."""
     text: str
     citation_ids: list[str]
 
 
+# What the LLM must return (AC-4.2). Untrusted until app/answers.py validates it: the labels
+# may not exist.
 class LLMAnswer(BaseModel):
-    """What the LLM must return (AC-4.2). Its field names go to the provider as a JSON
-    schema. Untrusted until app/answers.py validates it: the labels may not exist."""
+    """The answer to the question, as a list of claims taken from the fragments."""
     answered: bool
     statements: list[Statement]
 

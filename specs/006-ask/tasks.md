@@ -91,6 +91,7 @@
 - **Done when:** the tests pass with no key set; no test creates a real `ChatAnthropic`; CI green.
 - **Commit:** `feat(llm): Claude Haiku 5.5 behind an AnswerGenerator port`
 - **Done 2026-12-22:** 17 new tests (15 in `tests/test_llm.py`, 2 in `tests/test_app_startup.py`); 259 passed, 5 deselected. The open facts are answered in plan section 4.3. Also pinned: `anthropic` 2.24.0, because `app/llm.py` imports its exceptions. An autouse fixture (`no_llm_key`) removes `ANTHROPIC_API_KEY` from every test not marked `live_llm`. New `.env.example`. The constitution is v4.5.0, in its own commit.
+- **Fixed 2026-12-23:** the docstrings of `LLMAnswer` and `Statement` go to the provider inside the JSON schema, so our internal notes moved to comments (1 test; full suite 267 passed, 5 deselected).
 
 ### T6. The prompt: `SYSTEM_PROMPT` and `build_messages()`
 - **Closes:** AC-4.1, AC-5.1, AC-5.2, AC-5.3 · **Depends on:** T4 (`RetrievedChunk`).
