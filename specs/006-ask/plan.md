@@ -27,7 +27,7 @@ app/
   ask.py            NEW  ask_question(): the /ask steps in order (service module)
   limits.py         + questions_asked_today(), check_question_quota() (AC-6.6)
   models.py         + AskLog (one row per question, no text)
-  config.py         + get_llm_model()
+  config.py         + get_llm_model(), configure_logging()
   embeddings.py     + embed_query() (today the same as embed_texts for one text; the place for
                       the "query: " prefix if the gate picks e5, AC-2.1)
   main.py           POST /ask, GET /transcriptions; lifespan creates the answer generator
@@ -237,6 +237,9 @@ Order of the steps (each stops the request if it fails):
 7. LLM: `build_messages()` → `generator.generate()`; `LLMTimeout` → 504, `LLMProviderError` → 502 (AC-6.3).
 8. Validate → response (section 4.4, 4.5).
 9. Log one line (AC-6.5): `logger.info("ask chunks=%s input_tokens=%d output_tokens=%d latency_ms=%d removed_citations=%d removed_statements=%d filtered=%d", ...)`, with `logging.getLogger(__name__)` as in `app/ingestion.py`. Chunk ids, counts and time; never the question or chunk texts.
+   - **A leak gets its own warning** (AC-5.7): WHEN `filtered` is above 0, also `logger.warning("ask: %d statement(s) removed, they contained the system prompt. chunks=%s", ...)`, so it stands out from the normal lines. The removed text is never logged; the chunk ids say which fragments to read in the database.
+   - **INFO lines need a logging setup** (checked 2026-12-23): uvicorn configures only its own loggers, so an `app.*` INFO line is dropped, and changing the level alone isn't enough, because Python's fallback handler prints only warnings and above. `configure_logging()` in `app/config.py` gives the `app` logger the level INFO and a `StreamHandler` with `logging.config.dictConfig(...)` and `disable_existing_loggers=False` ([Python: logging.config](https://docs.python.org/3/library/logging.config.html#logging.config.dictConfig)); `lifespan` calls it first. Calling it twice leaves one handler.
+   - What this detects: a leak in the answer. An injection that the LLM ignores, or that changes the answer without repeating the prompt, leaves no trace in the log.
 
 `ask_question(db, embedder, generator, user, question, now)` does steps 3-9; the endpoint does 1-2 and maps the result. `now` is a parameter, as in spec 005 (clock injection).
 

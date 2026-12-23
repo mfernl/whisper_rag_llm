@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/006-ask/spec.md` · **Plan:** `specs/006-ask/plan.md`
 - **Issue:** #12 · **Branch:** `006-ask` (the pull request says `Closes #12`)
-- **Last updated:** 2026-12-21 (approved; T2, T10 done); 2026-12-22 (T5 done); 2026-12-23 (T4, T6 done)
+- **Last updated:** 2026-12-21 (approved; T2, T10 done); 2026-12-22 (T5 done); 2026-12-23 (T4, T6, T7 done)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 006 AC-x.y: ...`, and each task names the criteria (AC) and gaps (G) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. Every push to `006-ask` runs in CI once the pull request is open (from T1 on).
@@ -109,6 +109,7 @@
   - `app/answers.py` (plan section 4.4): one small function per step, `validate_answer()` runs them in order and returns `ValidatedAnswer`.
 - **Done when:** the tests pass.
 - **Commit:** `feat(answers): keep only cited statements; filter system-prompt leaks`
+- **Done 2026-12-23:** 14 tests in `tests/test_answers.py`, all without Docker; full suite 293 passed, 5 deselected. `ValidatedAnswer` carries the three removal counts; T8 logs them. Limit of the output filter: it finds the prompt's own words, not a translation or a paraphrase.
 
 ## Block D: the endpoints
 
@@ -118,6 +119,8 @@
   - Tests first, `tests/test_ask.py` with `asking_client`: 401 without a token; 422 for empty, whitespace and 501-character questions, with the embedder and generator not called; 503 with no generator; a user with no chunks and a best chunk below the threshold both get "I don't know" (200) and the generator is not called; the response fields of plan section 4.5; citation times equal the database row when the fake answer's text says other times; `username` in citations only for admins; the generator raising `LLMProviderError` → 502, `LLMTimeout` → 504; the log line has chunk ids and token counts and no question or chunk text (`caplog`); the injection fixture: the canary appears only inside the JSON of the user message (AC-5.6); the OpenAPI description names Anthropic and what is sent.
   - `app/ask.py` (plan section 5): `ask_question()`, steps 3-9; the threshold gates the call and all 5 chunks go to the LLM (P1).
   - `app/main.py`: `AskRequest`, the response models, `POST /ask` as a `def` endpoint, `response_model_exclude_none=True`, the description (plan section 5). Step 4 (the quota) is a placeholder until T9.
+  - Logging (plan section 5, step 9): `configure_logging()` in `app/config.py`, called first by `lifespan`, so INFO lines of `app.*` are printed; when `filtered` is above 0, a warning with the count and the chunk ids.
+  - Tests for the logging: with uvicorn's default configuration applied and then `configure_logging()`, an `app.*` INFO line reaches the output once, also after calling it twice (not with `caplog`, which can lower the level and hide the problem); an answer with a leak logs one warning without the removed text, and an answer without one logs none.
 - **Done when:** the tests pass; CI green.
 - **Commit:** `feat(api): POST /ask with cited fragments and timestamps`
 
