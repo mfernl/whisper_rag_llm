@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/006-ask/spec.md` · **Plan:** `specs/006-ask/plan.md`
 - **Issue:** #12 · **Branch:** `006-ask` (the pull request says `Closes #12`)
-- **Last updated:** 2026-12-21 (approved; T2, T10 done); 2026-12-22 (T5 done)
+- **Last updated:** 2026-12-21 (approved; T2, T10 done); 2026-12-22 (T5 done); 2026-12-23 (T4 done)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 006 AC-x.y: ...`, and each task names the criteria (AC) and gaps (G) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. Every push to `006-ask` runs in CI once the pull request is open (from T1 on).
@@ -72,6 +72,7 @@
   - Review the SQL that SQLAlchemy emits (`str(statement.compile(...))` or `echo`): one `SELECT`, the filter before `ORDER BY ... LIMIT`.
 - **Done when:** the tests pass; the reviewed SQL is quoted in the commit message body.
 - **Commit:** `feat(retrieval): vector search restricted to the asker's sources`
+- **Done 2026-12-23:** 7 new tests (6 in `tests/test_retrieval.py`, 1 in `tests/test_embeddings.py`); full suite 266 passed, 5 deselected. In the isolation test the other user has 6 chunks identical to the query, enough to fill all 5 places, so a filter applied after `LIMIT` fails it (checked by breaking a copy of the code). SQL reviewed: one `SELECT`, the owner filter in the `WHERE` before `ORDER BY ... LIMIT`. `RELEVANCE_THRESHOLD` is still the provisional 0.6: T3 sets it.
 
 ## Block C: the LLM pieces
 

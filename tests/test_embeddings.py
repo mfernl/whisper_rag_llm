@@ -7,7 +7,7 @@ into EMBEDDINGS_CACHE_DIR (CI restores it from actions/cache, plan P1).
 import numpy as np
 import pytest
 
-from app.embeddings import embed_texts, load_embedding_model
+from app.embeddings import embed_query, embed_texts, load_embedding_model
 
 
 @pytest.fixture(scope="module")
@@ -48,3 +48,17 @@ class TestEmbedTexts:
         assert fake_embedder.calls == [
             (["a", "b"], {"batch_size": 32, "normalize_embeddings": True})
         ]
+
+
+class TestEmbedQuery:
+
+    def test_question_is_embedded_like_the_chunks(self, fake_embedder):
+        """Spec 006 AC-2.1: the question goes through the embedder with the same options as
+        the chunks at ingestion, and comes back as one vector of 384 numbers (not a list of
+        one), the shape search_chunks() needs."""
+        question_vector = embed_query(fake_embedder, "what was decided?")
+
+        assert fake_embedder.calls == [
+            (["what was decided?"], {"batch_size": 32, "normalize_embeddings": True})
+        ]
+        assert question_vector.shape == (384,)

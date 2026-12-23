@@ -3,7 +3,7 @@
 - **Status:** Approved 2026-12-21 (Marco answered Q1-Q14 the same day, section 7; Q15 is decided at the gate only if it applies)
 - **Phase:** 6
 - **Issue / branch:** #12 · `006-ask` (the PR closes the issue). Rebased on `main` after PR #11.
-- **Last updated:** 2026-12-21
+- **Last updated:** 2026-12-23
 - **Depends on:** spec 005 merged (PR #10, chunks in `trcpt_embedding`); ADR 0008 accepted (PR #11, LLM provider)
 - **Related:** `specs/005-ingestion/spec.md` (chunks, their times, out-of-scope items left to this spec), `docs/decisions/0008-llm-provider.md`, `docs/decisions/0007-deploy-the-api-on-cloud-run.md` (2 GiB, budget), `specs/constitution.md` (section 1 LLM and embedding rows, section 3 quality gates, section 5 ownership, retrieval isolation and third parties), `specs/000-vision.md` (sections 2, 4, 7), `docs/architecture.md` sections 4 and 6, `specs/004-ci/spec.md` (word error rate, T6)
 
@@ -187,11 +187,11 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 | AC-1.6 | By-hand run (outside the default run); result recorded below | No |
 | AC-1.7 | Marco's decision recorded below; if the setup changes, the ADR, constitution amendment and re-measurements exist | No |
 | AC-1.8 | Threshold and how it was chosen recorded below | No |
-| AC-2.1 | Test: the question goes through `embed_texts` (fake embedder sees it) | No |
-| AC-2.2 | Test with fixed vectors: the k nearest chunks come back in order, with their fields | No |
-| AC-2.3 | Test: user B's chunk identical to the question never appears in user A's results; the filter is in the query (review of the SQL) | No |
-| AC-2.4 | Test: an admin gets chunks from two users; a non-admin only their own | No |
-| AC-2.5 | Test: a user with no chunks gets "I don't know"; the fake LLM is not called | No |
+| AC-2.1 | Test: the question goes through `embed_texts` (fake embedder sees it) | Partly (T4: `embed_query()`; `/ask` calls it in T8) |
+| AC-2.2 | Test with fixed vectors: the k nearest chunks come back in order, with their fields | Yes (T4) |
+| AC-2.3 | Test: user B's chunk identical to the question never appears in user A's results; the filter is in the query (review of the SQL) | Yes (T4) |
+| AC-2.4 | Test: an admin gets chunks from two users; a non-admin only their own | Partly (T4: the search; `/ask` decides from `is_admin` in T8) |
+| AC-2.5 | Test: a user with no chunks gets "I don't know"; the fake LLM is not called | Partly (T4: the search returns no chunk) |
 | AC-3.1 | Tests: `POST /ask` without a token 401; with a token 200 | No |
 | AC-3.2 | Tests: empty, whitespace and 501-character questions give 422; embedder and LLM not called | No |
 | AC-3.3 | Test: response fields with a fake LLM; admin citations carry `username`, user citations don't | No |
