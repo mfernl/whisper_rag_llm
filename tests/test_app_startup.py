@@ -121,6 +121,20 @@ class TestLifespan:
         assert not main.app.state.worker.is_alive()
         assert seen["embedder"] is fake_embedder
 
+    def test_logging_is_set_up_before_anything_else(self, monkeypatch):
+        """Spec 006 AC-6.5: startup configures the app's logging first, so whatever fails
+        after it can already be logged."""
+        calls = []
+
+        def fail():
+            raise RuntimeError("no database")
+        monkeypatch.setattr(main, "configure_logging", lambda: calls.append(1))
+        monkeypatch.setattr(main, "get_engine", fail)
+
+        with pytest.raises(RuntimeError, match="no database"):
+            run_lifespan()
+        assert calls == [1]
+
     def test_app_starts_without_an_llm_key(self, pg_engine, fake_loader, fake_embedder,
                                            monkeypatch):
         """Spec 006 AC-6.2: the API starts with no ANTHROPIC_API_KEY (conftest.py removes it);

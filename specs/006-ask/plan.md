@@ -24,7 +24,7 @@ app/
   answers.py        NEW  pure: SYSTEM_PROMPT, build_messages(), validate_answer(), the output filter (R4, R5)
   llm.py            NEW  LLMAnswer schema, AnswerGenerator protocol, AnthropicGenerator adapter,
                          LLMTimeout / LLMProviderError, load_answer_generator() (R6)
-  ask.py            NEW  ask_question(): the /ask steps in order (service module)
+  ask.py            NEW  ask_question(): the /ask steps in order (service module); the response models
   limits.py         + questions_asked_today(), check_question_quota() (AC-6.6)
   models.py         + AskLog (one row per question, no text)
   config.py         + get_llm_model(), configure_logging()
@@ -238,7 +238,8 @@ Order of the steps (each stops the request if it fails):
 8. Validate → response (section 4.4, 4.5).
 9. Log one line (AC-6.5): `logger.info("ask chunks=%s input_tokens=%d output_tokens=%d latency_ms=%d removed_citations=%d removed_statements=%d filtered=%d", ...)`, with `logging.getLogger(__name__)` as in `app/ingestion.py`. Chunk ids, counts and time; never the question or chunk texts.
    - **A leak gets its own warning** (AC-5.7): WHEN `filtered` is above 0, also `logger.warning("ask: %d statement(s) removed, they contained the system prompt. chunks=%s", ...)`, so it stands out from the normal lines. The removed text is never logged; the chunk ids say which fragments to read in the database.
-   - **INFO lines need a logging setup** (checked 2026-12-23): uvicorn configures only its own loggers, so an `app.*` INFO line is dropped, and changing the level alone isn't enough, because Python's fallback handler prints only warnings and above. `configure_logging()` in `app/config.py` gives the `app` logger the level INFO and a `StreamHandler` with `logging.config.dictConfig(...)` and `disable_existing_loggers=False` ([Python: logging.config](https://docs.python.org/3/library/logging.config.html#logging.config.dictConfig)); `lifespan` calls it first. Calling it twice leaves one handler.
+   - **INFO lines need a logging setup** (checked 2026-12-23): uvicorn configures only its own loggers, so an `app.*` INFO line is dropped, and changing the level alone isn't enough, because Python's fallback handler prints only warnings and above. `configure_logging()` in `app/config.py` gives the `app` logger the level INFO and one `StreamHandler`; `lifespan` calls it first. Calling it twice leaves one handler. Not with `logging.config.dictConfig`: it also closes the handlers of other libraries (T8).
+   - **A failed call is logged too** (T8): a warning with the chunk ids, the latency and the error's text, which never holds a transcript (section 4.3). Without it, a 502 or 504 would leave no trace.
    - What this detects: a leak in the answer. An injection that the LLM ignores, or that changes the answer without repeating the prompt, leaves no trace in the log.
 
 `ask_question(db, embedder, generator, user, question, now)` does steps 3-9; the endpoint does 1-2 and maps the result. `now` is a parameter, as in spec 005 (clock injection).

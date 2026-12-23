@@ -1,8 +1,8 @@
 from fastapi import FastAPI, UploadFile, HTTPException, Depends, Body, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
-from typing import Literal
+from pydantic import BaseModel, StringConstraints
+from typing import Annotated, Literal
 import os
 from pydub import AudioSegment
 import random
@@ -21,7 +21,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.database import get_db, SessionLocal, get_engine
-from app.config import get_secret_key, get_whisper_cache_dir
+from app.config import configure_logging, get_secret_key, get_whisper_cache_dir
 from app.models import (User, IWord, WordDetectionLog, BatchTranscription, RealTimeSession,
                         RealTimeTranscription, time_now)
 from app.sessions import (close_expired_sessions, close_if_expired, close_session,
@@ -35,6 +35,7 @@ import threading
 import uuid
 from app.auth import (check_logout, check_refresh_token, create_access_token, create_refresh_token,
                       require_admin, require_user, revoke_family)
+from app.ask import AskResponse, ask_question
 from app.embeddings import Embedder, load_embedding_model
 from app.ingestion import BatchSource, IngestionSource, SessionSource, ingest
 from app.limits import MAX_BROADCAST_BYTES, MAX_UPLOAD_BYTES, check_quota, check_size
@@ -68,6 +69,7 @@ def load_whisper_model():
 # No accounts are created here: admins come from "python -m app.create_admin" (spec 003 Q6).
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    configure_logging()   # first, so a failure below can already be logged (spec 006 AC-6.5)
     get_engine()      # spec 002 AC-3.1: without POSTGRES_* the app refuses to start
     get_secret_key()  # spec 003 AC-2.1: without SECRET_KEY the app refuses to start
     with SessionLocal() as db:   # outside a request: closed when the "with" ends (AC-5.2)
@@ -439,6 +441,31 @@ def get_transcriptions(user: User = Depends(require_user), db: Session = Depends
     exclude_unset keeps `username` out of a user's list (it is never set there) while
     keeping `closed_at: null`, which is always set."""
     return list_sources(db, user)
+
+
+class AskRequest(BaseModel):
+    """JSON body of /ask (spec 006 AC-3.1, AC-3.2). In the body, not the URL, so questions
+    don't end up in access logs. Pydantic trims the spaces first and then checks the length,
+    so a blank question is an empty one."""
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
+                                               max_length=500)]
+
+
+@app.post("/ask", response_model=AskResponse, response_model_exclude_none=True, description=(
+    "Ask a question about your recordings. Every statement of the answer cites the fragments "
+    "it comes from, with their source and time; if the recordings don't hold the answer, "
+    "`answered` is false. Admins ask about every user's recordings. "
+    "Sends your question and the retrieved transcript fragments to Anthropic (Claude Haiku "
+    "5.5) to write the answer. Audio and embeddings never leave the server. "
+    "At most 500 characters (422). No LLM configured: 503; the LLM fails: 502; it takes too "
+    "long: 504."))
+def ask(body: AskRequest, request: Request, user: User = Depends(require_user),
+        db: Session = Depends(get_db)):
+    """Spec 006 R3. A plain def: the embedding, the search and the LLM call all block, so
+    FastAPI runs it in a thread and the event loop keeps serving others. exclude_none keeps
+    `username` out of a normal user's citations."""
+    return ask_question(db, request.app.state.embedder, request.app.state.answer_generator,
+                        user, body.question)
 
 
 def to_stored_segments(out: list[dict]) -> list[dict]:

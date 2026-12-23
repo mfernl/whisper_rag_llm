@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/006-ask/spec.md` · **Plan:** `specs/006-ask/plan.md`
 - **Issue:** #12 · **Branch:** `006-ask` (the pull request says `Closes #12`)
-- **Last updated:** 2026-12-21 (approved; T2, T10 done); 2026-12-22 (T5 done); 2026-12-23 (T4, T6, T7 done)
+- **Last updated:** 2026-12-21 (approved; T2, T10 done); 2026-12-22 (T5 done); 2026-12-23 (T4, T6, T7, T8 done)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 006 AC-x.y: ...`, and each task names the criteria (AC) and gaps (G) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. Every push to `006-ask` runs in CI once the pull request is open (from T1 on).
@@ -123,6 +123,7 @@
   - Tests for the logging: with uvicorn's default configuration applied and then `configure_logging()`, an `app.*` INFO line reaches the output once, also after calling it twice (not with `caplog`, which can lower the level and hide the problem); an answer with a leak logs one warning without the removed text, and an answer without one logs none.
 - **Done when:** the tests pass; CI green.
 - **Commit:** `feat(api): POST /ask with cited fragments and timestamps`
+- **Done 2026-12-23:** 30 new tests (28 in `tests/test_ask.py`, 1 in `tests/test_logging.py`, 1 in `tests/test_app_startup.py`); full suite 323 passed, 5 deselected. Decided while writing it: the response models live in `app/ask.py`, next to the code that fills them; the search's transaction ends before the LLM call, so no connection is held for up to 30 s; `label_chunks()` is the one place for the `c1`, `c2`... rule; a failed LLM call is logged as a warning; the endpoint reads the LLM client from `request.app.state`, like the embedder in the other endpoints, and not through `Depends` (AC-6.4: created once, replaceable in tests). The 429 and the daily limit in the description come with T9. Also run under uvicorn with the real MiniLM and a fake Anthropic server on the same machine: answer with citation, "I don't know" without an LLM call, leak removed, 502, and the log lines printed.
 
 ### T9. The daily question limit
 - **Closes:** AC-6.6 · **Depends on:** T8.

@@ -187,34 +187,34 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 | AC-1.6 | By-hand run (outside the default run); result recorded below | No |
 | AC-1.7 | Marco's decision recorded below; if the setup changes, the ADR, constitution amendment and re-measurements exist | No |
 | AC-1.8 | Threshold and how it was chosen recorded below | No |
-| AC-2.1 | Test: the question goes through `embed_texts` (fake embedder sees it) | Partly (T4: `embed_query()`; `/ask` calls it in T8) |
+| AC-2.1 | Test: the question goes through `embed_texts` (fake embedder sees it) | Yes (T4, T8) |
 | AC-2.2 | Test with fixed vectors: the k nearest chunks come back in order, with their fields | Yes (T4) |
 | AC-2.3 | Test: user B's chunk identical to the question never appears in user A's results; the filter is in the query (review of the SQL) | Yes (T4) |
-| AC-2.4 | Test: an admin gets chunks from two users; a non-admin only their own | Partly (T4: the search; `/ask` decides from `is_admin` in T8) |
-| AC-2.5 | Test: a user with no chunks gets "I don't know"; the fake LLM is not called | Partly (T4: the search returns no chunk) |
-| AC-3.1 | Tests: `POST /ask` without a token 401; with a token 200 | No |
-| AC-3.2 | Tests: empty, whitespace and 501-character questions give 422; embedder and LLM not called | No |
-| AC-3.3 | Test: response fields with a fake LLM; admin citations carry `username`, user citations don't | No |
-| AC-3.4 | Test: the OpenAPI description of `/ask` names the provider and what is sent | No |
-| AC-4.1 | Test: the system prompt sent to the fake LLM contains the three rules | Partly (T6: the prompt; through `/ask` in T8) |
+| AC-2.4 | Test: an admin gets chunks from two users; a non-admin only their own | Yes (T4, T8) |
+| AC-2.5 | Test: a user with no chunks gets "I don't know"; the fake LLM is not called | Yes (T4, T8) |
+| AC-3.1 | Tests: `POST /ask` without a token 401; with a token 200 | Yes (T8) |
+| AC-3.2 | Tests: empty, whitespace and 501-character questions give 422; embedder and LLM not called | Yes (T8) |
+| AC-3.3 | Test: response fields with a fake LLM; admin citations carry `username`, user citations don't | Yes (T8) |
+| AC-3.4 | Test: the OpenAPI description of `/ask` names the provider and what is sent | Yes (T8) |
+| AC-4.1 | Test: the system prompt sent to the fake LLM contains the three rules | Yes (T6, T8) |
 | AC-4.2 | Test: a fake LLM citing an id that wasn't retrieved; the citation is dropped | Yes (T5, T7) |
-| AC-4.3 | Test: a statement with only invalid citations is removed | Partly (T7; the log line in T8) |
-| AC-4.4 | Tests: all statements removed, or the fake LLM says "not in the sources": "I don't know", 200 | Partly (T7; status 200 through `/ask` in T8) |
-| AC-4.5 | Test: chunks below the threshold; "I don't know" and the fake LLM is not called | No |
-| AC-4.6 | Test: a fake LLM that writes wrong times in its text; the citation times equal the database row | No |
+| AC-4.3 | Test: a statement with only invalid citations is removed | Yes (T7, T8) |
+| AC-4.4 | Tests: all statements removed, or the fake LLM says "not in the sources": "I don't know", 200 | Yes (T7, T8) |
+| AC-4.5 | Test: chunks below the threshold; "I don't know" and the fake LLM is not called | Yes (T8) |
+| AC-4.6 | Test: a fake LLM that writes wrong times in its text; the citation times equal the database row | Yes (T8) |
 | AC-4.7 | By-hand end-to-end run on the evaluation set; result recorded below | No |
-| AC-5.1 | Test: no chunk or question text in the system message (fake LLM records the messages) | Partly (T6: `build_messages()`; through `/ask` in T8) |
+| AC-5.1 | Test: no chunk or question text in the system message (fake LLM records the messages) | Yes (T6, T8) |
 | AC-5.2 | Test: a chunk containing the delimiter and quotes stays inside its data block, encoded | Yes (T6) |
 | AC-5.3 | Test: the system prompt contains the untrusted-content policy | Yes (T6) |
 | AC-5.4 | `tests/test_llm.py`: the chat-model call is made with no tools bound | Yes (T5) |
 | AC-5.5 | By-hand live test against the real LLM, `live_llm` marker, 5 runs; result recorded below | No |
-| AC-5.6 | Test: the injection fixture through `/ask` with a fake LLM; canary only in the data part | No |
-| AC-5.7 | Tests: a fake LLM statement containing a long piece of the system prompt, or the leak marker, is removed and the removal logged; a normal statement is kept | Partly (T7; the log line in T8) |
-| AC-6.1 | Review and `tests/test_llm.py`: settings read from the environment; test that the key is not in the logs of an `/ask` call | Partly (T5; the log test is T8) |
-| AC-6.2 | Tests: the app starts without a key (`tests/test_app_startup.py`); `/ask` without a key gives 503 | Partly (T5; the 503 is T8) |
-| AC-6.3 | Tests: the adapter translates the provider's errors, one attempt (`tests/test_llm.py`); a provider error gives 502, a timeout 504 | Partly (T5; the status codes are T8) |
-| AC-6.4 | Tests: the client is created once at startup (`tests/test_app_startup.py`); the default run has no provider key (`no_llm_key` in `conftest.py`); `/ask` uses the replacement | Partly (T5; `/ask` is T8) |
-| AC-6.5 | Test: the log line has chunk ids and token counts, no question or chunk text | No |
+| AC-5.6 | Test: the injection fixture through `/ask` with a fake LLM; canary only in the data part | Yes (T8) |
+| AC-5.7 | Tests: a fake LLM statement containing a long piece of the system prompt, or the leak marker, is removed and the removal logged; a normal statement is kept | Yes (T7, T8) |
+| AC-6.1 | Review and `tests/test_llm.py`: settings read from the environment; test that the key is not in the logs of an `/ask` call | Yes (T5, T8) |
+| AC-6.2 | Tests: the app starts without a key (`tests/test_app_startup.py`); `/ask` without a key gives 503 | Yes (T5, T8) |
+| AC-6.3 | Tests: the adapter translates the provider's errors, one attempt (`tests/test_llm.py`); a provider error gives 502, a timeout 504 | Yes (T5, T8) |
+| AC-6.4 | Tests: the client is created once at startup (`tests/test_app_startup.py`); the default run has no provider key (`no_llm_key` in `conftest.py`); `/ask` uses the replacement | Yes (T5, T8) |
+| AC-6.5 | Test: the log line has chunk ids and token counts, no question or chunk text | Yes (T8) |
 | AC-6.6 | Tests: the 101st question of the UTC day gives 429 for a user and for an admin; the previous day doesn't count; a question that ends in 502 counts, a 422 doesn't | No |
 | AC-7.1 | Review of `requirements.txt` and constitution section 1 | Yes (T5) |
 | AC-7.2 | Review of `docs/architecture.md` sections 4 and 6 | No |

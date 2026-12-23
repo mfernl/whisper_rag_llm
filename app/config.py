@@ -1,4 +1,22 @@
+import logging
 import os
+
+
+def configure_logging() -> None:
+    """Print the app's log lines, INFO included (spec 006 AC-6.5). Called first by lifespan.
+
+    uvicorn configures only its own loggers. Without this, Python's fallback prints only
+    warnings and above, so the INFO line of each /ask would be lost. Every module logs as
+    "app.<module>", a child of "app", so one handler here serves them all. Calling it again
+    adds no second handler.
+    """
+    logger = logging.getLogger("app")
+    logger.setLevel(logging.INFO)
+    if not logger.handlers:
+        handler = logging.StreamHandler()   # stderr, like uvicorn's
+        handler.setFormatter(logging.Formatter("%(levelname)s: %(name)s: %(message)s"))
+        logger.addHandler(handler)
+
 
 # Read lazily, like get_engine() in app/database.py: nothing happens at import time,
 # so importing the app (or a test) never needs the key, and a missing key is reported
