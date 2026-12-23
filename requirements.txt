@@ -21,3 +21,7 @@ sentence-transformers==6.3.0
 # "transformers v5.0+", so without a pin a new environment could get a newer transformers
 # that changes how the model is loaded or run (spec 005 T2).
 transformers==5.27.1
+# LLM for /ask (spec 006, ADR 0008). app/llm.py imports the three of them.
+langchain-anthropic==1.9.2
+langchain-core==1.9.6
+anthropic==2.24.0

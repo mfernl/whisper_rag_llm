@@ -1,7 +1,8 @@
 from fastapi import FastAPI, UploadFile, HTTPException, Depends, Body, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, StringConstraints
+from typing import Annotated, Literal
 import os
 from pydub import AudioSegment
 import random
@@ -16,11 +17,13 @@ import psutil
 import asyncio
 from queue import Queue
 from threading import Thread
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.database import get_db, SessionLocal, get_engine
-from app.config import get_secret_key, get_whisper_cache_dir
-from app.models import User, IWord, WordDetectionLog, BatchTranscription, RealTimeSession, time_now
+from app.config import configure_logging, get_secret_key, get_whisper_cache_dir
+from app.models import (User, IWord, WordDetectionLog, BatchTranscription, RealTimeSession,
+                        RealTimeTranscription, time_now)
 from app.sessions import (close_expired_sessions, close_if_expired, close_session,
                           full_transcription, get_owned_session, require_open, store_request,
                           sweep_forever)
@@ -32,9 +35,11 @@ import threading
 import uuid
 from app.auth import (check_logout, check_refresh_token, create_access_token, create_refresh_token,
                       require_admin, require_user, revoke_family)
+from app.ask import AskResponse, ask_question
 from app.embeddings import Embedder, load_embedding_model
 from app.ingestion import BatchSource, IngestionSource, SessionSource, ingest
 from app.limits import MAX_BROADCAST_BYTES, MAX_UPLOAD_BYTES, check_quota, check_size
+from app.llm import load_answer_generator
 warnings.simplefilter(action="ignore",category=FutureWarning)
 
 
@@ -64,6 +69,7 @@ def load_whisper_model():
 # No accounts are created here: admins come from "python -m app.create_admin" (spec 003 Q6).
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    configure_logging()   # first, so a failure below can already be logged (spec 006 AC-6.5)
     get_engine()      # spec 002 AC-3.1: without POSTGRES_* the app refuses to start
     get_secret_key()  # spec 003 AC-2.1: without SECRET_KEY the app refuses to start
     with SessionLocal() as db:   # outside a request: closed when the "with" ends (AC-5.2)
@@ -71,6 +77,7 @@ async def lifespan(app: FastAPI):
 
     app.state.model = load_whisper_model()
     app.state.embedder = load_embedding_model()
+    app.state.answer_generator = load_answer_generator()   # None without a key (spec 006 AC-6.2)
     app.state.worker = Thread(target=transcription_worker, args=(app.state.model,), daemon=True)
     app.state.worker.start()
     # The sweeper closes expired real-time sessions (spec 005 AC-2.6). Kept on app.state:
@@ -368,6 +375,97 @@ async def upload_file(request: Request, uploaded_file: UploadFile, iWordDetectio
         return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "batch_id": batch_id, "transcription": out, "aviso_terminos_detectados": detected_words}
 
     return {"filename": uploaded_file.filename, "status": "success", "params": params, "duration": str(timedelta(seconds=int(spentTranscripting.total_seconds()))), "batch_id": batch_id, "transcription": out}
+
+
+class SourceOut(BaseModel):
+    """One source in GET /transcriptions (spec 006 AC-8.1, plan section 7). `closed_at` is
+    always present (null for batches and open sessions); `username` only in an admin's list,
+    the same rule as /ask's citations."""
+    type: Literal["batch", "session"]
+    id: str
+    created_at: datetime
+    duration_ms: int
+    closed_at: datetime | None
+    ingestion_status: str
+    username: str | None = None
+
+
+def as_utc(moment: datetime | None) -> datetime | None:
+    """The database returns timestamptz in its session time zone; the API always answers
+    in UTC, so the JSON ends in "Z" whatever that setting is."""
+    return None if moment is None else moment.astimezone(timezone.utc)
+
+
+def list_sources(db: Session, user: User) -> list[dict]:
+    """The user's batches and sessions, newest first; every user's, with the owner, for an
+    admin (spec 006 AC-8.1). Two queries merged in Python (plan section 7): the two tables
+    have different columns, and a user has a few dozen sources at most."""
+    batches = db.query(BatchTranscription.batch_id, BatchTranscription.received_at,
+                       BatchTranscription.audio_duration_ms,
+                       BatchTranscription.ingestion_status, BatchTranscription.username)
+    # Outer join: an open session with no /broadcast yet has no rows to sum, and is still
+    # listed, with duration 0. Grouping by the primary key lets Postgres select the
+    # session's other columns.
+    sessions = (db.query(RealTimeSession.session_id, RealTimeSession.created_at,
+                         func.coalesce(func.sum(RealTimeTranscription.audio_duration_ms), 0),
+                         RealTimeSession.ingestion_status, RealTimeSession.username,
+                         RealTimeSession.closed_at)
+                .outerjoin(RealTimeTranscription,
+                           RealTimeTranscription.session_id == RealTimeSession.session_id)
+                .group_by(RealTimeSession.id))
+    if not user.is_admin:   # the owner filter, in SQL (constitution section 5, Ownership)
+        batches = batches.filter(BatchTranscription.username == user.username)
+        sessions = sessions.filter(RealTimeSession.username == user.username)
+
+    sources = [{"type": "batch", "id": batch_id, "created_at": as_utc(created_at),
+                "duration_ms": duration_ms, "closed_at": None, "ingestion_status": status,
+                "username": username}
+               for batch_id, created_at, duration_ms, status, username in batches]
+    sources += [{"type": "session", "id": session_id, "created_at": as_utc(created_at),
+                 "duration_ms": duration_ms, "closed_at": as_utc(closed_at),
+                 "ingestion_status": status, "username": username}
+                for session_id, created_at, duration_ms, status, username, closed_at in sessions]
+    if not user.is_admin:
+        for source in sources:
+            del source["username"]
+    return sorted(sources, key=lambda source: source["created_at"], reverse=True)
+
+
+@app.get("/transcriptions", response_model=list[SourceOut], response_model_exclude_unset=True,
+         description=(
+    "List your transcriptions: batches (/upload) and real-time sessions, newest first, "
+    "with their ingestion status. Admins get every user's, with the owner. "
+    "The ids are the ones /ask cites."))
+def get_transcriptions(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Spec 006 R8. A plain def: the queries block, so FastAPI runs it in a thread.
+    exclude_unset keeps `username` out of a user's list (it is never set there) while
+    keeping `closed_at: null`, which is always set."""
+    return list_sources(db, user)
+
+
+class AskRequest(BaseModel):
+    """JSON body of /ask (spec 006 AC-3.1, AC-3.2). In the body, not the URL, so questions
+    don't end up in access logs. Pydantic trims the spaces first and then checks the length,
+    so a blank question is an empty one."""
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
+                                               max_length=500)]
+
+
+@app.post("/ask", response_model=AskResponse, response_model_exclude_none=True, description=(
+    "Ask a question about your recordings. Every statement of the answer cites the fragments "
+    "it comes from, with their source and time; if the recordings don't hold the answer, "
+    "`answered` is false. Admins ask about every user's recordings. "
+    "Sends your question and the retrieved transcript fragments to Anthropic (Claude Haiku "
+    "5.5) to write the answer. Audio and embeddings never leave the server. "
+    "At most 500 characters (422). At most 100 questions per user and UTC day (429). "
+    "No LLM configured: 503; the LLM fails: 502; it takes too long: 504."))
+def ask(body: AskRequest, request: Request, user: User = Depends(require_user),
+        db: Session = Depends(get_db)):
+    """Spec 006 R3. A plain def: the embedding, the search and the LLM call all block, so
+    FastAPI runs it in a thread and the event loop keeps serving others. exclude_none keeps
+    `username` out of a normal user's citations."""
+    return ask_question(db, request.app.state.embedder, request.app.state.answer_generator,
+                        user, body.question, time_now())
 
 
 def to_stored_segments(out: list[dict]) -> list[dict]:

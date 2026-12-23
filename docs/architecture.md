@@ -200,7 +200,7 @@ checkout ─► Python 3.11 (pip cache) ─► ffmpeg ─► torch CPU ─► re
 
 ## 10. Memory [512 MB: measured 2026-12-14 locally and 2026-12-15 on Render, Whisper tiny only · 2 GiB with Whisper and MiniLM: measured 2026-12-20, spec 005 T12]
 
-**Result: the API does not fit in 512 MiB of RAM, locally or on Render's free plan.** Locally, with no swap, transcribing a 7-second file (`vanilla.wav`) makes the kernel kill the API (out-of-memory kill), with or without uvicorn's `--reload` (spec 004 R8, AC-8.1). Background on the terms (cgroups, anonymous memory, page cache, swap, exit code 137): `docs/theory/containers-and-memory.md`.
+**Result: the API does not fit in 512 MiB of RAM, locally or on Render's free plan.** Locally, with no swap, transcribing a 7-second file (`vanilla.wav`) makes the kernel kill the API (out-of-memory kill), with or without uvicorn's `--reload` (spec 004 R8, AC-8.1). Background on the terms (cgroups, anonymous memory, page cache, swap, exit code 137): [Docker: resource constraints](https://docs.docker.com/engine/containers/resource_constraints/) and [Linux kernel: cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html).
 
 | Run | Settings | Anonymous memory, idle with the model | Anonymous memory, peak during `/upload` | Result |
 |---|---|---|---|---|

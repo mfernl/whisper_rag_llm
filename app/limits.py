@@ -1,7 +1,8 @@
 """Limits on what a user can send (spec 005 R4, plan section 3; constitution section 5,
 upload limits).
 
-T10: the size of one file. T11: the daily audio quota per user.
+T10: the size of one file. T11: the daily audio quota per user. Spec 006 T9: the daily limit
+of questions.
 """
 from datetime import datetime, timezone
 
@@ -9,7 +10,7 @@ from fastapi import HTTPException, UploadFile
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models import BatchTranscription, RealTimeSession, RealTimeTranscription
+from app.models import AskLog, BatchTranscription, RealTimeSession, RealTimeTranscription
 
 # MB = 10^6 bytes (plan P4), the unit people read in the error and in the OpenAPI text.
 # /upload: one whole recording. 30 MB (raised from 25 on 2026-12-20) is the most that fits
@@ -20,6 +21,9 @@ MAX_BROADCAST_BYTES = 2 * 1000 * 1000    # /broadcast: one chunk of a real-time 
 MINUTE_MS = 60 * 1000
 # Audio per user and UTC calendar day, batch and real-time together (AC-4.2, spec Q2).
 DAILY_AUDIO_LIMIT_MS = 60 * MINUTE_MS
+# Questions per user and UTC calendar day, admins too: each one can cost an LLM call
+# (spec 006 AC-6.6, Q10).
+DAILY_QUESTION_LIMIT = 100
 
 
 def check_size(upload: UploadFile, limit: int) -> None:
@@ -83,4 +87,24 @@ def check_quota(db: Session, username: str, new_audio_ms: int, now: datetime) ->
             status_code=429,   # Too Many Requests (RFC 6585, section 4)
             detail=(f"Daily audio quota exceeded: the limit is "
                     f"{DAILY_AUDIO_LIMIT_MS // MINUTE_MS} minutes of audio per UTC day"),
+        )
+
+
+def questions_asked_today(db: Session, username: str, now: datetime) -> int:
+    """How many questions `username` has asked since the start of `now`'s UTC day (spec 006
+    AC-6.6). Counted from the ask_log rows, for the same reasons as audio_used_today()."""
+    return (db.query(func.count(AskLog.id))
+            .filter(AskLog.username == username, AskLog.asked_at >= start_of_utc_day(now))
+            .scalar())
+
+
+def check_question_quota(db: Session, username: str, now: datetime) -> None:
+    """429 if `username` has already asked today's DAILY_QUESTION_LIMIT questions (spec 006
+    AC-6.6). Call it before any work, then store the question's AskLog row. Two questions at
+    the same moment can both pass (spec 006 gap G11, as with the audio quota)."""
+    if questions_asked_today(db, username, now) >= DAILY_QUESTION_LIMIT:
+        raise HTTPException(
+            status_code=429,   # Too Many Requests (RFC 6585, section 4)
+            detail=(f"Daily question limit reached: the limit is {DAILY_QUESTION_LIMIT} "
+                    f"questions per UTC day"),
         )

@@ -1,5 +1,5 @@
 # Constitution — whisper_rag_llm
-Version: 4.4.0 · Date: 2026-12-20
+Version: 4.5.0 · Date: 2026-12-22
 
 ## 1. Fixed stack
 Changing any of these elements requires opening a decision record (ADR) in `docs/decisions/`.
@@ -12,7 +12,7 @@ Changing any of these elements requires opening a decision record (ADR) in `docs
 | ORM and migrations | SQLAlchemy + Alembic + psycopg + pgvector (Python package) | SQLAlchemy 2.1.6 · Alembic 1.20.1 · psycopg 3.3.6 · pgvector 0.5.1 |
 | Transcription | openai-whisper (`tiny` model) + torch (CPU) | openai-whisper 20250625 · torch 2.15.0 (CPU build) |
 | Embeddings | sentence-transformers with `all-MiniLM-L6-v2` (dimension 384 → `Vector(384)` column) | sentence-transformers 6.3.0 · transformers 5.27.1 (a dependency of sentence-transformers, pinned because it only recommends v5.0+) |
-| LLM (`/ask` and the agent, specs 006 and 007) | Anthropic Claude Haiku 5.5 (`claude-haiku-5-5`) through an external API, called with `langchain-anthropic` (ADR 0008) | model `claude-haiku-5-5` · `langchain-anthropic`: pinned when spec 006 adds it |
+| LLM (`/ask` and the agent, specs 006 and 007) | Anthropic Claude Haiku 5.5 (`claude-haiku-5-5`) through an external API, called with `langchain-anthropic` (ADR 0008) | model `claude-haiku-5-5` · langchain-anthropic 1.9.2 · langchain-core 1.9.6 · anthropic 2.24.0 (pinned in v4.5.0, spec 006 T5) |
 | Authentication | python-jose + bcrypt | python-jose 3.5.0 · bcrypt 5.0.0 |
 | Packaging | Docker + Docker Compose | — |
 | LLM judge for RAGAS (spec 008, not in the image) | Google Gemini on the free tier, a different model family from the generator (ADR 0008; Gemini 3.6 Flash first, confirmed in spec 008) | pinned when spec 008 adds it |
