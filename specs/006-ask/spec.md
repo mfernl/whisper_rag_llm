@@ -196,16 +196,16 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 | AC-3.2 | Tests: empty, whitespace and 501-character questions give 422; embedder and LLM not called | No |
 | AC-3.3 | Test: response fields with a fake LLM; admin citations carry `username`, user citations don't | No |
 | AC-3.4 | Test: the OpenAPI description of `/ask` names the provider and what is sent | No |
-| AC-4.1 | Test: the system prompt sent to the fake LLM contains the three rules | No |
+| AC-4.1 | Test: the system prompt sent to the fake LLM contains the three rules | Partly (T6: the prompt; through `/ask` in T8) |
 | AC-4.2 | Test: a fake LLM citing an id that wasn't retrieved; the citation is dropped | No |
 | AC-4.3 | Test: a statement with only invalid citations is removed | No |
 | AC-4.4 | Tests: all statements removed, or the fake LLM says "not in the sources": "I don't know", 200 | No |
 | AC-4.5 | Test: chunks below the threshold; "I don't know" and the fake LLM is not called | No |
 | AC-4.6 | Test: a fake LLM that writes wrong times in its text; the citation times equal the database row | No |
 | AC-4.7 | By-hand end-to-end run on the evaluation set; result recorded below | No |
-| AC-5.1 | Test: no chunk or question text in the system message (fake LLM records the messages) | No |
-| AC-5.2 | Test: a chunk containing the delimiter and quotes stays inside its data block, encoded | No |
-| AC-5.3 | Test: the system prompt contains the untrusted-content policy | No |
+| AC-5.1 | Test: no chunk or question text in the system message (fake LLM records the messages) | Partly (T6: `build_messages()`; through `/ask` in T8) |
+| AC-5.2 | Test: a chunk containing the delimiter and quotes stays inside its data block, encoded | Yes (T6) |
+| AC-5.3 | Test: the system prompt contains the untrusted-content policy | Yes (T6) |
 | AC-5.4 | `tests/test_llm.py`: the chat-model call is made with no tools bound | Yes (T5) |
 | AC-5.5 | By-hand live test against the real LLM, `live_llm` marker, 5 runs; result recorded below | No |
 | AC-5.6 | Test: the injection fixture through `/ask` with a fake LLM; canary only in the data part | No |

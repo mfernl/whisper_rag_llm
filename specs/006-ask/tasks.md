@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/006-ask/spec.md` · **Plan:** `specs/006-ask/plan.md`
 - **Issue:** #12 · **Branch:** `006-ask` (the pull request says `Closes #12`)
-- **Last updated:** 2026-12-21 (approved; T2, T10 done); 2026-12-22 (T5 done); 2026-12-23 (T4 done)
+- **Last updated:** 2026-12-21 (approved; T2, T10 done); 2026-12-22 (T5 done); 2026-12-23 (T4, T6 done)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 006 AC-x.y: ...`, and each task names the criteria (AC) and gaps (G) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. Every push to `006-ask` runs in CI once the pull request is open (from T1 on).
@@ -100,6 +100,7 @@
   - `app/answers.py` (plan section 4.2): `SYSTEM_PROMPT`, `LEAK_MARKER`, `build_messages()`; answer in the language of the question (P6).
 - **Done when:** the tests pass.
 - **Commit:** `feat(answers): system prompt and messages with fragments as untrusted JSON`
+- **Done 2026-12-23:** 12 tests in `tests/test_answers.py`, all without Docker; full suite 279 passed, 5 deselected. Only the label and the text of each chunk are sent. Whether Claude follows the prompt is checked by hand in T11. The untrusted JSON stays in the user message (plan P8).
 
 ### T7. `validate_answer()`: citations, statements, output filter
 - **Closes:** AC-4.2, AC-4.3, AC-4.4, AC-4.6 (part), AC-5.7 · **Depends on:** T5 (`LLMAnswer`), T6 (`SYSTEM_PROMPT`, `LEAK_MARKER`).
