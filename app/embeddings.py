@@ -17,7 +17,7 @@ class Embedder(Protocol):
 
     A Protocol, not a base class: an object matches by having the method (structural
     typing), so neither MiniLM nor the fake has to inherit from anything. It asks only
-    for what embed_texts() uses. Why: docs/theory/python-typing.md.
+    for what embed_texts() uses. Why: https://peps.python.org/pep-0544/.
     """
 
     def encode(self, texts: list[str], /, *, batch_size: int, normalize_embeddings: bool) -> np.ndarray:

@@ -257,7 +257,7 @@ The OpenAPI `description` of `/ask` (AC-3.4): "Sends your question and the retri
 
 Index `(username, asked_at)`. No question text, no answer (Q11, constitution section 5). `questions_asked_today()` counts the user's rows since `start_of_utc_day(now)` (reused from `limits.py`), and `check_question_quota()` raises 429 when the count is already `DAILY_QUESTION_LIMIT = 100`. The row is written when the question is received (section 5, step 4, P2). Same pattern as the audio quota, and the same race (spec G11): counted from stored rows, nothing to reset at midnight.
 
-Why a table and not a counter column on `users`: one row per question is the stored-rows pattern spec 005 already uses (`docs/theory/good-practices.md` section 15, "where state lives"), and it keeps the history for spec 008's cost checks.
+Why a table and not a counter column on `users`: one row per question is the stored-rows pattern spec 005 already uses for the audio quota, and it keeps the history for spec 008's cost checks.
 
 ## 7. `GET /transcriptions` (R8)
 
