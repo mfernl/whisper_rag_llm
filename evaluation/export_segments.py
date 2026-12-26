@@ -14,7 +14,8 @@ from app.main import LOAD_MODEL, es_segmento_valido, load_whisper_model, to_stor
 
 EVALUATION_DIR = Path(__file__).parent
 
-# The Whisper options of each mode (AC-1.5). "es" is the API's own call.
+# The Whisper options of each mode (AC-1.5). "auto" is the API's own call since ADR 0009;
+# before it was "es".
 MODES = {
     "es": {"language": "es"},
     "translate": {"task": "translate"},   # the text comes out in English
@@ -26,7 +27,7 @@ def export_recording(model, path: str, recording_id: str, mode: str) -> dict:
     """Transcribe one recording in one mode. The segments are in the form /upload stores.
 
     The list below repeats the loop of transcription_worker() in app/main.py, which can't be
-    imported on its own; test_es_mode_equals_what_the_api_stores fails if they differ.
+    imported on its own; test_auto_mode_equals_what_the_api_stores fails if they differ.
     `language` is the one spoken in the audio according to Whisper: in "translate" mode the
     text is English anyway.
     """

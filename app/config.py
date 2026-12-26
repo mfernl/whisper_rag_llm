@@ -65,7 +65,7 @@ def get_whisper_cache_dir() -> str:
 DEFAULT_EMBEDDINGS_CACHE_DIR = "/user_home/.cache/embeddings"
 
 def get_embeddings_cache_dir() -> str:
-    """Return the folder where MiniLM-L6-v2 is kept (spec 005 AC-3.6).
+    """Return the folder where the embedding model is kept (spec 005 AC-3.6).
 
     EMBEDDINGS_CACHE_DIR if set (CI, Windows), else the image's folder. A default is fine
     here, unlike SECRET_KEY: the folder is not a secret. Not cached: it is read once,

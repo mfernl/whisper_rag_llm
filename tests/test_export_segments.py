@@ -66,9 +66,9 @@ def test_whisper_options_of_each_mode(mode, options):
     assert model.calls == [("r1.mp3", {"verbose": False, **options})]
 
 
-def test_es_mode_equals_what_the_api_stores(monkeypatch):
-    """Spec 006 AC-1.2: in es mode the script calls Whisper as the API does and exports the
-    segments /upload would store. The API's own worker runs here on the same raw segments, so
+def test_auto_mode_equals_what_the_api_stores(monkeypatch):
+    """Spec 006 AC-1.2: in auto mode the script calls Whisper as the API does and exports
+    the segments /upload would store. The API's own worker runs here on the same raw segments, so
     this fails if one of the two changes without the other."""
     queue, response = Queue(), Queue()
     monkeypatch.setattr(main, "transcription_queue", queue)
@@ -78,7 +78,7 @@ def test_es_mode_equals_what_the_api_stores(monkeypatch):
     main.transcription_worker(api_model)
     stored = main.to_stored_segments(response.get_nowait())
 
-    exported = export_recording(script_model, "r1.mp3", "r1", "es")
+    exported = export_recording(script_model, "r1.mp3", "r1", "auto")
 
     assert exported["segments"] == stored
     assert script_model.calls == api_model.calls

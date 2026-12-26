@@ -214,7 +214,7 @@ class TestWhisperCacheDir:
 def sentence_transformer_calls(monkeypatch):
     """Supports spec 005 AC-3.6: replaces SentenceTransformer inside app.embeddings with a
     fake that records its arguments (model name and keyword arguments), so the real
-    load_embedding_model() runs without loading or downloading MiniLM."""
+    load_embedding_model() runs without loading or downloading a model."""
     calls = []
 
     def fake_sentence_transformer(name, **kwargs):
@@ -231,32 +231,32 @@ class TestEmbeddingsCacheDir:
 
     def test_load_embedder_uses_env_folder(self, monkeypatch, tmp_path, sentence_transformer_calls):
         """Spec 005 AC-3.6: with EMBEDDINGS_CACHE_DIR set, load_embedding_model() asks
-        sentence-transformers to keep MiniLM in that folder (cache_folder), so CI and
+        sentence-transformers to keep the model in that folder (cache_folder), so CI and
         Windows can choose it."""
         monkeypatch.setenv("EMBEDDINGS_CACHE_DIR", str(tmp_path))
 
         embeddings.load_embedding_model()
 
         assert sentence_transformer_calls == [
-            ("sentence-transformers/all-MiniLM-L6-v2", {"device": "cpu", "cache_folder": str(tmp_path)})
+            ("intfloat/multilingual-e5-small", {"device": "cpu", "cache_folder": str(tmp_path)})
         ]
 
     def test_load_embedder_default_folder(self, monkeypatch, sentence_transformer_calls):
-        """Spec 005 AC-3.6: without EMBEDDINGS_CACHE_DIR, MiniLM is kept next to Whisper's
+        """Spec 005 AC-3.6: without EMBEDDINGS_CACHE_DIR, the model is kept next to Whisper's
         model, in the folder the Docker image and the compose volume use."""
         monkeypatch.delenv("EMBEDDINGS_CACHE_DIR", raising=False)
 
         embeddings.load_embedding_model()
 
         assert sentence_transformer_calls == [
-            ("sentence-transformers/all-MiniLM-L6-v2",
+            ("intfloat/multilingual-e5-small",
              {"device": "cpu", "cache_folder": "/user_home/.cache/embeddings"})
         ]
 
-    def test_model_is_minilm(self, sentence_transformer_calls):
-        """Spec 005 AC-3.6: the model is all-MiniLM-L6-v2 (384 numbers per vector). The CI
-        cache key (minilm-l6-v2-v1) and the size of the stored vectors assume it; change
-        them before changing this."""
+    def test_model_is_e5_small(self, sentence_transformer_calls):
+        """Spec 005 AC-3.6: the model is multilingual-e5-small (ADR 0009; 384 numbers per
+        vector). The CI cache key (multilingual-e5-small-v1) and the size of the stored
+        vectors assume it; change them before changing this."""
         embeddings.load_embedding_model()
 
-        assert sentence_transformer_calls[0][0] == "sentence-transformers/all-MiniLM-L6-v2"
+        assert sentence_transformer_calls[0][0] == "intfloat/multilingual-e5-small"

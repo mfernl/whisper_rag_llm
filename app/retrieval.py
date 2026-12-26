@@ -8,9 +8,11 @@ from sqlalchemy.orm import Session
 
 from app.models import BatchTranscription, RealTimeSession, TranscriptionEmbeddings
 
-# Provisional: Marco's starting value (2026-12-21). The retrieval evaluation sets the real
-# one (spec 006 AC-1.8, T3).
-RELEVANCE_THRESHOLD = 0.6
+# The lowest similarity of a right chunk in the retrieval evaluation, 0.795, rounded down
+# (spec 006 AC-1.8, T3). It belongs to the embedding model: e5's similarities are all high
+# and close together, so it only stops questions far from every recording. The LLM has to
+# answer "I don't know" to the rest.
+RELEVANCE_THRESHOLD = 0.79
 
 
 @dataclass(frozen=True)

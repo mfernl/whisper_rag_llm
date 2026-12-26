@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pytest
 
+from app.embeddings import embed_passages
 from app.ingestion import (BatchSource, Chunk, SessionSource, TimedSegment,
                            batch_to_segments, build_chunks, ingest, session_to_segments)
 from app.models import BatchTranscription, RealTimeSession, RealTimeTranscription
@@ -34,12 +35,19 @@ STORED_SEGMENTS = [
     {"start": 13.0, "end": 25.0, "text": "de cuyo nombre no quiero acordarme"},
     {"start": 25.0, "end": 37.0, "text": "no ha mucho tiempo que vivía un hidalgo"},
     {"start": 37.0, "end": 45.0, "text": "de los de lanza en astillero"},
+    {"start": 45.0, "end": 57.0, "text": "adarga antigua, rocín flaco y galgo corredor"},
 ]
 
 
 def join(*segments: TimedSegment) -> str:
     """The chunk text: segment texts joined with one space (plan section 5.1)."""
     return " ".join(s.text for s in segments)
+
+
+def chunks_of_30s(segments: list[TimedSegment]) -> list[Chunk]:
+    """Supports spec 005 AC-3.1: the chunking rules are tested with 30 s, the size these
+    examples were written for; the rules don't depend on it. The real size has its own test."""
+    return build_chunks(segments, target_ms=30_000)
 
 
 class TestBuildChunksInvalidSegments:
@@ -71,10 +79,18 @@ class TestBuildChunksInvalidSegments:
 
 class TestBuildChunksBoundaries:
 
+    def test_default_size_is_45s(self):
+        """Spec 005 AC-3.1 (45 s since spec 006 T3b, ADR 0009): without a size, the chunk
+        ends at the first segment boundary at or after 45 s, not at 40 s."""
+        segments = [TimedSegment(t, t + 5_000, str(t // 1000)) for t in range(0, 60_000, 5_000)]
+
+        assert [(c.start_ms, c.end_ms) for c in build_chunks(segments)] == [
+            (0, 45_000), (40_000, 60_000)]
+
     def test_one_segment_gives_one_chunk_with_its_real_times(self):
         """Spec 005 AC-3.1: a source shorter than 30 s gives one chunk with the real
         start and end of its segment (no padding)."""
-        assert build_chunks([S1]) == [Chunk(4_000, 12_000, S1.text)]
+        assert chunks_of_30s([S1]) == [Chunk(4_000, 12_000, S1.text)]
 
     def test_boundary_exactly_at_30s_ends_the_chunk(self):
         """Spec 005 AC-3.1: a chunk ends at the first segment boundary AT or after
@@ -85,7 +101,7 @@ class TestBuildChunksBoundaries:
         c = TimedSegment(20_000, 30_000, "c")
         d = TimedSegment(30_000, 40_000, "d")
 
-        assert build_chunks([a, b, c, d]) == [
+        assert chunks_of_30s([a, b, c, d]) == [
             Chunk(0, 30_000, "a b c"),
             Chunk(20_000, 40_000, "c d"),
         ]
@@ -94,7 +110,7 @@ class TestBuildChunksBoundaries:
         """Spec 005 AC-3.1: the 30 s count from the chunk's start (4 s), so chunk 1
         ends with S4 (ends at 39 s >= 34 s). Chunk 2 starts with S4 (overlap) and
         ends with S7 (66 s >= 61 s). No third chunk made only of the overlap."""
-        assert build_chunks(SEGMENTS) == [
+        assert chunks_of_30s(SEGMENTS) == [
             Chunk(4_000, 39_000, join(S1, S2, S3, S4)),
             Chunk(31_000, 66_000, join(S4, S5, S6, S7)),
         ]
@@ -107,14 +123,14 @@ class TestBuildChunksBoundaries:
         b = TimedSegment(10_000, 20_000, "b")
         c = TimedSegment(20_000, 30_000, "c")
 
-        assert build_chunks([a, b, c, TimedSegment(30_000, 31_000, "...")]) == [
+        assert chunks_of_30s([a, b, c, TimedSegment(30_000, 31_000, "...")]) == [
             Chunk(0, 30_000, "a b c"),
         ]
 
     def test_last_chunk_shorter_than_30s(self):
         """Spec 005 AC-3.1: when the segments run out before 30 s, the last chunk
         ends with the last segment (here 31 s to 57 s, 26 s)."""
-        assert build_chunks(SEGMENTS[:6]) == [
+        assert chunks_of_30s(SEGMENTS[:6]) == [
             Chunk(4_000, 39_000, join(S1, S2, S3, S4)),
             Chunk(31_000, 57_000, join(S4, S5, S6)),
         ]
@@ -127,7 +143,7 @@ class TestBuildChunksLongSegments:
         only it; the next chunk must not repeat it forever."""
         long = TimedSegment(4_000, 35_000, "largo")
 
-        assert build_chunks([long]) == [Chunk(4_000, 35_000, "largo")]
+        assert chunks_of_30s([long]) == [Chunk(4_000, 35_000, "largo")]
 
     def test_no_overlap_after_a_chunk_of_one_segment(self):
         """Spec 005 AC-3.1 (plan section 5.1): the overlap is skipped when the chunk
@@ -135,7 +151,7 @@ class TestBuildChunksLongSegments:
         long = TimedSegment(0, 35_000, "largo")
         short = TimedSegment(35_000, 40_000, "corto")
 
-        assert build_chunks([long, short]) == [
+        assert chunks_of_30s([long, short]) == [
             Chunk(0, 35_000, "largo"),
             Chunk(35_000, 40_000, "corto"),
         ]
@@ -148,7 +164,7 @@ class TestBuildChunksLongSegments:
         long = TimedSegment(10_000, 45_000, "largo")
         c = TimedSegment(45_000, 50_000, "c")
 
-        assert build_chunks([a, long, c]) == [
+        assert chunks_of_30s([a, long, c]) == [
             Chunk(0, 45_000, "a largo"),
             Chunk(10_000, 50_000, "largo c"),
         ]
@@ -186,7 +202,7 @@ def stored_batch(db_session, user):
     0 attempts), with STORED_SEGMENTS."""
     batch = BatchTranscription(batch_id="articuno#T5", username=user.username,
                                received_at=datetime(2026, 12, 18, tzinfo=timezone.utc),
-                               audio_duration_ms=45_000, segments=STORED_SEGMENTS)
+                               audio_duration_ms=57_000, segments=STORED_SEGMENTS)
     db_session.add(batch)
     db_session.commit()
     return batch
@@ -236,7 +252,7 @@ class TestIngestBatch:
         assert len(rows) == 2
         for row in rows:
             # FakeEmbedder is deterministic: the same text gives the same vector again.
-            expected = fake_embedder.encode([row.text])[0]
+            expected = embed_passages(fake_embedder, [row.text])[0]
             assert np.allclose(row.embedding, expected, atol=1e-6)
 
     def test_success_sets_done_and_counts_the_attempt(self, db_session, fake_embedder,
@@ -347,15 +363,16 @@ class TestSessionToSegments:
         assert session_to_segments(T0, []) == []
 
 
-# Three requests of a session, 16 s apart, each with one 15 s segment (the first also
-# has a "..."). Offsets 0, 16 and 32 s: the segments span 0-15, 16-31 and 32-47 s, so
-# there are two chunks, 0-31 s and 16-47 s (one segment of overlap), and each one holds
+# Four requests of a session, 16 s apart, each with one 15 s segment (the first also
+# has a "..."). Offsets 0, 16, 32 and 48 s: the segments span 0-15, 16-31, 32-47 and
+# 48-63 s, so there are two chunks, 0-47 s and 32-63 s (one segment of overlap), and each one holds
 # segments of two requests (AC-3.2).
 SESSION_REQUESTS = [
     (T0, [{"start": 0.0, "end": 15.0, "text": "En un lugar de la mancha"},
           {"start": 15.0, "end": 16.0, "text": "..."}]),
     (T0 + timedelta(seconds=16), [{"start": 0.0, "end": 15.0, "text": "de cuyo nombre"}]),
     (T0 + timedelta(seconds=32), [{"start": 0.0, "end": 15.0, "text": "no quiero acordarme"}]),
+    (T0 + timedelta(seconds=48), [{"start": 0.0, "end": 15.0, "text": "no ha mucho tiempo"}]),
 ]
 
 
@@ -390,8 +407,8 @@ class TestIngestSession:
         assert [(r.text, r.start_time, r.end_time) for r in rows] == [
             (c.text, c.start_ms, c.end_ms) for c in expected]
         assert [(r.text, r.start_time, r.end_time) for r in rows] == [
-            ("En un lugar de la mancha de cuyo nombre", 0, 31_000),
-            ("de cuyo nombre no quiero acordarme", 16_000, 47_000),
+            ("En un lugar de la mancha de cuyo nombre no quiero acordarme", 0, 47_000),
+            ("no quiero acordarme no ha mucho tiempo", 32_000, 63_000),
         ]   # written out too: a wrong adapter would also change `expected` above
         assert all(r.session_id == closed_session.session_id for r in rows)
         assert all(r.batch_id is None for r in rows)
@@ -424,7 +441,7 @@ class TestIngestSession:
         assert closed_session.ingestion_status == "failed"
         assert closed_session.ingestion_attempts == 1
         assert db_session.query(RealTimeTranscription).filter_by(
-            session_id=closed_session.session_id).count() == 3
+            session_id=closed_session.session_id).count() == len(SESSION_REQUESTS)
 
     def test_session_without_requests_is_done_without_the_model(self, db_session,
                                                                  fake_embedder, rt):

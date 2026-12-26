@@ -179,7 +179,7 @@ def close_rt_session(RTsession_id, request: Request, user: User = Depends(requir
     expired one, which is closed first at its deadline and ingested (AC-2.7). The row lock
     makes a close and a /broadcast of the same session wait for each other.
 
-    A plain def: FastAPI runs it in a worker thread, so the blocking queries and MiniLM
+    A plain def: FastAPI runs it in a worker thread, so the blocking queries and the embeddings
     don't block the event loop, and the ingestion is called directly (no to_thread)."""
     now = time_now()
     session = get_owned_session(db, RTsession_id, user, lock=True)
@@ -544,7 +544,8 @@ def transcription_worker(model):
         path_archivo, response_queue = task  # Extraer datos
 
         #with torch.cuda.stream(stream): Asegurar flujo CUDA separado
-        result = model.transcribe(path_archivo,verbose=False,language="es")
+        # language=None: Whisper detects the language of each file (spec 006 T3b, ADR 0009).
+        result = model.transcribe(path_archivo,verbose=False,language=None)
         #print(result)
         content_w_timestamps = []
         for segment in result["segments"]:

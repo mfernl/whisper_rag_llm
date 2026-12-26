@@ -85,7 +85,7 @@ class TestRequest:
         response = ask(asking_client, user_headers, "  " + "a" * 500 + "\n")
 
         assert response.status_code == 200
-        assert app_embedder.calls[0][0] == ["a" * 500]
+        assert app_embedder.calls[0][0] == ["query: " + "a" * 500]
 
     def test_without_an_llm_key_503(self, asking_client, user_headers, app_embedder):
         """Spec 006 AC-6.2: with no key configured there is no generator, and /ask says so

@@ -255,7 +255,7 @@ def transcribing_client(db_session, whisper_model, monkeypatch, fake_embedder,
     """Supports spec 004 R4: an HTTP client on the test database whose app has the
     Whisper model and a running worker. Teardown stops the worker (lifespan's shutdown)
     and monkeypatch puts back every global changed here. The embedder is the fake
-    (spec 005), so MiniLM is not loaded for every test, and /upload's ingestion works
+    (spec 005), so the embedding model is not loaded for every test, and /upload's ingestion works
     on the test database (ingestion_on_test_db)."""
     import app.main as main
     from app.database import get_db
@@ -288,7 +288,7 @@ def transcribing_client(db_session, whisper_model, monkeypatch, fake_embedder,
         main.app.dependency_overrides = {}
 
 class FakeEmbedder:
-    """Supports spec 005: stands in for MiniLM in tests (no download, fast, predictable)."""
+    """Supports spec 005: stands in for the embedding model in tests (no download, fast, predictable)."""
 
     def __init__(self):
         self.calls = []      # (texts, options) of each encode() call; len() is the call count
@@ -313,7 +313,7 @@ class FakeEmbedder:
 
 @pytest.fixture
 def fake_embedder(monkeypatch):
-    """Supports spec 005 AC-3.6: lifespan gets a FakeEmbedder instead of loading MiniLM,
+    """Supports spec 005 AC-3.6: lifespan gets a FakeEmbedder instead of loading the model,
     and the test gets the same object, to read its calls or set fail."""
     fake = FakeEmbedder()
     # Patched where it is used: app.main did "from app.embeddings import
