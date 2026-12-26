@@ -1,0 +1,323 @@
+{
+  "recording": "r3",
+  "mode": "auto",
+  "whisper_model": "tiny",
+  "language": "es",
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 5.84,
+      "text": "Los motores de aviación tipo TurboFan o TurboVentidador son una generación de motores de"
+    },
+    {
+      "start": 5.84,
+      "end": 11.04,
+      "text": "reacción que ha arremblazado a los TurboRectores, también se suele llamar TurboRectores"
+    },
+    {
+      "start": 11.04,
+      "end": 16.56,
+      "text": "de W Flujo, se caracterizan por disponer de un ventilador en la parte frontal del motor,"
+    },
+    {
+      "start": 16.56,
+      "end": 22.44,
+      "text": "el aire entran de ese divide en dos caminos, flujo de aire primario y flujo secundario o flujo"
+    },
+    {
+      "start": 22.44,
+      "end": 28.92,
+      "text": "derivado. El flujo primario penetra el núcleo del motor a los compresores y turbinas, y el flujo"
+    },
+    {
+      "start": 28.92,
+      "end": 34.68,
+      "text": "secundario se deriva un conducto anular exterior y concentrico con el núcleo. Los turbofanes"
+    },
+    {
+      "start": 34.68,
+      "end": 39.52,
+      "text": "tienen varias ventajas respecto a los TurboRectores, con suma menos combustible, lo que"
+    },
+    {
+      "start": 39.52,
+      "end": 45.64,
+      "text": "los hace más económicos, por su sen menor contaminación y reducen el ruido ambiental."
+    },
+    {
+      "start": 45.64,
+      "end": 50.76,
+      "text": "El índice de derivación, también llamado relación de derivación, es el cociente de la"
+    },
+    {
+      "start": 50.76,
+      "end": 56.8,
+      "text": "masa del flujo secundario entre la del primario. Se obtiene dividiendo las secciones transversales"
+    },
+    {
+      "start": 56.8,
+      "end": 63.84,
+      "text": "centrada a sus respectivos conductos. En abiones civiles suelen terestar, interesar, mantener"
+    },
+    {
+      "start": 63.84,
+      "end": 69.16,
+      "text": "índices de derivación altos de que disminuyen el ruido, la contaminación, el consumo"
+    },
+    {
+      "start": 69.16,
+      "end": 76.4,
+      "text": "específico de combustible y aumentar el rendimiento. Sin embargo, aumentar el flujo secundario,"
+    },
+    {
+      "start": 76.4,
+      "end": 81.88,
+      "text": "reducen el empujo específico a velocidad de cercanas o superiores a las del sonido. Por lo"
+    },
+    {
+      "start": 81.88,
+      "end": 86.52,
+      "text": "que para eronaves militares supersonicas se utilizan motores TurboFan debajo índice"
+    },
+    {
+      "start": 86.52,
+      "end": 96.36,
+      "text": "de derivación. El TurboFan más potente actualmente es el general electric G-9015B,"
+    },
+    {
+      "start": 96.36,
+      "end": 106.24,
+      "text": "con 500 tofe kilonitón de empujen. Los motores TurboFan se pueden clasificar entre estipos."
+    },
+    {
+      "start": 106.24,
+      "end": 113.56,
+      "text": "TurboFan debajo índice de derivación, TurboFan de alto índice de derivación y propfán."
+    },
+    {
+      "start": 113.56,
+      "end": 119.48,
+      "text": "Los TurboFan es debajo índice de derivación, su índice de derivación se encuentra entre"
+    },
+    {
+      "start": 119.48,
+      "end": 126.04,
+      "text": "0,2 y 2. Fue el primer a desarrollarse y fue ampliamente utilizado en la avisión civil"
+    },
+    {
+      "start": 126.04,
+      "end": 131.68,
+      "text": "hasta que se sustituyó por los de alta derivación. Es habitual que exista un carenado"
+    },
+    {
+      "start": 131.68,
+      "end": 137.08,
+      "text": "a lo largo de todo el conducto del flujo secundario hasta la tovera del motor. Operan de"
+    },
+    {
+      "start": 137.08,
+      "end": 143.36,
+      "text": "forma óptima entre Mac 1 y Mac 2. Por lo que en la actualidad se utilizan principalmente"
+    },
+    {
+      "start": 143.36,
+      "end": 150.48,
+      "text": "en avación militar. Los TurboFan es de alto índice de derivación, pues en un índice de"
+    },
+    {
+      "start": 150.48,
+      "end": 157.36,
+      "text": "derivación considerablemente superior, mayor que 5. Estos motores representan una generación"
+    },
+    {
+      "start": 157.36,
+      "end": 162.76,
+      "text": "más moderna, especialmente usados en aeronaves civiles. La mayor parte del empuje,"
+    },
+    {
+      "start": 162.76,
+      "end": 169.08,
+      "text": "alterde del orden 80%, provina del primer compressor o ventilador, que tiene una función básicamente"
+    },
+    {
+      "start": 169.08,
+      "end": 174.76,
+      "text": "propulsiva, similar a una elice. Está situado en la parte del antera del motor y movido"
+    },
+    {
+      "start": 174.76,
+      "end": 181.56,
+      "text": "por un eje conectado a la última etapa de la turbina. El resante 20% de la fuelsa en pulsora,"
+    },
+    {
+      "start": 181.56,
+      "end": 188.56,
+      "text": "provina de los gases de escape de la tovera. Los más recientes tienen un índice de derivación"
+    },
+    {
+      "start": 188.56,
+      "end": 198.0,
+      "text": "en torno a 10, como los que usan el Boeing 787 o el Ayrbus 3800. El motor profan también"
+    },
+    {
+      "start": 198.0,
+      "end": 206.2,
+      "text": "llamado un ducted fan o turbofan de ultra-toy indiceled derivación, es una mezcla entre un turbofan"
+    },
+    {
+      "start": 206.2,
+      "end": 214.12,
+      "text": "y un turbóelice. Consisten un turbofan con una elice descubierta a coplada a la turbina. Este diseño"
+    },
+    {
+      "start": 214.12,
+      "end": 221.12,
+      "text": "pretende ofrecer la velocidad de un turbofan junto con la eficiencia de un turbóelice. Pese a que"
+    },
+    {
+      "start": 221.12,
+      "end": 227.76,
+      "text": "fue planteado durante la crisis del petróleo de 1979, como una alternativa económica los"
+    },
+    {
+      "start": 227.76,
+      "end": 232.8,
+      "text": "motores de la época no terminó de convencer entre los fabricantes debido al ruido que emitían."
+    },
+    {
+      "start": 232.8,
+      "end": 239.24,
+      "text": "Las fuertes vibraciones que produce, fatiga del fuselaje y el peligro que conlleva el uso"
+    },
+    {
+      "start": 239.24,
+      "end": 245.72,
+      "text": "delice sal descubierto, especialmente en caso de desprendimiento. Elos últimos años"
+    },
+    {
+      "start": 245.72,
+      "end": 252.56,
+      "text": "está volviendo a recuperar cientos interés. En general electric se está planteando equipar"
+    },
+    {
+      "start": 252.56,
+      "end": 258.56,
+      "text": "al sesna citayion con estos motores e incluso se barajara a posibilidad de probarlos"
+    },
+    {
+      "start": 258.56,
+      "end": 266.0,
+      "text": "con prototivos posteriores al Boeing 787 y al airbus a 350."
+    },
+    {
+      "start": 266.0,
+      "end": 275.04,
+      "text": "Comporentes. Primero tenemos la entrada de aire. La primera etapa del proceso de propulsión"
+    },
+    {
+      "start": 275.04,
+      "end": 281.0,
+      "text": "suele ser una abertura circular y lisa por donde se recoger la aire. Pente elador,"
+    },
+    {
+      "start": 281.0,
+      "end": 286.48,
+      "text": "situado al frente del motor, es un compressor de mayor tamaño que los demás lo que permite"
+    },
+    {
+      "start": 286.48,
+      "end": 292.04,
+      "text": "dividir el aire en trante en dos flujos. La corriente primaria pasa a través de los compressores"
+    },
+    {
+      "start": 292.04,
+      "end": 298.48,
+      "text": "de baja y al da presión. Compresores. Con un diseño similar al ventilador frontal pero más pequeños,"
+    },
+    {
+      "start": 298.48,
+      "end": 304.28,
+      "text": "su fusión es aumentar la presión de la aire antes entrar en la cámara de combustión. Si suelen"
+    },
+    {
+      "start": 304.28,
+      "end": 309.2,
+      "text": "utilizar compressores de baja y alta presión que gira alrededor de ejes con centricos, lo que"
+    },
+    {
+      "start": 309.2,
+      "end": 314.4,
+      "text": "permite ajustar a velocidad de rotación en cada etapa para incrementar el rendimiento."
+    },
+    {
+      "start": 314.4,
+      "end": 319.24,
+      "text": "Cámara de combustión. Con una forma circular es el lugar donde la aire pressurizado"
+    },
+    {
+      "start": 319.24,
+      "end": 324.04,
+      "text": "o se mezcla con el combustible y se quema. El resultado de esta combustión son gases de"
+    },
+    {
+      "start": 324.04,
+      "end": 329.44,
+      "text": "escape calientes que mueve las turbinas. Turbinas. El aire caliente que sale de la cámara"
+    },
+    {
+      "start": 329.44,
+      "end": 334.36,
+      "text": "pasa a través de los álaves de varias turbinas, haciendo girar los ejes que mueve los"
+    },
+    {
+      "start": 334.36,
+      "end": 339.28,
+      "text": "compressores y el ventilador. El los motores debajo de incederevación, el compressor de baja"
+    },
+    {
+      "start": 339.28,
+      "end": 344.84,
+      "text": "presión y el ventilador se mueve mediante un mismo eje. Mientras que a los de índice alto"
+    },
+    {
+      "start": 344.84,
+      "end": 349.4,
+      "text": "se dispone de un eje para cada componente, ventilador, con presores de baja presión y"
+    },
+    {
+      "start": 349.4,
+      "end": 355.08,
+      "text": "con presores de alta presión. Tobera. Es un pequeño reficio situado en la parte posterior del"
+    },
+    {
+      "start": 355.08,
+      "end": 359.96,
+      "text": "motor. Las estrellas pares de la tobera fuerzan la aire a acelerarse, produciendo en"
+    },
+    {
+      "start": 359.96,
+      "end": 365.24,
+      "text": "puja debido al principio de acción en racion. En general, un aumento de en la relación de"
+    },
+    {
+      "start": 365.24,
+      "end": 370.28,
+      "text": "derivación treca como consecuencia una menor participación de la tobera en el enpojeta"
+    },
+    {
+      "start": 370.28,
+      "end": 376.72,
+      "text": "del motor. Y por último, con ducto del flujo secundario, crodea concentricamente al núcleo"
+    },
+    {
+      "start": 376.72,
+      "end": 382.32,
+      "text": "del motor. Sus pares interna y externa están cuidadosamente perfiladas para minimizar la perdiada"
+    },
+    {
+      "start": 382.32,
+      "end": 387.52,
+      "text": "energía del flujo secundario de aire y optimizar su mezcla con el escape de flujo primario."
+    }
+  ]
+}

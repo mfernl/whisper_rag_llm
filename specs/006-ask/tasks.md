@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/006-ask/spec.md` · **Plan:** `specs/006-ask/plan.md`
 - **Issue:** #12 · **Branch:** `006-ask` (the pull request says `Closes #12`)
-- **Last updated:** 2026-12-21 (approved; T2, T10 done); 2026-12-22 (T5 done); 2026-12-23 (T4, T6, T7, T8, T9 done)
+- **Last updated:** 2026-12-21 (approved; T2, T10 done); 2026-12-22 (T5 done); 2026-12-23 (T4, T6, T7, T8, T9 done); 2026-12-26 (T1 done)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 006 AC-x.y: ...`, and each task names the criteria (AC) and gaps (G) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. Every push to `006-ask` runs in CI once the pull request is open (from T1 on).
@@ -28,6 +28,7 @@
   - Push the branch and open the pull request to `main` as a **draft** (`Closes #12`); the description is finished in T12.
 - **Done when:** the files exist for every recording × mode; `questions.json` has the counts and fields of AC-1.1; a spot check of 3 questions: the expected time range really contains the answer in the `es` segments; CI green on the draft PR.
 - **Commit:** `feat(evaluation): recordings, answer key and exported Whisper segments`
+- **Done 2026-12-26:** `evaluation/export_segments.py` and 6 tests in `tests/test_export_segments.py` (Whisper faked, no Docker). Importing `app.main` needs no `.env`. The loop of `transcription_worker()` (invalid segments become `...`, times with 2 decimals) can't be imported on its own, so the script repeats it, and a test runs the real worker on the same raw segments and compares. Tried by hand with Whisper `tiny` on `test_audio/vanilla.mp3`: three files, language detected `es`. The four recordings (3 Spanish, 1 English, 4 to 6.5 min) are Wikipedia articles read aloud, CC BY-SA 4.0, credited in `evaluation/README.md`: read text, so easier to transcribe than a real conversation. `questions.json` has 24 questions in both languages: 5 answerable per recording and 4 unanswerable. The export ran for real (12 files): no speech lost in `es` on the Spanish recordings or in `auto` on any; `translate` loses 28-60% of the Spanish ones and `es` 47% of the English one (the API's filter turns them into `...`). The time ranges were checked against the chunks of the `auto` segments: every chunk that counts as a hit holds the answer or part of it (whole-recording ranges would have given random picks a hit rate at 5 of about 0.77). Spot check by listening: q02, q12 and q16 are right.
 
 ### T2. Metrics: hit rule, hit rate at k, MRR
 - **Closes:** AC-1.3, AC-1.4 · **Depends on:** nothing (can start before T1).
