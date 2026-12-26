@@ -101,7 +101,7 @@ Overlap: `chunk_start < expected_end and expected_start < chunk_end` (touching a
 - **Threshold (AC-1.8)**, for the chosen setup: the similarity of each answerable question's first hit, and the top similarity of each unanswerable question. Suggested threshold = the lowest first-hit similarity among answerable questions that have a hit; the script reports how many unanswerable questions fall below it (those get "I don't know" without an LLM call).
 
 ### 2.5 After the gate (AC-1.7)
-If the chosen setup is not setup 1, one extra task before the prompt work: ADR 0009 and a constitution amendment (section 1); change `load_embedding_model()` and/or the Whisper call; prefixes in `embed_query()` and ingestion if e5; a small script that re-ingests every `done` source (the `ingest()` function already deletes and re-inserts, so it is idempotent); word error rate test (spec 004 T6) if Whisper changed; memory (spec 005 T12 method) if the model changed. The CI cache key for MiniLM (`minilm-l6-v2-v1`) changes with the model.
+If the chosen setup is not setup 1, one extra task before the prompt work: ADR 0009 and a constitution amendment (section 1); change `load_embedding_model()` and/or the Whisper call; prefixes in `embed_query()` and ingestion if e5; (not written, 2026-12-26: the old development data is deleted instead) a small script that re-ingests every `done` source (the `ingest()` function already deletes and re-inserts, so it is idempotent); word error rate test (spec 004 T6) if Whisper changed; memory (spec 005 T12 method) if the model changed. The CI cache key for MiniLM (`minilm-l6-v2-v1`) changes with the model.
 
 ## 3. Retrieval (R2)
 
@@ -304,7 +304,7 @@ Why a table and not a counter column on `users`: one row per question is the sto
 | 1 | Recordings and `questions.json`; `export_segments.py`; the segment files | AC-1.1, AC-1.2 |
 | 2 | `metrics.py` and its unit tests | AC-1.3, AC-1.4 |
 | 3 | `retrieval_eval.py`; run it; results in spec section 5; gate decision; threshold | AC-1.5-1.8 |
-| 3b | Only if the chosen setup isn't setup 1: ADR 0009, constitution, model/Whisper change, re-ingestion, word error rate, memory | AC-1.7 |
+| 3b | Only if the chosen setup isn't setup 1: ADR 0009, constitution, model/Whisper change, word error rate, memory | AC-1.7 |
 | 4 | `search_chunks()` with the owner filter; `embed_query()` | AC-2.1-2.4 |
 | 5 | Install and pin `langchain-anthropic` (+ `langchain-core`); constitution amendment; check the facts marked "checked in T5"; `llm.py`; lifespan; `fake_answer_generator` | AC-5.4, AC-6.1, AC-6.4, AC-7.1 |
 | 6 | `SYSTEM_PROMPT`, `build_messages()` and tests | AC-4.1, AC-5.1-5.3 |

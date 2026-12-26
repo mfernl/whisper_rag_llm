@@ -180,13 +180,13 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 | Criterion | How it is checked (test or command) | Passes today? |
 |---|---|---|
 | AC-1.1 | Review of the evaluation set file and recordings (count, fields per question, unanswerable questions) | Yes (T1) |
-| AC-1.2 | Review: the exported segment files exist per recording and Whisper mode; the evaluation uses the spec 005 chunker | No (the files exist since T1; the chunker comes with T3) |
+| AC-1.2 | Review: the exported segment files exist per recording and Whisper mode; the evaluation uses the spec 005 chunker | Yes (T1, T3) |
 | AC-1.3 | `tests/test_evaluation_metrics.py`: overlap counts, wrong recording, no overlap or touching at one instant doesn't | Yes (T2) |
-| AC-1.4 | `tests/test_evaluation_metrics.py`: hit rate at k and MRR on a hand-made ranking; the report per setup comes with T3 | Partly (T2: the metrics) |
-| AC-1.5 | Review: the evaluation runs the five setups | No |
-| AC-1.6 | By-hand run (outside the default run); result recorded below | No |
-| AC-1.7 | Marco's decision recorded below; if the setup changes, the ADR, constitution amendment and re-measurements exist | No |
-| AC-1.8 | Threshold and how it was chosen recorded below | No |
+| AC-1.4 | `tests/test_evaluation_metrics.py`: hit rate at k and MRR on a hand-made ranking; the report per setup (T3) | Yes (T2, T3) |
+| AC-1.5 | `tests/test_retrieval_eval.py` (embedder faked); review: the evaluation runs the five setups | Yes (T3) |
+| AC-1.6 | By-hand run (outside the default run); result recorded below | Yes (T3) |
+| AC-1.7 | Marco's decision recorded below; if the setup changes, the ADR, constitution amendment and re-measurements exist | Yes (T3, T3b) |
+| AC-1.8 | `tests/test_retrieval_eval.py`; threshold and how it was chosen recorded below | Yes (T3) |
 | AC-2.1 | Test: the question goes through `embed_texts` (fake embedder sees it) | Yes (T4, T8) |
 | AC-2.2 | Test with fixed vectors: the k nearest chunks come back in order, with their fields | Yes (T4) |
 | AC-2.3 | Test: user B's chunk identical to the question never appears in user A's results; the filter is in the query (review of the SQL) | Yes (T4) |
@@ -222,7 +222,37 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 | AC-8.1 | `tests/test_transcriptions.py`: a user lists only their own sources; an admin lists all, with owners | Yes (T10) |
 
 ### Results of the by-hand runs
-To be filled in: retrieval evaluation per setup and the gate decision (AC-1.6, AC-1.7), the relevance threshold (AC-1.8), end-to-end answers (AC-4.7), live injection test (AC-5.5).
+To be filled in: end-to-end answers (AC-4.7), live injection test (AC-5.5).
+
+#### Retrieval evaluation, 2026-12-26 (AC-1.6)
+Whisper `tiny`, code after commit `f136ebf`, 30 s chunks, k = 5, 20 answerable questions (15 on Spanish recordings, 5 on the English one). Every rank and similarity: `evaluation/results/2026-12-26.json`.
+
+| Setup | Whisper | Embedding model | Hit@1 | Hit@3 | Hit@5 | MRR | Hit@5 / MRR Spanish | Hit@5 / MRR English | Missed |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | es | all-MiniLM-L6-v2 | 0.10 | 0.30 | 0.45 | 0.23 | 0.53 / 0.28 | 0.20 / 0.07 | q01, q02, q04, q05, q06, q11, q14, q16, q17, q18, q20 |
+| 2 | es | paraphrase-multilingual-MiniLM-L12-v2 | 0.30 | 0.50 | 0.70 | 0.44 | 0.80 / 0.50 | 0.40 / 0.25 | q05, q06, q08, q16, q17, q18 |
+| 3 | es | multilingual-e5-small | 0.45 | 0.60 | 0.65 | 0.52 | 0.80 / 0.67 | 0.20 / 0.07 | q05, q06, q08, q16, q17, q18, q19 |
+| 4 | translate | all-MiniLM-L6-v2 | 0.35 | 0.50 | 0.50 | 0.42 | 0.33 / 0.22 | 1.00 / 1.00 | q01, q04, q05, q07, q08, q09, q10, q11, q14, q15 |
+| 5 | auto | multilingual-e5-small | 0.60 | 0.80 | 0.85 | 0.70 | 0.80 / 0.67 | 1.00 / 0.80 | q05, q06, q08 |
+
+**No setup passes the gate** (hit rate at 5 and MRR both at least 0.8): setup 5 has the hit rate, not the MRR.
+
+**Tuning, chunk size** (setup 5, exploratory run the same day):
+
+| Chunk size | Chunks | Hit@1 | Hit@5 | MRR | Hit@5 of random picks |
+|---|---|---|---|---|---|
+| 10 s | 166 | 0.45 | 0.70 | 0.53 | not measured |
+| 20 s | 72 | 0.50 | 0.80 | 0.59 | not measured |
+| 30 s | 46 | 0.60 | 0.85 | 0.70 | 0.14 |
+| 45 s | 31 | 0.70 | 0.95 | 0.81 | 0.20 |
+| 60 s | 24 | 0.75 | 0.95 | 0.82 | 0.24 |
+| 75 s | 19 | 0.80 | 0.95 | 0.85 | 0.26 |
+
+Limits: with 20 questions the 95% bootstrap interval of the MRR is wide (0.52-0.87 at 30 s, 0.67-0.93 at 45 s) and the difference between them could be zero (-0.06 to 0.28); the size was tried on the same questions that measure it; part of the gain comes from having fewer chunks to choose from.
+
+**Threshold (AC-1.8):** for setup 5 the lowest first-hit similarity is 0.793 (30 s) or 0.795 (45 s). e5's similarities are close together (first hits 0.79-0.90 at 30 s), so it stops only 1 of the 4 unanswerable questions; the LLM has to answer "I don't know" to the rest. The provisional 0.6 would stop none.
+
+**Gate decision (AC-1.7), 2026-12-26: setup 6 = setup 5 with 45 s chunks** (`auto`, `multilingual-e5-small`): hit rate at 5 0.95, MRR 0.81, only q05 missed; Spanish 0.93 / 0.78, English 1.00 / 0.90. Why: it passes the gate without lowering it, the results are stable from 45 to 75 s, and 45 s keeps the citations the most precise of those sizes. `RELEVANCE_THRESHOLD` = 0.79. Recorded in ADR 0009; word error rate unchanged (0.419); memory in `docs/architecture.md` section 10.
 
 ## 6. Known gaps
 - **G1. An English embedding model on Spanish transcripts.** `all-MiniLM-L6-v2` is tagged English; Whisper transcribes in Spanish (section 3.3). R1 measures it against two multilingual models and a translate-to-English path (AC-1.5). The multilingual MiniLM reads at most 128 word pieces, close to a 30 s chunk (about 100, spec 005 Q5), so a long chunk may be cut; e5-small reads up to 512 tokens.
@@ -236,6 +266,7 @@ To be filled in: retrieval evaluation per setup and the gate decision (AC-1.6, A
 - **G9. The translate setup needs English questions.** In setup 4 the chunks are English and the model is English, so the evaluation asks its questions in English (each question is written in both languages). IF setup 4 wins, THEN users would have to ask in English, or the question would need translating first (Q15).
 - **G10. The setup and the threshold are chosen on the questions that measure them.** There is no separate held-out set (too few questions), so the chosen setup's numbers are slightly optimistic (Claude's judgment). Spec 008 measures again with RAGAS.
 - **G11. The question limit has a race.** Two questions at the same moment can both pass the count, as with the audio quota (spec 005 G6).
+- **G12. Language detection can fail on short audio.** Each `/broadcast` request (about 3 s) is detected on its own: 201 of 204 pieces of the evaluation recordings were right (ADR 0009). A wrong one gives a wrong text for those seconds.
 
 ## 7. Decisions and open questions
 

@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/006-ask/spec.md` · **Plan:** `specs/006-ask/plan.md`
 - **Issue:** #12 · **Branch:** `006-ask` (the pull request says `Closes #12`)
-- **Last updated:** 2026-12-21 (approved; T2, T10 done); 2026-12-22 (T5 done); 2026-12-23 (T4, T6, T7, T8, T9 done); 2026-12-26 (T1 done)
+- **Last updated:** 2026-12-21 (approved; T2, T10 done); 2026-12-22 (T5 done); 2026-12-23 (T4, T6, T7, T8, T9 done); 2026-12-26 (T1, T3, T3b done)
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 006 AC-x.y: ...`, and each task names the criteria (AC) and gaps (G) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. Every push to `006-ask` runs in CI once the pull request is open (from T1 on).
@@ -50,6 +50,7 @@
   - If setup 4 wins: answer spec Q15 before going on.
 - **Done when:** section 5 has the table, the gate decision and the threshold with how it was chosen.
 - **Commit:** `feat(evaluation): compare five retrieval setups; record the gate`
+- **Done 2026-12-26:** `evaluation/retrieval_eval.py`, 7 tests in `tests/test_retrieval_eval.py` (embedder faked, no Docker). No setup passed; setup 5 was the best (0.85 / 0.70). Chunk size tuned: 45 s passes (0.95 / 0.81) and became setup 6. Results, limits and gate decision in spec section 5.
 
 ### T3b. Only if the chosen setup is not setup 1
 - **Closes:** AC-1.7 (the change) · **Depends on:** T3.
@@ -57,10 +58,11 @@
   - ADR 0009 (the change and the numbers behind it) and a constitution amendment (section 1, embedding or Whisper row).
   - Change `load_embedding_model()` and/or the Whisper call in `app/main.py`; if e5: the `"passage: "` prefix in ingestion and `"query: "` in `embed_query()` (T4).
   - CI cache key for the embedding model; `requirements.txt` if a package changes.
-  - A small script that re-ingests every `done` source with `ingest()` (idempotent: it deletes and re-inserts the chunks).
+  - (Dropped 2026-12-26: the old development data is deleted and uploaded again.) A small script that re-ingests every `done` source with `ingest()` (idempotent: it deletes and re-inserts the chunks).
   - Re-measure: word error rate test (spec 004 T6) if Whisper changed; memory (spec 005 T12 method, `docs/architecture.md` section 10) if the model changed.
 - **Done when:** the full suite passes; the new numbers are recorded; `docs/architecture.md` updated.
 - **Commit:** `feat(embeddings): switch to <setup> after the retrieval evaluation (ADR 0009)`
+- **Done 2026-12-26:** ADR 0009, constitution v4.6.0. `EMBEDDING_MODEL`, `embed_passages()` and the prefixes in `app/embeddings.py`; `CHUNK_TARGET_MS` 45 s; Whisper with `language=None`; `RELEVANCE_THRESHOLD` 0.79; CI cache key `multilingual-e5-small-v1`. Memory peak 1852 of 2048 MiB (temp file included), word error rate unchanged (0.419). Full suite 348 passed, 5 deselected. **Transcriptions stored before this task must be deleted: their vectors come from another model.**
 
 ## Block B: retrieval
 
@@ -153,7 +155,7 @@
   - `pytest.ini`: the `live_llm` marker and `-m "not benchmark and not live_llm"`.
   - `tests/test_ask_live.py` (plan section 8): 5 parametrized runs; skips with a reason without `ANTHROPIC_API_KEY`.
   - Run it: `python -m pytest -m live_llm tests\test_ask_live.py`; record the 5 results in spec section 5. If a run fails: stronger prompt, then a stricter filter, then screening (AC-5.7), each recorded.
-  - Ingest the evaluation recordings into the dev database with the chosen setup (through `/upload`, or the re-ingestion script of T3b) and ask every evaluation question through the real `/ask`. Marco reads each answer and records in section 5: answered or "I don't know", and whether each statement is supported by its chunk (AC-4.7). Unanswerable questions must get "I don't know".
+  - Ingest the evaluation recordings into the dev database with the chosen setup (through `/upload`) and ask every evaluation question through the real `/ask`. Marco reads each answer and records in section 5: answered or "I don't know", and whether each statement is supported by its chunk (AC-4.7). Unanswerable questions must get "I don't know".
   - Compare the chunks `/ask` retrieved with the evaluation's top 5 for the chosen setup (plan P5); note any difference.
   - Check the real token counts in the log against `max_tokens=2048` and ADR 0008's estimate (plan P4).
 - **Done when:** section 5 has the live runs, the end-to-end table and the token check.
