@@ -116,6 +116,20 @@ class BatchTranscription(Base):
 
     user = relationship("User", backref="user_batch")
 
+class AskLog(Base):
+    """One question asked through /ask: who and when, never the text (spec 006 AC-6.6, Q11).
+    The daily limit is counted from these rows."""
+    __tablename__ = "ask_log"
+
+    id = Column(Integer, primary_key=True)
+    username = Column(String, ForeignKey("users.username"), nullable=False)
+    asked_at = Column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+            # The limit counts one user's rows since midnight.
+            Index("ix_ask_log_username_asked_at", "username", "asked_at"),
+        )
+
 class TranscriptionEmbeddings(Base):
     __tablename__ = "trcpt_embedding"
     

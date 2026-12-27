@@ -13,12 +13,15 @@ from typing import Protocol
 
 from sqlalchemy.orm import Session
 
-from app.embeddings import Embedder, embed_texts
+from app.embeddings import Embedder, embed_passages
 from app.models import (BatchTranscription, RealTimeSession, RealTimeTranscription,
                         TranscriptionEmbeddings)
 
 # One logger per module: each record carries the name "app.ingestion".
 logger = logging.getLogger(__name__)
+
+# 45 s, from the retrieval evaluation (spec 006 T3, ADR 0009); it was 30 s until then.
+CHUNK_TARGET_MS = 45_000
 
 
 @dataclass(frozen=True)
@@ -73,7 +76,7 @@ def session_to_segments(created_at: datetime,
     return tsegments
 
 
-def build_chunks(segments: list[TimedSegment], target_ms: int = 30_000) -> list[Chunk]:
+def build_chunks(segments: list[TimedSegment], target_ms: int = CHUNK_TARGET_MS) -> list[Chunk]:
     """Split segments into chunks of about `target_ms` (spec 005 AC-3.1, AC-3.4).
 
     - Segments whose text is "..." or empty (after strip) are dropped first.
@@ -203,7 +206,7 @@ def ingest(db: Session, embedder: Embedder, source: IngestionSource) -> None:
         chunks = build_chunks(source.segments(db, row))
         # The slow part (the model) runs before any change to the database. No chunks
         # (only invalid segments): no model call; the delete below still clears old chunks.
-        embeddings = embed_texts(embedder, [c.text for c in chunks]) if chunks else []
+        embeddings = embed_passages(embedder, [c.text for c in chunks]) if chunks else []
         # Idempotent: a re-ingestion replaces the old chunks instead of adding to them.
         db.query(TranscriptionEmbeddings).filter_by(**source.key()).delete()
         for chunk, vector in zip(chunks, embeddings, strict=True):

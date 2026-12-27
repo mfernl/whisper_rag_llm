@@ -13,11 +13,11 @@ Each part is labelled **[current]** (already in the code), **[decided]** (agreed
 
 | Component | Role | Status |
 |---|---|---|
-| API (FastAPI + Uvicorn) | Auth, upload/real-time endpoints, `/ask` | [current] / `/ask` [planned, Phase 6] |
+| API (FastAPI + Uvicorn) | Auth, upload/real-time endpoints, `/ask` | [current, `/ask` since spec 006] |
 | Whisper `tiny` (in-process, CPU) | Audio → text with timestamps | [current] |
-| MiniLM `all-MiniLM-L6-v2` (in-process, CPU) | Text → 384-dim vector | [current, since spec 005] |
+| `multilingual-e5-small` (in-process, CPU) | Text → 384-dim vector | [current, since ADR 0009; MiniLM before] |
 | PostgreSQL + pgvector | Users, transcriptions, real-time sessions, chunks and their vectors | [current, written by the endpoints since spec 005] |
-| External LLM (API) | Writes the answer from the retrieved text | [planned, Phase 6] |
+| External LLM: Claude Haiku 5.5 (Anthropic API, ADR 0008) | Writes the answer from the retrieved text | [current, since spec 006] |
 | LangGraph agent | Picks between vector search and metadata (SQL) queries | [planned, Phase 7] |
 | Worker | Moves transcription/ingestion off the request path | [not planned: phase 9 cut on 2026-12-20] |
 
@@ -51,8 +51,8 @@ Runs once per stored transcription: a batch right after it is stored, a session 
 ```
 stored segments (seconds) → timed segments in ms from the start of the source
   → drop "..." and empty texts
-  → chunks of about 30 s, one segment of overlap        (app/ingestion.py, pure function)
-  → MiniLM → normalized vector(384) per chunk           (app/embeddings.py)
+  → chunks of about 45 s, one segment of overlap        (app/ingestion.py, pure function)
+  → "passage: " + text → e5 → normalized vector(384)    (app/embeddings.py)
   → one transaction: delete the source's old chunks, insert the new ones,
     ingestion_status = done                             (idempotent: re-ingesting never duplicates)
   → trcpt_embedding: embedding + text + start_time + end_time (ms)
@@ -61,25 +61,38 @@ stored segments (seconds) → timed segments in ms from the start of the source
 - **Times:** a batch chunk's times are the segments' times in ms. A session chunk's times are each segment's time plus its request's offset from the session's `created_at`, so chunks can span requests (spec 005 AC-3.3).
 - **One `ingest(db, embedder, source)`** for both sources: `BatchSource` and `SessionSource` know how to load their segments and which key to store (Strategy pattern).
 - **Failure:** any error rolls back, sets `ingestion_status = failed` and counts the attempt; the transcription is kept and the endpoint still answers. There is no automatic retry yet (spec 005 gap G5).
-- MiniLM is loaded once at startup and kept on `app.state.embedder`, like Whisper.
+- The embedding model is loaded once at startup and kept on `app.state.embedder`, like Whisper.
 - The `text` column is stored next to the vector because **we search with the vector but send the text** (section 4).
 - Ownership is not stored on the chunk: it is reached through `session_id → rt_session.username` or `batch_id → batch_transcription.username`.
 
 ---
 
-## 4. Question pipeline — `/ask` (Phase 6) [planned]
+## 4. Question pipeline — `/ask` [current, since spec 006]
 Runs on every question. This is RAG: a retriever selects relevant passages and only those go to the generator ([Lewis et al., 2020](https://arxiv.org/abs/2005.11401)).
 ```
-question
-  → MiniLM (same model as ingestion) → vector(384)
-  → pgvector nearest-neighbour search (e.g. cosine distance `<=>`),
-    restricted to chunks the user owns
-  → top-k chunks (text + timestamps)
-  → prompt = question + chunk texts → external LLM
-  → answer + citations (chunk text, start_time/end_time)
+POST /ask {"question"} → token (401) → 1 to 500 characters (422) → LLM key set (503)
+  → 100 questions per user and UTC day (429); the question is counted now   (app/limits.py)
+  → "query: " + question → e5 (same model as ingestion) → vector(384)       (app/embeddings.py)
+  → the 5 nearest chunks, only the asker's (an admin: everyone's)           (app/retrieval.py)
+  → no chunk, or the best one under 0.79 → answered: false, LLM not called
+  → system message: our fixed rules                                         (app/answers.py)
+    user message: chunk texts (labels c1 to c5) + question, as JSON
+  → Claude Haiku 5.5, structured output (502 provider error, 504 after 30 s)  (app/llm.py)
+  → validation: drop unknown citations, uncited statements, prompt leaks    (app/answers.py)
+  → {answered, statements [text, citations], citations [source, start, end, text]}
 ```
-- Vector search: [pgvector README](https://github.com/pgvector/pgvector). Embedding model and semantic search: [sentence-transformers](https://www.sbert.net/).
+- **The order of the steps is in `app/ask.py`** (`ask_question()`); each step's own rules live in the file named next to it. `app/main.py` only handles HTTP.
+- **Search:** exact cosine search in pgvector, no vector index (spec 006 G3). The owner filter is in the `WHERE` of the same statement as the ranking, so another user's chunk can never take one of the 5 places.
+- **No answer is not an error:** status 200 with `answered: false` and empty lists. The API returns no sentence such as "I don't know": the client chooses the words. It happens in three ways: the threshold, the LLM's own `answered: false`, or no statement left after the validation. In practice the threshold stops almost nothing (none of the 24 evaluation questions), so the LLM decides.
+- **Citations can't be invented:** the LLM only sees labels and texts and returns labels. The source, the times and the text of a citation are copied from the database row. A citation covers the whole chunk (about 45 s), not the exact sentence.
+- **Prompt injection:** a transcript is untrusted, so it travels as JSON in the user message, never in the system message. No tools are bound: an injected instruction can only change the answer's text, and the validation removes statements that repeat the system prompt. Checked against the real LLM, 5 of 5 runs (spec 006 section 5).
+- **Ports and Adapters:** the pipeline depends on the `AnswerGenerator` protocol; `AnthropicGenerator` is the only code that knows LangChain and Anthropic. It is created once at startup (`app.state.answer_generator`); the tests put a fake there. Without a key the API starts and `/ask` answers 503.
+- **Database connection:** the transaction ends before the LLM call, so a slow answer doesn't hold a connection of the pool.
+- **Log:** one line per LLM call with chunk ids, token counts, latency and removals; never the question or a transcript.
+- **`GET /transcriptions`** lists the asker's batches and sessions (an admin: everyone's), with the ids that `/ask` cites.
+- **Measured** (spec 006 section 5, 20 answerable and 4 unanswerable questions): right chunk in the top 5 for 0.95 of them, MRR 0.81; end to end, 15 right, 2 partly right, 2 wrong and 1 not found, and 4 of 4 unanswerable ones without an answer. About 1.3 s of LLM time and 0.0003 USD per question.
 - Why retrieve instead of sending the whole transcript: lower cost and latency, timestamped citations, and it scales to questions over several transcripts.
+- Vector search: [pgvector README](https://github.com/pgvector/pgvector). Embedding model and semantic search: [sentence-transformers](https://www.sbert.net/).
 
 ---
 
@@ -95,11 +108,14 @@ A LangGraph agent wraps the question pipeline as tools:
 | Data | Leaves the server? | Where to |
 |---|---|---|
 | Audio | No | — |
-| Embeddings (vectors) | No | — (MiniLM runs locally) |
-| Transcript text: retrieved chunks + the question | **Yes** | External LLM provider |
+| Embeddings (vectors) | No | — (the model runs locally) |
+| Transcript text: the retrieved chunks (5 at most) + the question | **Yes** | Anthropic (Claude Haiku 5.5, ADR 0008) |
+| Usernames, source ids, times and similarities of the chunks | No | — (`/ask` adds the source and the times to the answer afterwards) |
 | Credentials and secrets | No | — |
 
-This must be stated in the README and in the `/ask` endpoint description (constitution section 5).
+Nothing is sent if no chunk reaches the threshold or no key is set. Anthropic's inference runs "global", so the texts can leave the EU (spec 006 G7). The `/ask` endpoint description says what is sent and to whom; the README must say it too (constitution section 5, spec 010).
+
+LangChain can also send prompts to LangSmith, but only if tracing is switched on (`LANGSMITH_TRACING`): never set it here.
 
 ---
 
@@ -198,9 +214,9 @@ checkout ─► Python 3.11 (pip cache) ─► ffmpeg ─► torch CPU ─► re
 - **Checked on 2026-12-14** (spec 004 T12): a pull request with a failing test showed "Merging is blocked"; a direct `git push` to `main` was rejected with `GH013: Repository rule violations` (required check `test`, changes must be made through a pull request).
 - **Renaming the job `test` breaks the rule**: pull requests would wait forever for a check that never comes. Rename it in the ruleset in the same change.
 
-## 10. Memory [512 MB: measured 2026-12-14 locally and 2026-12-15 on Render, Whisper tiny only · 2 GiB with Whisper and MiniLM: measured 2026-12-20, spec 005 T12]
+## 10. Memory [512 MB: measured 2026-12-14 locally and 2026-12-15 on Render, Whisper tiny only · 2 GiB with Whisper and MiniLM: measured 2026-12-20, spec 005 T12 · 2 GiB with Whisper and e5: measured 2026-12-26, spec 006 T3b]
 
-**Result: the API does not fit in 512 MiB of RAM, locally or on Render's free plan.** Locally, with no swap, transcribing a 7-second file (`vanilla.wav`) makes the kernel kill the API (out-of-memory kill), with or without uvicorn's `--reload` (spec 004 R8, AC-8.1). Background on the terms (cgroups, anonymous memory, page cache, swap, exit code 137): `docs/theory/containers-and-memory.md`.
+**Result: the API does not fit in 512 MiB of RAM, locally or on Render's free plan.** Locally, with no swap, transcribing a 7-second file (`vanilla.wav`) makes the kernel kill the API (out-of-memory kill), with or without uvicorn's `--reload` (spec 004 R8, AC-8.1). Background on the terms (cgroups, anonymous memory, page cache, swap, exit code 137): [Docker: resource constraints](https://docs.docker.com/engine/containers/resource_constraints/) and [Linux kernel: cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html).
 
 | Run | Settings | Anonymous memory, idle with the model | Anonymous memory, peak during `/upload` | Result |
 |---|---|---|---|---|
@@ -241,6 +257,21 @@ The same request (`PUT /upload` with `vanilla.wav`, Whisper `tiny`) on a Free we
 **Method:** `docker compose up` with a temporary override file (not committed) that runs `uvicorn app.main:app` without `--reload`; a shell loop in the container wrote `memory.current`, `memory.peak`, `anon` and `file` from `memory.stat`, `memory.swap.current` and `oom_kill` every 0.2 s; `docker inspect` showed `OOMKilled=false`. Two test users (`memcheck_t12`, `memcheck_t12b`) with their batches are left in the dev database; their tokens were signed with the app's `create_access_token`, so no password was used. The 30 MB file was `vanilla.wav` converted to 16 kHz mono 16-bit and repeated: the longest audio that fits in 30 MB, so the most work for Whisper and ingestion.
 
 **Limits:** Docker Desktop on WSL 2, not Cloud Run; speech repeated from one recording (Whisper's work is realistic, the chunk texts repeat); one request at a time.
+
+### On the 2 GiB target with Whisper and multilingual-e5-small (spec 006 T3b, ADR 0009, 2026-12-26)
+
+**Result: it still fits, with about 200 MiB to spare** (about 670 MiB with MiniLM). 2 GiB, no swap, production command, no out-of-memory kill.
+
+| Moment | Anonymous memory (`anon`) | With the temp file (`anon` + `shmem`) | Notes |
+|---|---|---|---|
+| Idle, both models loaded | 1033 MiB | 1033 MiB | 577 MiB with MiniLM; e5's weights are 449 MiB |
+| `/upload` of `vanilla.wav` | peak 1159 MiB | 1159 MiB | 200 in 18.5 s |
+| `/upload` of a 30 MB WAV, runs 1 to 3 | peaks 1724, **1823**, 1746 MiB | 1753, **1852**, 1775 MiB | 200 in 225, 178 and 195 s; 18 or 19 chunks, `done` |
+| Between requests, after the first big upload | about 1365 MiB, stable | | no leak seen |
+
+- **For Cloud Run (spec 010):** the temp WAV was in memory here (`tmpfs`), as it will be there, but Starlette's spooled copy of the upload (about 30 MB) was not: expect about 1880 MiB. If that is too tight, raise the memory setting or lower the 30 MB limit; 2 GiB is the project's choice (ADR 0007), not Cloud Run's maximum.
+- **Times are not comparable** with the table above: this audio is different (three of the evaluation recordings joined) and other work ran on the computer during part of the test. Spec 010 must check the request timeout with 1 vCPU.
+- **Method:** as above, in a throwaway container and database, removed afterwards. **Limits:** the same, and only three big uploads.
 
 **Method:**
 - `docker compose up --build` on Docker Desktop 29.10.1 (WSL 2, cgroup v2), dev database migrated with `alembic upgrade head`. Runs 2 and 3 used a temporary override file (not committed) with `memswap_limit: 512m`, which sets RAM + swap = 512 MiB, so no swap; run 3 also replaced the command.

@@ -6,6 +6,9 @@ before the endpoint reads a byte (plan section 3.1).
 
 T11: the daily audio quota, computed from the stored rows (plan section 3.2). The
 functions take `now`, so the tests pick the day with a fixed clock (plan section 4).
+
+Spec 006 T9: the daily limit of questions, counted from the ask_log rows (AC-6.6). The limit
+through /ask is tested in test_ask.py.
 """
 import io
 import uuid
@@ -15,9 +18,11 @@ import pytest
 from fastapi import HTTPException, UploadFile
 
 import app.main as main
-from app.limits import (DAILY_AUDIO_LIMIT_MS, MAX_BROADCAST_BYTES, MAX_UPLOAD_BYTES,
-                        MINUTE_MS, audio_used_today, check_quota, check_size)
-from app.models import BatchTranscription, RealTimeSession, RealTimeTranscription, time_now
+from app.limits import (DAILY_AUDIO_LIMIT_MS, DAILY_QUESTION_LIMIT, MAX_BROADCAST_BYTES,
+                        MAX_UPLOAD_BYTES, MINUTE_MS, audio_used_today, check_question_quota,
+                        check_quota, check_size, questions_asked_today)
+from app.models import (AskLog, BatchTranscription, RealTimeSession, RealTimeTranscription,
+                        time_now)
 from tests.helpers import create_rt_session, silent_wav
 
 
@@ -238,3 +243,42 @@ def test_quota_in_openapi(api_client, path):
 
     assert "60 minutes" in description
     assert "429" in description
+
+
+# --- Spec 006 T9: daily limit of questions (AC-6.6) ---
+
+def add_questions(db, username, asked_at, count=1):
+    """Supports spec 006 AC-6.6: `count` questions of `username`, as /ask records them."""
+    db.add_all([AskLog(username=username, asked_at=asked_at) for _ in range(count)])
+    db.commit()
+
+
+class TestQuestionQuota:
+
+    def test_only_todays_own_questions_count(self, db_session, user, other_user):
+        """Spec 006 AC-6.6: the count is per user and UTC calendar day: midnight itself is
+        today, a microsecond before is yesterday, and another user's don't count."""
+        add_questions(db_session, user.username, START_OF_DAY - timedelta(microseconds=1), 5)
+        add_questions(db_session, user.username, START_OF_DAY)
+        add_questions(db_session, user.username, NOW)
+        add_questions(db_session, other_user.username, NOW, 7)
+
+        assert questions_asked_today(db_session, user.username, NOW) == 2
+
+    def test_the_100th_question_passes_and_the_101st_is_429(self, db_session, user):
+        """Spec 006 AC-6.6: with 99 questions asked one more is allowed; with 100 it is 429,
+        with the limit in the message."""
+        add_questions(db_session, user.username, NOW, DAILY_QUESTION_LIMIT - 1)
+        check_question_quota(db_session, user.username, NOW)
+
+        add_questions(db_session, user.username, NOW)
+        with pytest.raises(HTTPException) as error:
+            check_question_quota(db_session, user.username, NOW)
+
+        assert error.value.status_code == 429
+        assert "100 questions" in error.value.detail
+
+    def test_no_text_is_stored(self):
+        """Spec 006 AC-6.6, AC-6.5: the table holds who asked and when, and has no column
+        where a question or an answer could end up."""
+        assert set(AskLog.__table__.columns.keys()) == {"id", "username", "asked_at"}

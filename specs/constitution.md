@@ -1,5 +1,5 @@
 # Constitution — whisper_rag_llm
-Version: 4.4.0 · Date: 2026-12-20
+Version: 4.6.0 · Date: 2026-12-26
 
 ## 1. Fixed stack
 Changing any of these elements requires opening a decision record (ADR) in `docs/decisions/`.
@@ -10,9 +10,9 @@ Changing any of these elements requires opening a decision record (ADR) in `docs
 | API | FastAPI + Uvicorn | FastAPI 0.162.0 · Uvicorn 0.54.0 |
 | Persistence | PostgreSQL + pgvector (image `pgvector/pgvector:0.8.7-pg18-bookworm`) | pgvector 0.8.7 · PostgreSQL 18 |
 | ORM and migrations | SQLAlchemy + Alembic + psycopg + pgvector (Python package) | SQLAlchemy 2.1.6 · Alembic 1.20.1 · psycopg 3.3.6 · pgvector 0.5.1 |
-| Transcription | openai-whisper (`tiny` model) + torch (CPU) | openai-whisper 20250625 · torch 2.15.0 (CPU build) |
-| Embeddings | sentence-transformers with `all-MiniLM-L6-v2` (dimension 384 → `Vector(384)` column) | sentence-transformers 6.3.0 · transformers 5.27.1 (a dependency of sentence-transformers, pinned because it only recommends v5.0+) |
-| LLM (`/ask` and the agent, specs 006 and 007) | Anthropic Claude Haiku 5.5 (`claude-haiku-5-5`) through an external API, called with `langchain-anthropic` (ADR 0008) | model `claude-haiku-5-5` · `langchain-anthropic`: pinned when spec 006 adds it |
+| Transcription | openai-whisper (`tiny` model, language detected per request, ADR 0009) + torch (CPU) | openai-whisper 20250625 · torch 2.15.0 (CPU build) |
+| Embeddings | sentence-transformers with `multilingual-e5-small` (ADR 0009; dimension 384 → `Vector(384)` column) | sentence-transformers 6.3.0 · transformers 5.27.1 (a dependency of sentence-transformers, pinned because it only recommends v5.0+) |
+| LLM (`/ask` and the agent, specs 006 and 007) | Anthropic Claude Haiku 5.5 (`claude-haiku-5-5`) through an external API, called with `langchain-anthropic` (ADR 0008) | model `claude-haiku-5-5` · langchain-anthropic 1.9.2 · langchain-core 1.9.6 · anthropic 2.24.0 (pinned in v4.5.0, spec 006 T5) |
 | Authentication | python-jose + bcrypt | python-jose 3.5.0 · bcrypt 5.0.0 |
 | Packaging | Docker + Docker Compose | — |
 | LLM judge for RAGAS (spec 008, not in the image) | Google Gemini on the free tier, a different model family from the generator (ADR 0008; Gemini 3.6 Flash first, confirmed in spec 008) | pinned when spec 008 adds it |
@@ -25,7 +25,7 @@ Exact versions are pinned in `requirements.txt` (and torch also in the `Dockerfi
 ## 2. Constraints
 - Deployment (ADR 0007): the API on Google Cloud Run, region `europe-west3` (Frankfurt), **2 GiB of RAM and 1 vCPU per instance**, at most 1 instance, scale to zero, built from the repository's `Dockerfile` with the Whisper model inside the image. Secrets in Google Secret Manager. The database on Render's free Postgres (Frankfurt), which expires every 30 days: it is then recreated, and the deployed data is lost. Internet access is available.
 - Embeddings are generated with the model loaded in the memory of the Cloud Run service.
-- Memory: the container's writable file system is in memory, so files the API writes (uploaded audio) count against the 2 GiB. History: the API with Whisper tiny did not fit in Render's free 512 MB (OOM-killed while transcribing a 7-second file, locally on 2026-12-14 and on Render on 2026-12-15), which is why the target changed. Memory is measured again in spec 005, when MiniLM is added. Method and numbers: `docs/architecture.md` section 10.
+- Memory: the container's writable file system is in memory, so files the API writes (uploaded audio) count against the 2 GiB. History: the API with Whisper tiny did not fit in Render's free 512 MB (OOM-killed while transcribing a 7-second file, locally on 2026-12-14 and on Render on 2026-12-15), which is why the target changed. With Whisper and the embedding model, the measured peak is 1852 of 2048 MiB (one 30 MB upload, 2026-12-26, ADR 0009). Method and numbers: `docs/architecture.md` section 10.
 
 ## 3. Quality gates (Definition of Done)
 - A task is done when its tests and the whole suite are green.

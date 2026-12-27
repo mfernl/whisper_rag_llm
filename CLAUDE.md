@@ -1,7 +1,7 @@
 # CLAUDE.md — whisper_rag_llm
 
 > Loaded at the start of every session: **how we work** and **where to pick up**. Keep it short; history lives in `specs/*/tasks.md` and git.
-> Last updated: 2026-12-20.
+> Last updated: 2026-12-27.
 
 ## 1. How Claude works in this project
 
@@ -29,7 +29,7 @@
 - Windows, **cmd.exe**, venv `.venv`, **Python 3.11.9** (torch CPU build). Dockerfile uses `python:3.11-slim-bookworm` (patch differs on purpose).
 - Commands: `chuleta_comandos_rag_llm.md` (Spanish, git-ignored; update it with every new command). Tests: `python -m pytest -v tests\test_db.py` **from the repo root** (`conftest.py` lives there). `pytest.ini` adds `-rs -m "not benchmark" --strict-markers`.
 - Tests that transcribe need **ffmpeg** on the PATH (pydub). `WHISPER_CACHE_DIR` is optional locally (default `/user_home/.cache/whisper`, on Windows `C:\user_home\.cache\whisper`). Shared plain test helpers: `tests/helpers.py`; fixtures: `conftest.py`.
-- Not in git, copy by hand to a new computer: `.env` (secrets), the cheat sheet, `docs/theory/good-practices.md` (interview notes), Claude's memory folder (`%USERPROFILE%\.claude\projects\<project path>\memory`). Rebuild `.venv` as CI does: `py -3.11 -m venv .venv`, then torch CPU (`--index-url https://download.pytorch.org/whl/cpu`), then `requirements-dev.txt` (an older venv: `pip uninstall -y httpx httpcore` first, ADR 0006) (the default `python` may not be 3.11). `.env` is not needed for the tests.
+- Not in git, copy by hand to a new computer: `.env` (secrets), the cheat sheet, `docs/theory/` (interview and theory notes; out of git since 2026-12-23), `docs/ask.md` (guide to `/ask`), Claude's memory folder (`%USERPROFILE%\.claude\projects\<project path>\memory`). Rebuild `.venv` as CI does: `py -3.11 -m venv .venv`, then torch CPU (`--index-url https://download.pytorch.org/whl/cpu`), then `requirements-dev.txt` (don't uninstall `httpx`: `langchain-core` needs it since spec 006) (the default `python` may not be 3.11). `.env` is not needed for the tests; its variables are listed in `.env.example`.
 - Outside compose use `POSTGRES_HOST=127.0.0.1`, not `localhost` (`::1` hangs).
 - **Never run `docker compose down -v` on the real project** (deletes the dev volume). Use a throwaway project (`-p name`) for such checks.
 - Tests need Docker running (testcontainers fixture fails, doesn't skip).
@@ -41,7 +41,7 @@
 ## 3. Workflow (SDD, spec-anchored)
 
 Per spec: issue + branch `NNN-name` → `spec.md` (EARS criteria) → `plan.md` (new work only) → `tasks.md` → implement (test first, one commit per task) → update the spec → PR (+ green CI from spec 004 on) → merge with a merge commit.
-Shared rules: `specs/constitution.md` (v4.4.0: LLM rows from ADR 0008; v4.3.0: no permanent tests for removed code). Decisions: `docs/decisions/` (next: 0009). Architecture: `docs/architecture.md`.
+Shared rules: `specs/constitution.md` (v4.6.0: e5 embeddings and language detection from ADR 0009; v4.5.0: LangChain and Anthropic pins; v4.4.0: LLM rows from ADR 0008; v4.3.0: no permanent tests for removed code). Decisions: `docs/decisions/` (next: 0010). Architecture: `docs/architecture.md`. Marco's private guide to `/ask` (git-ignored; update it when `/ask` changes, and its [decided] labels in T8, T9 and T12): `docs/ask.md`.
 
 ## 4. Current state
 
@@ -55,18 +55,22 @@ Shared rules: `specs/constitution.md` (v4.4.0: LLM rows from ADR 0008; v4.3.0: n
   - Full suite: **212 passed, 0 skipped, 5 deselected** (2026-12-20).
   - Test users `memcheck_t12` and `memcheck_t12b` (no known password) and their batches are in the dev database.
   - `tests/test.py` is Marco's local scratch file, excluded via `.git/info/exclude`.
-- **Branches rebased on `main` after the merge (2026-12-20, not pushed):**
-  - `claude/fervent-austin-454540` (worktree `.claude/worktrees/fervent-austin-454540`): **ADR 0008 Accepted** (Claude Haiku 5.5 for `/ask` and the agent; Gemini free tier as the RAGAS judge; MiniLM for RAGAS embeddings; no EU residency; 5 USD prepaid Anthropic credits), constitution v4.4.0 in its own commit, and this CLAUDE.md update. **Next: Marco pushes it and opens the PR** (it also carries this file's state after the spec 005 merge).
-  - `claude/006-ask-9f1088` (`ba97916`, worktree `.claude/worktrees/006-ask-9f1088`): draft `specs/006-ask/spec.md`, **Q1-Q13 open for Marco (planned for 2026-12-21)**. Before approval: refresh its section 3 (written as of `6ad5caa`, before the T10/T11 limits), line 5 (says "rebased once spec 005 merges"), and its references to ADR 0008 (now Accepted). Finding: Whisper runs with `language="es"` (`app/main.py`) but MiniLM is an English model; measure with the retrieval evaluation first (spec 006 Q6).
+- **ADR 0008** merged in PR #11 (`39cd6a0`, 2026-12-21): Claude Haiku 5.5 for `/ask` and the agent, Gemini free tier as the RAGAS judge, constitution v4.4.0.
+- **Phase 6** (`/ask` with citations, `specs/006-ask`, issue #12): **spec closed 2026-12-27** (T1 to T12, T3b), PR #13 open: push, green CI and merge are left. Per-task details are in `specs/006-ask/tasks.md`, results in `spec.md` section 5, the pipeline in `docs/architecture.md` section 4.
+  - Code: `app/ask.py` (order of the steps), `retrieval.py`, `answers.py` (prompt, validation), `llm.py` (Claude adapter), `limits.py` (100 questions per user and UTC day); `GET /transcriptions`. No answer = `answered: false` and empty lists; the API returns no "I don't know" text, so the demo client must write it.
+  - Setup (ADR 0009): Whisper with language detection + `multilingual-e5-small` + 45 s chunks, k = 5, threshold 0.79. Hit rate at 5 0.95, MRR 0.81 (gate 0.8). **G13:** any overlap in time counts as a hit; counting only chunks that cover the whole answer, the MRR is 0.72.
+  - End to end (24 questions, `python -m evaluation.ask_eval`): 15 right, 2 partly, 2 wrong, 1 missed, 4 of 4 unanswerable without an answer. The errors come from Whisper `tiny` and from retrieval. `max_tokens` 2048 is enough (max 584); about 0.03 USD per 100 questions. Live injection test: 5 of 5.
+  - Evaluation data for spec 008: `evaluation/questions.json` (answer key), 4 recordings (CC BY-SA 4.0), `evaluation/results/`. The user `evaluation` (no known password) and its 4 batches are in the dev database.
+  - Full suite: **352 passed, 0 skipped, 10 deselected** (5 benchmarks, 5 live LLM runs).
 - Roadmap (`specs/000-vision.md` section 7): 3 security fixes · 4 CI · 5 storage + ingestion · 6 `/ask` with citations · 7 LangGraph agent · 8 RAGAS · ~~9 worker~~ (cut 2026-12-20) · 10 README + CD to Cloud Run.
-- Constitution section 1 has no TODO left (LLM rows added in v4.4.0). Small PATCH pending: section 2's memory line still says "measured again in spec 005"; it was measured (fits in 2 GiB, `docs/architecture.md` section 10).
-- **Memory (T13, 2026-12-14; Render spike, 2026-12-15): the API does NOT fit in 512 MiB without swap, nor on Render's free plan** (OOM kill while transcribing `vanilla.wav`; `docs/architecture.md` section 10). Decided by ADR 0007: Cloud Run with 2 GiB. **Spec 005 T12 (2026-12-20): with MiniLM it fits in 2 GiB** (peak 1379 MiB on a 30 MB upload); for spec 010, add about 60 MB of in-memory files on Cloud Run, set a low request concurrency, check the request timeout with 1 vCPU. Measure with swap off (`memswap_limit`), never trust `memory.peak` or `anon` alone. Theory notes: `docs/theory/`.
+- Constitution section 1 has no TODO left (LLM rows added in v4.4.0).
+- **Memory (T13, 2026-12-14; Render spike, 2026-12-15): the API does NOT fit in 512 MiB without swap, nor on Render's free plan** (OOM kill while transcribing `vanilla.wav`; `docs/architecture.md` section 10). Decided by ADR 0007: Cloud Run with 2 GiB. **Spec 005 T12 (2026-12-20): with MiniLM it fits in 2 GiB** (peak 1379 MiB on a 30 MB upload). **Spec 006 T3b (2026-12-26): with e5 it fits with about 200 MiB to spare** (1033 MiB idle, peak 1852 MiB); 2 GiB is our setting, not Cloud Run's maximum. For spec 010, add about 60 MB of in-memory files on Cloud Run, set a low request concurrency, check the request timeout with 1 vCPU. Measure with swap off (`memswap_limit`), never trust `memory.peak` or `anon` alone. Theory notes (git-ignored): `docs/theory/`.
 
 ## 5. Next steps
 
 **Plan to finish by 2027-01-15 (decided 2026-12-20; vision section 7 has the order of cuts):**
-- [ ] Week 1 (to 12-27): ~~spec 005, PR #10 merged, branches rebased, ADR 0008 accepted~~ (done 2026-12-20); push the ADR branch and merge its PR (Marco). Marco: answer spec 006 Q1-Q13, check the Google Cloud prepayment, write 15-20 question/answer pairs on 3-4 transcripts (expected fragment and timestamp).
-- [ ] Week 2 (to 01-03): spec 006 `/ask` with citations: retrieval eval first (right chunk in top k), then retrieval + prompt, prompt-injection test. In parallel: Dockerfile with Whisper baked in, Cloud Run config.
+- [ ] Week 1 (to 12-27): ~~spec 005, PR #10 merged, branches rebased, ADR 0008 accepted~~ (done 2026-12-20); push the ADR branch and merge its PR (Marco). ~~Marco: answer spec 006 Q1-Q13~~ (spec approved 2026-12-21); check the Google Cloud prepayment; record 3-4 real recordings and write 15-20 answerable + 3-5 unanswerable questions (expected recording, time range, answer).
+- [ ] Week 2 (to 01-03): ~~spec 006 `/ask` with citations~~ (closed 2026-12-27, PR #13 to merge). In parallel: Dockerfile with Whisper baked in, Cloud Run config.
 - [ ] Week 3 (to 01-10): spec 007 agent (two tools, at most 3 days), spec 008 RAGAS (2 days). In parallel: README draft.
 - [ ] Week 4 (buffer, to 01-15): spec 010 deploy (Marco: Google Cloud account, billing, budget), README with RAGAS numbers and the demo link, first public post.
 - Never cut: the evaluation set, citations, the injection test, the live demo.
@@ -86,6 +90,7 @@ Shared rules: `specs/constitution.md` (v4.4.0: LLM rows from ADR 0008; v4.3.0: n
 **005-ingestion**: everything is decided in `specs/005-ingestion/spec.md` and `plan.md` (approved 2026-12-16).
 
 **010-readme-cd** (not implemented; target is now Cloud Run, ADR 0007; the notes below were written for Render):
+- README chart of the retrieval evaluation (asked 2026-12-26): a matplotlib bar chart, hit rate at 5 and MRR per setup with a line at the 0.8 gate, next to the Markdown table. A small script that reads `evaluation/results/<date>.json` (no models) and writes a PNG; matplotlib in `requirements-dev.txt` only, with its row in constitution section 1 if needed.
 - Cloud Run setup (ADR 0007): check prices and the prepayment first; bake Whisper into the `Dockerfile`; Google Cloud project + billing + 1 EUR budget or spend cap; Secret Manager; deploy with `--port 8000`, `europe-west3`, 2 GiB, 1 vCPU, max 1 instance; verify the request timeout, how an OOM shows, spend caps. A new free Render database.
 - `alembic upgrade head && uvicorn ...`: IF the migration fails THEN the API SHALL NOT start. Locally in the compose `command`; on Cloud Run in the container command (the default startup probe allows 240 s). On Render it was the Docker Command (pre-deploy command is paid only: https://render-www.onrender.com/changelog/predeploy-command).
 - The free Render database expires every 30 days: write the procedure to recreate it (new database, migrations, admin, update the Cloud Run settings). Never migrate in `docker build` (password in image layers, constitution section 5).

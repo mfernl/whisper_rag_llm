@@ -162,7 +162,7 @@ async def sweep_forever(sweep: Callable[[], object],
     interval_secs, until the task is cancelled (lifespan does it at shutdown).
 
     The first pass runs at once, which closes the sessions that expired while the API was
-    down. `sweep` blocks (database, and MiniLM from T8), so it runs in a worker thread
+    down. `sweep` blocks (database, and the embeddings from T8), so it runs in a worker thread
     (asyncio.to_thread) and the event loop keeps serving requests. A failing pass is
     logged and the loop goes on: one bad pass (e.g. the database restarting) must not
     stop expiry for good. `except Exception` does not catch asyncio.CancelledError (a
