@@ -1,6 +1,6 @@
 # Retrieval evaluation (spec 006 R1)
 
-By-hand evaluation of the search behind `/ask`: `questions.json` is the answer key, `export_segments.py` transcribes the recordings into `segments/`, and `metrics.py` has the hit rate and MRR. See `specs/006-ask/plan.md` section 2.
+By-hand evaluation of the search behind `/ask`: `questions.json` is the answer key, `export_segments.py` transcribes the recordings into `segments/`, and `metrics.py` has the hit rate and MRR. `ask_eval.py` asks the same questions through the real API and LLM (AC-4.7); it needs the API running and costs a little. See `specs/006-ask/plan.md` section 2.
 
 ## Credits and licence
 

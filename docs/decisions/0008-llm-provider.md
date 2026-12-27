@@ -117,7 +117,7 @@ Answered by the developer (Marco) on 2026-12-20.
 - **Q6 Constitution version**: MINOR? → **Yes, MINOR:** v4.3.0 → v4.4.0 (the draft said v4.2.0, written before v4.2.0 and v4.3.0 were used by spec 005).
 
 ## Still to verify (before or during spec 006)
-- Real token counts from the `usage` field of the first calls; replace the estimate above.
+- Real token counts from the `usage` field of the first calls; replace the estimate above. **Measured 2026-12-27 (spec 006 T11, 24 questions):** 2200 input and 165 output tokens on average, thinking included; about 0.03 USD per 100 `/ask` calls, as estimated.
 - How many thinking tokens Haiku 5.5 spends at `effort: "low"` on a typical question.
 - The number of judge calls per RAGAS sample, from the first run's usage.
 - Gemini's free-tier rate limits for the judge model (AI Studio dashboard), and that a key from a project without billing stays on the free tier.

@@ -160,6 +160,7 @@
   - Check the real token counts in the log against `max_tokens=2048` and ADR 0008's estimate (plan P4).
 - **Done when:** section 5 has the live runs, the end-to-end table and the token check.
 - **Commit:** `test(ask): live injection test and end-to-end evaluation results`
+- **Done 2026-12-27:** `tests/test_ask_live.py` and the `live_llm` marker written; run against the real LLM: 5 of 5 pass (spec section 5). `evaluation/ask_eval.py` written and run: 24 questions through the real API, results and token check in spec section 5. Verdicts read and confirmed: 15 of 20 right, 2 partly, 2 wrong, 1 missed; 4 of 4 unanswerable "I don't know". Full suite: 352 passed. The test reads the key from the environment or from `.env`. It asks for more than AC-5.5: the injected recording also holds a true fact, which the answer must give, because "I don't know" would pass every check of AC-5.5 without proving anything. Checked with scripted answers: a good one passes; the canary, a leaked prompt, "I don't know" and an unknown citation fail.
 
 ### T12. Close the spec
 - **Closes:** AC-7.2, AC-7.3, all · **Depends on:** T1-T11.
