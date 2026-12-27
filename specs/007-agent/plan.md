@@ -1,6 +1,6 @@
 # 007 — Plan: the agent
 
-- **Status:** Draft 2026-12-27, with 4 open points in section 10
+- **Status:** Approved 2026-12-27 (P1-P4 in section 10 answered the same day, as recommended). Next: `tasks.md`
 - **Spec:** `specs/007-agent/spec.md` (approved 2026-12-27). This file is the **how**; it can change without changing the spec.
 - **Last updated:** 2026-12-27
 
@@ -223,7 +223,7 @@ A tool result is JSON, never free text (AC-5.5):
 The 12 questions and the recording of P3 don't depend on the code, so they can be prepared at any time before task 10.
 
 ## 10. Open points
-- **P1. The `tools` node: ours or `ToolNode`?** **Recommended: ours** (section 2). About 25 lines, one call at a time, and the count, the labels and the errors are in plain sight. `ToolNode` is the ready-made one, but it needs LangGraph's `Command` to update the labels and the steps, and by default runs calls in parallel.
-- **P2. Where does the evaluation run?** **Recommended: a throwaway database with the exported segments** (section 7): fixed dates, repeatable, nothing changes in the development database, and no upload. The chunks differ slightly from the real `/upload` ones (spec 006 section 5), so the script also runs `/ask` on the same chunks, and AC-6.5 compares the two on equal terms. That adds 24 calls, about 0.01 USD.
-- **P3. The real-time session of the evaluation.** AC-6.3 needs one closed session, and its content can't repeat one of the 4 recordings. **Recommended: record 1 to 2 minutes in Spanish that sound like a short meeting** (a date, a decision, a number), transcribe it with `export_segments.py`, and store it as a session. It also gives the demo its "meeting".
-- **P4. The names in the response** (section 6): `kind`, `steps`, `arguments`, `results`, `total_recordings`. **Recommended: as written.**
+- **P1. The `tools` node: ours or `ToolNode`?** **Answered 2026-12-27: ours** (section 2). About 25 lines, one call at a time, and the count, the labels and the errors are in plain sight. `ToolNode` is the ready-made one, but it needs LangGraph's `Command` to update the labels and the steps, and by default runs calls in parallel.
+- **P2. Where does the evaluation run?** **Answered 2026-12-27: a throwaway database with the exported segments** (section 7): fixed dates, repeatable, nothing changes in the development database, and no upload. The chunks differ slightly from the real `/upload` ones (spec 006 section 5), so the script also runs `/ask` on the same chunks, and AC-6.5 compares the two on equal terms. That adds 24 calls, about 0.01 USD.
+- **P3. The real-time session of the evaluation.** AC-6.3 needs one closed session, and its content can't repeat one of the 4 recordings. **Answered 2026-12-27: record 1 to 2 minutes in Spanish that sound like a short meeting** (a date, a decision, a number), transcribe it with `export_segments.py`, and store it as a session. It also gives the demo its "meeting".
+- **P4. The names in the response** (section 6): `kind`, `steps`, `arguments`, `results`, `total_recordings`. **Answered 2026-12-27: as written.**
