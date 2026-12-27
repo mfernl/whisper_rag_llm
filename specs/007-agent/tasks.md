@@ -1,6 +1,6 @@
 # 007 — Tasks
 
-- **Status:** Draft 2026-12-27, waiting for Marco's approval
+- **Status:** Approved 2026-12-27
 - **Spec:** `specs/007-agent/spec.md` · **Plan:** `specs/007-agent/plan.md`
 - **Issue:** #14 · **Branch:** `007-agent` (the pull request says `Closes #14`)
 - **Last updated:** 2026-12-27
