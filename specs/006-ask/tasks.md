@@ -172,3 +172,4 @@
   - `CLAUDE.md` section 4; the pull request description (Closes #12), ready for review.
 - **Done when:** the full suite passes locally and in CI; every criterion is Yes or names the by-hand run that checks it.
 - **Commit:** `docs(spec): close spec 006`
+- **Done 2026-12-27:** `docs/architecture.md` sections 1, 4 and 6; the out-of-scope rows of specs 005 and 002 that pointed to `006-ask`; every traceability row is Yes; G1 and G9 resolved. Full suite: 352 passed, 0 skipped, 10 deselected (5 benchmarks, 5 live runs). CI runs when the branch is pushed.

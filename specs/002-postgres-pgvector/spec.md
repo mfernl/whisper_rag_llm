@@ -29,7 +29,7 @@ The schema is managed with Alembic migrations instead of `Base.metadata.create_a
 |---|---|
 | Schema changes decided in ADR 0002 (`RealTimeTranscription`, session create and close dates) | `005-ingestion` |
 | Running the tests on GitHub Actions | `004-ci` |
-| A vector index (HNSW or IVFFlat) for faster search | `006-ask`, when there is real data to measure |
+| A vector index (HNSW or IVFFlat) for faster search | `006-ask`, when there is real data to measure. **Resolved 2026-12-27:** no index, the exact scan is enough for a demo (spec 006 G3) |
 | A managed PostgreSQL on Render, and running `alembic upgrade head` automatically before the API starts (Q2) | `010-readme-cd` |
 | Code that breaks constitution section 5 (G10) | `003-security-fixes` (see Q4) |
 

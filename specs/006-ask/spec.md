@@ -1,9 +1,9 @@
 # 006 — `/ask`: answers with cited fragments and timestamps
 
-- **Status:** Approved 2026-12-21 (Marco answered Q1-Q14 the same day, section 7; Q15 is decided at the gate only if it applies)
+- **Status:** Done 2026-12-27 (T1 to T12, T3b; every row of section 5 passes). Approved 2026-12-21 (Marco answered Q1-Q14 the same day, section 7; Q15 didn't apply: the translate setup didn't win)
 - **Phase:** 6
 - **Issue / branch:** #12 · `006-ask` (the PR closes the issue). Rebased on `main` after PR #11.
-- **Last updated:** 2026-12-23
+- **Last updated:** 2026-12-27
 - **Depends on:** spec 005 merged (PR #10, chunks in `trcpt_embedding`); ADR 0008 accepted (PR #11, LLM provider)
 - **Related:** `specs/005-ingestion/spec.md` (chunks, their times, out-of-scope items left to this spec), `docs/decisions/0008-llm-provider.md`, `docs/decisions/0007-deploy-the-api-on-cloud-run.md` (2 GiB, budget), `specs/constitution.md` (section 1 LLM and embedding rows, section 3 quality gates, section 5 ownership, retrieval isolation and third parties), `specs/000-vision.md` (sections 2, 4, 7), `docs/architecture.md` sections 4 and 6, `specs/004-ci/spec.md` (word error rate, T6)
 
@@ -217,8 +217,8 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 | AC-6.5 | Test: the log line has chunk ids and token counts, no question or chunk text | Yes (T8) |
 | AC-6.6 | Tests: the 101st question of the UTC day gives 429 for a user and for an admin; the previous day doesn't count; a question that ends in 502 counts, a 422 doesn't | Yes (T9) |
 | AC-7.1 | Review of `requirements.txt` and constitution section 1 | Yes (T5) |
-| AC-7.2 | Review of `docs/architecture.md` sections 4 and 6 | No |
-| AC-7.3 | Review of `specs/005-ingestion/spec.md` | No |
+| AC-7.2 | Review of `docs/architecture.md` sections 4 and 6 | Yes (T12) |
+| AC-7.3 | Review of `specs/005-ingestion/spec.md` | Yes (T12) |
 | AC-8.1 | `tests/test_transcriptions.py`: a user lists only their own sources; an admin lists all, with owners | Yes (T10) |
 
 ### Results of the by-hand runs
@@ -323,7 +323,7 @@ Limits: with 20 questions the 95% bootstrap interval of the MRR is wide (0.52-0.
 **Gate decision (AC-1.7), 2026-12-26: setup 6 = setup 5 with 45 s chunks** (`auto`, `multilingual-e5-small`): hit rate at 5 0.95, MRR 0.81, only q05 missed; Spanish 0.93 / 0.78, English 1.00 / 0.90. Why: it passes the gate without lowering it, the results are stable from 45 to 75 s, and 45 s keeps the citations the most precise of those sizes. `RELEVANCE_THRESHOLD` = 0.79. Recorded in ADR 0009; word error rate unchanged (0.419); memory in `docs/architecture.md` section 10.
 
 ## 6. Known gaps
-- **G1. An English embedding model on Spanish transcripts.** `all-MiniLM-L6-v2` is tagged English; Whisper transcribes in Spanish (section 3.3). R1 measures it against two multilingual models and a translate-to-English path (AC-1.5). The multilingual MiniLM reads at most 128 word pieces, close to a 30 s chunk (about 100, spec 005 Q5), so a long chunk may be cut; e5-small reads up to 512 tokens.
+- **G1. An English embedding model on Spanish transcripts.** **Resolved by ADR 0009 (T3b):** `multilingual-e5-small` and language detection. Before: `all-MiniLM-L6-v2` is tagged English; Whisper transcribes in Spanish (section 3.3). R1 measures it against two multilingual models and a translate-to-English path (AC-1.5). The multilingual MiniLM reads at most 128 word pieces, close to a 30 s chunk (about 100, spec 005 Q5), so a long chunk may be cut; e5-small reads up to 512 tokens.
 - **G2. One threshold for every question.** The relevance threshold (AC-4.5) is one number calibrated on 15-20 questions; some relevant chunks will fall below it and some irrelevant ones above it. The LLM's own "not in the sources" (AC-4.4) is the second line.
 - **G3. No vector index.** Fine for a demo (60 minutes of audio per user per day is about 120 chunks per hour of use). If an HNSW index is added later, a filtered search can return fewer than k rows; pgvector's README covers this under "Troubleshooting" and suggests iterative index scans (`hnsw.iterative_scan`).
 - **G4. A small evaluation set.** With 15-20 questions, one question moves the hit rate by 5-7 points: the numbers show large problems, not small differences (Claude's judgment).
@@ -331,7 +331,7 @@ Limits: with 20 questions the 95% bootstrap interval of the MRR is wide (0.52-0.
 - **G6. Sources that aren't `done` are invisible.** A batch whose ingestion failed or is pending, and every open session, have no chunks, so `/ask` can't see them and may answer "I don't know" (spec 005 G5).
 - **G7. Chunk texts leave the EU.** ADR 0008 records that Anthropic's inference runs "global" and offers no EU option; Marco decided EU residency is not needed (ADR 0008 Q4). The endpoint description says so (AC-3.4).
 - **G8. LLM answers are not deterministic.** The test suite uses a fake LLM; real answers are checked by hand (AC-4.7) and with RAGAS (spec 008).
-- **G9. The translate setup needs English questions.** In setup 4 the chunks are English and the model is English, so the evaluation asks its questions in English (each question is written in both languages). IF setup 4 wins, THEN users would have to ask in English, or the question would need translating first (Q15).
+- **G9. The translate setup needs English questions.** **Doesn't apply:** setup 4 didn't win. In setup 4 the chunks are English and the model is English, so the evaluation asks its questions in English (each question is written in both languages). IF setup 4 wins, THEN users would have to ask in English, or the question would need translating first (Q15).
 - **G10. The setup and the threshold are chosen on the questions that measure them.** There is no separate held-out set (too few questions), so the chosen setup's numbers are slightly optimistic (Claude's judgment). Spec 008 measures again with RAGAS.
 - **G11. The question limit has a race.** Two questions at the same moment can both pass the count, as with the audio quota (spec 005 G6).
 - **G12. Language detection can fail on short audio.** Each `/broadcast` request (about 3 s) is detected on its own: 201 of 204 pieces of the evaluation recordings were right (ADR 0009). A wrong one gives a wrong text for those seconds.

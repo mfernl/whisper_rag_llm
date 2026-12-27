@@ -13,11 +13,11 @@ Each part is labelled **[current]** (already in the code), **[decided]** (agreed
 
 | Component | Role | Status |
 |---|---|---|
-| API (FastAPI + Uvicorn) | Auth, upload/real-time endpoints, `/ask` | [current] / `/ask` [planned, Phase 6] |
+| API (FastAPI + Uvicorn) | Auth, upload/real-time endpoints, `/ask` | [current, `/ask` since spec 006] |
 | Whisper `tiny` (in-process, CPU) | Audio → text with timestamps | [current] |
 | `multilingual-e5-small` (in-process, CPU) | Text → 384-dim vector | [current, since ADR 0009; MiniLM before] |
 | PostgreSQL + pgvector | Users, transcriptions, real-time sessions, chunks and their vectors | [current, written by the endpoints since spec 005] |
-| External LLM (API) | Writes the answer from the retrieved text | [planned, Phase 6] |
+| External LLM: Claude Haiku 5.5 (Anthropic API, ADR 0008) | Writes the answer from the retrieved text | [current, since spec 006] |
 | LangGraph agent | Picks between vector search and metadata (SQL) queries | [planned, Phase 7] |
 | Worker | Moves transcription/ingestion off the request path | [not planned: phase 9 cut on 2026-12-20] |
 
@@ -67,19 +67,32 @@ stored segments (seconds) → timed segments in ms from the start of the source
 
 ---
 
-## 4. Question pipeline — `/ask` (Phase 6) [planned]
+## 4. Question pipeline — `/ask` [current, since spec 006]
 Runs on every question. This is RAG: a retriever selects relevant passages and only those go to the generator ([Lewis et al., 2020](https://arxiv.org/abs/2005.11401)).
 ```
-question
-  → "query: " + question → e5 (same model as ingestion) → vector(384)
-  → pgvector nearest-neighbour search (e.g. cosine distance `<=>`),
-    restricted to chunks the user owns
-  → top-k chunks (text + timestamps)
-  → prompt = question + chunk texts → external LLM
-  → answer + citations (chunk text, start_time/end_time)
+POST /ask {"question"} → token (401) → 1 to 500 characters (422) → LLM key set (503)
+  → 100 questions per user and UTC day (429); the question is counted now   (app/limits.py)
+  → "query: " + question → e5 (same model as ingestion) → vector(384)       (app/embeddings.py)
+  → the 5 nearest chunks, only the asker's (an admin: everyone's)           (app/retrieval.py)
+  → no chunk, or the best one under 0.79 → answered: false, LLM not called
+  → system message: our fixed rules                                         (app/answers.py)
+    user message: chunk texts (labels c1 to c5) + question, as JSON
+  → Claude Haiku 5.5, structured output (502 provider error, 504 after 30 s)  (app/llm.py)
+  → validation: drop unknown citations, uncited statements, prompt leaks    (app/answers.py)
+  → {answered, statements [text, citations], citations [source, start, end, text]}
 ```
-- Vector search: [pgvector README](https://github.com/pgvector/pgvector). Embedding model and semantic search: [sentence-transformers](https://www.sbert.net/).
+- **The order of the steps is in `app/ask.py`** (`ask_question()`); each step's own rules live in the file named next to it. `app/main.py` only handles HTTP.
+- **Search:** exact cosine search in pgvector, no vector index (spec 006 G3). The owner filter is in the `WHERE` of the same statement as the ranking, so another user's chunk can never take one of the 5 places.
+- **No answer is not an error:** status 200 with `answered: false` and empty lists. The API returns no sentence such as "I don't know": the client chooses the words. It happens in three ways: the threshold, the LLM's own `answered: false`, or no statement left after the validation. In practice the threshold stops almost nothing (none of the 24 evaluation questions), so the LLM decides.
+- **Citations can't be invented:** the LLM only sees labels and texts and returns labels. The source, the times and the text of a citation are copied from the database row. A citation covers the whole chunk (about 45 s), not the exact sentence.
+- **Prompt injection:** a transcript is untrusted, so it travels as JSON in the user message, never in the system message. No tools are bound: an injected instruction can only change the answer's text, and the validation removes statements that repeat the system prompt. Checked against the real LLM, 5 of 5 runs (spec 006 section 5).
+- **Ports and Adapters:** the pipeline depends on the `AnswerGenerator` protocol; `AnthropicGenerator` is the only code that knows LangChain and Anthropic. It is created once at startup (`app.state.answer_generator`); the tests put a fake there. Without a key the API starts and `/ask` answers 503.
+- **Database connection:** the transaction ends before the LLM call, so a slow answer doesn't hold a connection of the pool.
+- **Log:** one line per LLM call with chunk ids, token counts, latency and removals; never the question or a transcript.
+- **`GET /transcriptions`** lists the asker's batches and sessions (an admin: everyone's), with the ids that `/ask` cites.
+- **Measured** (spec 006 section 5, 20 answerable and 4 unanswerable questions): right chunk in the top 5 for 0.95 of them, MRR 0.81; end to end, 15 right, 2 partly right, 2 wrong and 1 not found, and 4 of 4 unanswerable ones without an answer. About 1.3 s of LLM time and 0.0003 USD per question.
 - Why retrieve instead of sending the whole transcript: lower cost and latency, timestamped citations, and it scales to questions over several transcripts.
+- Vector search: [pgvector README](https://github.com/pgvector/pgvector). Embedding model and semantic search: [sentence-transformers](https://www.sbert.net/).
 
 ---
 
@@ -96,10 +109,13 @@ A LangGraph agent wraps the question pipeline as tools:
 |---|---|---|
 | Audio | No | — |
 | Embeddings (vectors) | No | — (the model runs locally) |
-| Transcript text: retrieved chunks + the question | **Yes** | External LLM provider |
+| Transcript text: the retrieved chunks (5 at most) + the question | **Yes** | Anthropic (Claude Haiku 5.5, ADR 0008) |
+| Usernames, source ids, times and similarities of the chunks | No | — (`/ask` adds the source and the times to the answer afterwards) |
 | Credentials and secrets | No | — |
 
-This must be stated in the README and in the `/ask` endpoint description (constitution section 5).
+Nothing is sent if no chunk reaches the threshold or no key is set. Anthropic's inference runs "global", so the texts can leave the EU (spec 006 G7). The `/ask` endpoint description says what is sent and to whom; the README must say it too (constitution section 5, spec 010).
+
+LangChain can also send prompts to LangSmith, but only if tracing is switched on (`LANGSMITH_TRACING`): never set it here.
 
 ---
 

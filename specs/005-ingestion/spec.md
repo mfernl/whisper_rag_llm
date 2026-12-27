@@ -3,7 +3,7 @@
 - **Status:** Done 2026-12-20 (T1-T8, T10-T13; T9 moved to gap G5; every check in section 5 passes). Approved 2026-12-16
 - **Phase:** 5
 - **Issue / branch:** #9 · `005-ingestion` (the PR closes #9)
-- **Last updated:** 2026-12-26 (ADR 0009, spec 006 T3b: embeddings with `multilingual-e5-small` instead of `all-MiniLM-L6-v2`, chunks of 45 s instead of 30 s; AC-3.1 and Q5 updated, the text of sections 1 to 3 keeps the original values); 2026-12-20 (T13: spec closed, traceability filled in; earlier the same day: automatic retry moved to G5, daily quota gap G6)
+- **Last updated:** 2026-12-27 (spec 006 closed: its out-of-scope rows and G2 say how they were resolved); 2026-12-26 (ADR 0009, spec 006 T3b: embeddings with `multilingual-e5-small` instead of `all-MiniLM-L6-v2`, chunks of 45 s instead of 30 s; AC-3.1 and Q5 updated, the text of sections 1 to 3 keeps the original values); 2026-12-20 (T13: spec closed, traceability filled in; earlier the same day: automatic retry moved to G5, daily quota gap G6)
 - **Related:** `docs/decisions/0002-store-each-realtime-request.md`, `docs/decisions/0007-deploy-the-api-on-cloud-run.md` (memory target), `specs/001-data-model/spec.md` (updated by this spec), `specs/003-security-fixes/spec.md` (AC-3.5, session ownership), `specs/constitution.md` (section 1 embeddings TODO, section 2 memory, section 5 persistence, ownership and upload limits), `docs/architecture.md` sections 2 and 3
 
 > New work, not retroactive: section 3 describes the code **as it is now** (line numbers as of `2e638a7`),
@@ -36,9 +36,9 @@ The tables exist since Phase 1 (`specs/001-data-model`), but no endpoint writes 
 ### Out of scope
 | Item | Where it goes |
 |---|---|
-| `/ask`, vector search, retrieval isolation, the LLM | `006-ask` |
-| Citing the exact segment inside a chunk: the chunk's range (about 30 s) finds it, then the stored segments in that range give the phrase and its time (a few seconds) | `006-ask` (the data is stored by R1-R3) |
-| Endpoints to list or read stored transcriptions (Q9) | `006-ask` |
+| `/ask`, vector search, retrieval isolation, the LLM | `006-ask`. **Done 2026-12-27** (its R2 to R6) |
+| Citing the exact segment inside a chunk: the chunk's range (about 30 s) finds it, then the stored segments in that range give the phrase and its time (a few seconds) | `006-ask` (the data is stored by R1-R3). **Decided there not to do it** (its Q2): a citation covers the chunk's whole range, about 45 s since ADR 0009 |
+| Endpoints to list or read stored transcriptions (Q9) | `006-ask`. **Listing done** (`GET /transcriptions`, its R8); reading a source's full text is not planned (its Q13) |
 | Queries by session and time range, without vector search (e.g. "what was said between 10:00 and 10:15") | `007-agent` (metadata queries) |
 | Ingesting a session while it is open (incremental chunks) | Not planned: asking before close is a non-goal (`000-vision.md` section 5) |
 | Running transcription or ingestion in a separate worker process | Not planned: spec 009 was cut on 2026-12-20 (one Cloud Run instance with 2 GiB, ADR 0007; ingestion already runs in a thread) |
@@ -167,7 +167,7 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 
 ## 6. Known gaps
 - **G1.** Ingestion inside the request makes `/upload` and `/cerrarRTsession` slower (MiniLM on CPU). No worker is planned (spec 009 was cut on 2026-12-20).
-- **G2.** No vector index on `trcpt_embedding.embedding`. With few rows an exact scan is fine; an index (HNSW) can come in spec 006 if search is slow ([pgvector: indexing](https://github.com/pgvector/pgvector#indexing)).
+- **G2.** No vector index on `trcpt_embedding.embedding`. With few rows an exact scan is fine; an index (HNSW) can come later if search is slow (spec 006 kept the exact scan, its G3) ([pgvector: indexing](https://github.com/pgvector/pgvector#indexing)).
 - **G3.** The size limit (AC-4.1) is checked before the endpoint reads the file, but the bytes are already received and spooled to disk by Starlette (at most 1 MB in memory) before the check (rewritten in T10, plan section 3.1). Rejecting them while they stream in would need a middleware that counts the body; on Cloud Run, the platform limits the request size first.
 - **G4.** Chunk size and overlap (Q5) and the limits (Q2) are first guesses, to be tuned with RAGAS (spec 008) and real use.
 - **G5.** No automatic retry (decided 2026-12-20, to finish the project by mid-January 2027): a source whose ingestion failed, or that stayed `pending` because the process died, keeps its transcription but has no chunks until it is ingested again by hand. The design is ready in `plan.md` section 5.3 and `tasks.md` T9 (`ingestion_attempts` already exists, and ingestion is idempotent).
