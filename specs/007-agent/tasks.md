@@ -60,6 +60,7 @@
   - Review the SQL that SQLAlchemy emits: one `SELECT`, every filter before `ORDER BY ... LIMIT`.
 - **Done when:** the tests pass; the existing tests of `tests/test_retrieval.py` and `tests/test_ask.py` pass unchanged; the reviewed SQL is in the commit message body.
 - **Commit:** `feat(retrieval): date and recording filters; read-only sessions`
+- **Done 2026-12-27:** 15 new tests (10 in `tests/test_retrieval.py`, 5 in `tests/test_db.py`); full suite 381 passed, 10 deselected; the tests of spec 006 are unchanged (the helper `add_batch()` got an optional date). `RetrievedChunk.source_date` has a default and is left out of comparisons, so those tests still compare whole results. The read-only mode is set at the start of every transaction, not once (plan section 4.5). SQL reviewed. Six wrong versions (a filter after `LIMIT`, each limit of the day off by one instant, the type of the recording ignored, no owner filter when a recording is named, read-only only once) each fail at least one test. **For T4:** the fixture is `read_only_on_test_db`; don't use `db_session` or its objects inside the read-only block (reason in its docstring).
 
 ### T4. `Evidence` and the `search_transcript` tool
 - **Closes:** AC-2.1, AC-2.4, AC-2.5, AC-3.4 (part), AC-3.9 (part), AC-4.4 (part), AC-5.1 (part), AC-5.2 (part), AC-5.4 (part), AC-5.5 (part) · **Depends on:** T2, T3.

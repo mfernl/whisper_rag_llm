@@ -339,6 +339,18 @@ def ingestion_on_test_db(db_session, monkeypatch):
 
 
 @pytest.fixture
+def read_only_on_test_db(db_session, monkeypatch):
+    """Supports spec 007 AC-5.3: read_only_session() opens its session on db_session's
+    connection, so it sees the test's rows. Its transaction is then a savepoint, and
+    PostgreSQL ends the read-only mode with it (plan section 4.5).
+
+    Don't use db_session, or an object loaded with it, inside the block: its savepoint would
+    be inside the read-only one and end with it. In the app each has its own connection."""
+    monkeypatch.setattr(database, "SessionLocal", sessionmaker(
+        bind=db_session.get_bind(), join_transaction_mode="create_savepoint"))
+
+
+@pytest.fixture
 def app_embedder(fake_embedder, monkeypatch):
     """Supports spec 005 T5: puts the FakeEmbedder on app.state for clients that don't run
     lifespan (which is what normally sets app.state.embedder). raising=False because the
