@@ -44,6 +44,7 @@
   - `app/dates.py` (plan section 5): two pure functions. The day after `date_to` is calculated on the date, not by adding 24 hours.
 - **Done when:** the tests pass.
 - **Commit:** `feat(dates): calendar for the LLM and local days as UTC limits`
+- **Done 2026-12-27:** 14 tests in `tests/test_dates.py`, all without Docker; full suite 366 passed, 10 deselected. Also run in the Linux image, with its own time zone data. Added while writing it: a date with no limits (9999-12-31 has no day after it) raises `ValueError` instead of Python's `OverflowError`, so that T4 can answer the LLM with an error result. Three wrong versions (add 24 hours, use the UTC day, subtract 24 hours) each fail at least one test.
 
 ### T3. Filters in `search_chunks()`; `read_only_session()`
 - **Closes:** AC-2.2, AC-2.3, AC-5.3 (part: read-only), AC-3.5 (part), AC-3.7 (part) · **Depends on:** nothing (T2 for the local-day test).
@@ -70,7 +71,7 @@
     - at most 5 fragments, each with its label, text, recording label, local date and start time; the date is the one in the question's time zone;
     - nothing found, or the best one under `RELEVANCE_THRESHOLD`: an empty result;
     - user A never gets user B's fragments; an admin gets both, with no owner in the result;
-    - a reversed date range, invalid arguments or an unknown `recording` label: an error result and no query;
+    - a reversed date range, a date with no UTC limits (the `ValueError` of `day_range_utc()`), invalid arguments or an unknown `recording` label: an error result and no query;
     - no id and no username in the JSON; a fragment with quotes and an injected order decodes back to the same text and stays inside its string.
   - `app/agent_tools.py` (plan sections 4.1 to 4.3): `SearchArgs`, `Evidence`, and the function that runs the tool: validate, convert the dates, embed, search inside `read_only_session()`, add to `Evidence`, return the JSON. Embed **before** opening the session. Error results are short fixed sentences, never the text of an exception.
   - **What `s1` holds until T8:** the type, id, owner and date, which is all `search_chunks()` knows. T8 completes it with the duration and the state.
