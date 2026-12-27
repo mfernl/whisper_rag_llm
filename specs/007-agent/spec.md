@@ -1,14 +1,14 @@
 # 007 — Agent: questions that combine transcript content and metadata
 
-- **Status:** Draft 2026-12-27. Not approved: section 7 has 13 open questions, and the criteria marked "(Qn)" assume the recommended answer
+- **Status:** Approved 2026-12-27 (Marco answered Q1-Q13 the same day, section 7). Next: `plan.md`
 - **Phase:** 7
-- **Issue / branch:** issue to open · `007-agent` (the PR closes the issue)
+- **Issue / branch:** #14 · `007-agent` (the PR closes the issue)
 - **Last updated:** 2026-12-27
 - **Depends on:** spec 006 merged (PR #13: search, prompt rules, citations, LLM adapter, question limit)
 - **Related:** `specs/006-ask/spec.md`, `docs/decisions/0008-llm-provider.md` (Claude Haiku 5.5 for the agent too), `specs/constitution.md` (section 1 stack, section 5 ownership, retrieval isolation, third parties), `specs/000-vision.md` (sections 4 and 7), `docs/architecture.md` sections 4 to 6
 
 > Section 3 describes the code **as it is now** (`6bc5b4f` on `main`); section 4 describes what it must do when this spec is implemented.
-> "(Claude's judgment)" marks Claude's own opinion. Documentation was checked on 2026-12-27.
+> "(Qn)" after a decision points to the answer in section 7. "(Claude's judgment)" marks Claude's own opinion. Documentation was checked on 2026-12-27.
 
 ---
 
@@ -260,48 +260,21 @@ Test names are chosen in `tasks.md`. Nothing passes today: the agent doesn't exi
 - **G8. The daily limit can be exceeded by simultaneous questions** (spec 006 G11).
 - **G9. The agent is slower:** about 1.3 s per LLM call, so 3 to 4 s for a normal question and up to 60 s at worst (estimate).
 
-## 7. Open questions
-Answer with the letter; "all as recommended, except..." is fine. **Q1, Q3, Q4, Q9 and Q10 change the plan most.**
+## 7. Decisions
 
-- **Q1. Where does the agent live?**
-  (a) A new endpoint, `POST /agent`. (b) `/ask` becomes the agent. (c) `/ask` with an option `mode`.
-  **Recommended: (a).** `/ask` keeps its measured results and its "no tools" guarantee (spec 006 AC-5.4), the two can be compared in the README, and the agent can be cut without touching `/ask`. Against it: the user has to choose an endpoint.
-- **Q2. Who works out "last Tuesday", and in which time zone?**
-  Who: (a) the LLM, using a small calendar sent by the server, and the server checks and converts. (b) Our code, with a list of known expressions. Time zone: (c) an optional field in the request, `Europe/Madrid` by default. (d) Always UTC.
-  **Recommended: (a) and (c).** (b) needs every expression in every language. With (d), a recording from 00:30 in Madrid falls on the day before. The daily limits stay in UTC. Is `Europe/Madrid` the right default?
-- **Q3. Is the upload date enough, and do recordings need a name?**
-  (a) Use what is stored and say so in the docs (G1). (b) Add an optional `recorded_at` to `/upload`: a migration and a form field. (c) Also store a title or the file name.
-  **Recommended: (a) now, (b) if a day is left over.** Sessions already have their real date. (c) also sends text written by a user to the LLM, one more untrusted input.
-- **Q4. Fixed queries or SQL written by the LLM?**
-  (a) Fixed queries with validated arguments. (b) The LLM writes the SQL (text-to-SQL).
-  **Recommended: (a).** With (b) the owner filter would depend on the LLM writing it, which breaks constitution section 5. LangChain's own SQL agent page warns about the risks of running SQL written by a model ([SQL agent](https://docs.langchain.com/oss/python/langchain/sql-agent)). The price: only the questions we planned for can be answered.
-- **Q5. Time ranges inside a recording ("what did they say in the first five minutes?")?**
-  (a) Not now. (b) Two more filters in `search_transcript`: from minute, to minute.
-  **Recommended: (a).** The filter is easy, but 5 fragments chosen by similarity would look like everything said in that range (G3). Doing it well needs a third tool that reads fragments in order, and the limit is two.
-- **Q6. The limits of one question?**
-  **Recommended: 4 tool calls, so at most 5 LLM calls; 30 s per LLM call and 60 s in total; no separate token limit.** The longest planned question needs 2 calls, which leaves 2 for a retry or a second search. Tokens are already bounded: 5 calls, 20 rows, 5 fragments, 2048 output tokens per call. When the calls run out, the agent answers with what it has; when the time runs out, 504.
-- **Q7. How does the daily limit count the agent?**
-  (a) One shared limit of 100 questions, each counting as one. (b) A separate, smaller limit for the agent, for example 30. (c) Count LLM calls.
-  **Recommended: (a).** No migration, one rule to explain, and at most about 0.35 USD per user and day. (b) is the choice if the public demo is open to people you don't know.
-- **Q8. How is a metadata answer cited?**
-  (a) Two new kinds of citation, the recording and the query with its filters and totals (AC-6.1). (b) Only the recording. (c) No citation for metadata.
-  **Recommended: (a).** With (b), "you uploaded nothing last Tuesday" has nothing to cite, and our own rule would delete it. (c) breaks "every statement cites its source".
-- **Q9. May recording metadata go to Anthropic?** Constitution section 5 allows only "retrieved transcript chunks and the user's question". The agent has to send dates, durations, types and states too.
-  **Recommended: yes, with an amendment (v4.7.0, MINOR)** that lists exactly those four and still excludes usernames, source ids, audio and embeddings. Without it this spec can't be implemented as written.
-- **Q10. How is the agent built?**
-  (a) Our own graph with LangGraph's Graph API. (b) `create_agent` from `langchain`, with its middleware for limits.
-  **Recommended: (a).** The graph is small (LLM, tools, back to the LLM, end), you learn what an agent loop is and can explain it in an interview, and the limits are visible in our code. (b) is less code and one more package, and hides the part you want to learn. It is the fallback if day 2 ends without a working loop.
-- **Q11. How is it evaluated?**
-  **Recommended:** the 12 new questions and the 24 old ones, with fixed dates and the gate of AC-6.5. The evaluation calls the agent's function directly, not over HTTP, so "now" can be fixed. You write or approve the 12 questions. Are 10 of 12, and 14 of 20 on the old ones, the right bar?
-- **Q12. Admins?**
-  (a) As in `/ask`: they search everybody's recordings, and the owner appears only in the citations. (b) Admins can also filter by user.
-  **Recommended: (a).** (b) needs usernames sent to Anthropic and a user argument in a tool, which AC-5.1 forbids.
-- **Q13. Show the tool calls in the response (`steps`)?**
-  **Recommended: yes.** It shows which dates "last Tuesday" became, makes a wrong one easy to spot, and is the clearest part of the demo. It only holds the user's own question and data.
+### Answered by Marco on 2026-12-27 (all as recommended)
+- **Q1. Endpoint:** a new `POST /agent`; `/ask` stays as it is. `/ask` keeps its measured results and its "no tools" guarantee (spec 006 AC-5.4), the two can be compared in the README, and the agent can be cut without touching `/ask`. Not chosen: `/ask` becomes the agent; `/ask` with a `mode` option. The price: the client has to choose an endpoint.
+- **Q2. Relative dates:** the LLM works them out with a small calendar sent by the server, and the server checks and converts them (AC-3.6, AC-3.7). The time zone is an optional field of the request, `Europe/Madrid` by default (AC-1.2). Not chosen: a list of known expressions in our code (it would need every expression in every language); always UTC (a recording from 00:30 in Madrid would fall on the day before). The daily limits stay in UTC.
+- **Q3. Dates and names of recordings:** what is stored is enough for now, and the docs say so (G1). An optional `recorded_at` in `/upload` is the first addition if a day is left over. Not chosen: storing a title or the file name, which is one more untrusted text for the LLM.
+- **Q4. Metadata queries:** fixed queries with validated arguments (AC-3.1). Not chosen: SQL written by the LLM, because the owner filter would depend on the LLM writing it, which breaks constitution section 5. LangChain's own SQL agent page warns about the risks of running SQL written by a model ([SQL agent](https://docs.langchain.com/oss/python/langchain/sql-agent)). The price: only the questions planned for can be answered.
+- **Q5. Time ranges inside a recording:** not now. The filter is easy, but 5 fragments chosen by similarity would look like everything said in that range (G3). Doing it well needs a third tool that reads fragments in order.
+- **Q6. Limits of a question:** 4 tool calls, so at most 5 LLM calls; 30 s per LLM call and 60 s in total (AC-4.1 to AC-4.3). No separate token limit: the calls, the 20 rows, the 5 fragments and the 2048 output tokens per call already bound it. The longest planned question needs 2 tool calls, which leaves 2 for a retry or a second search.
+- **Q7. Daily limit:** one limit of 100 questions shared with `/ask`, each counting as one (AC-4.5): no migration, and at most about 0.35 USD per user and day. Not chosen: a smaller limit for the agent (to look at again if the public demo is open to strangers); counting LLM calls.
+- **Q8. Citing metadata:** two new kinds of citation, the recording and the query with its filters and totals (AC-6.1). With the recording alone, "you uploaded nothing last Tuesday" would have nothing to cite, and our own rule would delete it.
+- **Q9. Metadata sent to Anthropic:** yes, with a constitution amendment (v4.7.0, MINOR) that lists dates, durations, types and states, and still excludes usernames, source ids, audio and embeddings (AC-7.1).
+- **Q10. How the agent is built:** our own graph with LangGraph's Graph API. It is small, it teaches what an agent loop is, and the limits are visible in our code. `create_agent` from `langchain` is the fallback if day 2 ends without a working loop.
+- **Q11. Evaluation:** 12 new questions and the 24 of spec 006, with fixed dates and the gate of AC-6.5. The evaluation calls the agent's function directly, not over HTTP, so "now" can be fixed.
+- **Q12. Admins:** as in `/ask`, they search everybody's recordings and the owner appears only in the citations (AC-5.2). Not chosen: a filter by user, which needs a user argument in a tool (AC-5.1 forbids it) and usernames sent to Anthropic.
+- **Q13. `steps` in the response:** yes (AC-1.3). It shows which dates "last Tuesday" became, so a wrong one is easy to see.
 
-### Left for the plan
-- How the last call returns JSON while the others offer tools: one model with both, or a separate last call. To be tried with `langchain-anthropic` 1.9.2 before choosing.
-- The agent's port for the LLM, so the tests can use a scripted fake (Ports and Adapters, as in spec 006), and any other design pattern worth using.
-- The tool schemas for Haiku 5.5: it can skip an optional argument listed before a required one, and change the capitalization of a fixed value ([structured outputs on Claude 5.5 and earlier](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models)). So required arguments go first and fixed values are compared ignoring case.
-- One session per tool call, or no parallel tool calls (AC-4.6).
-- Whether the `python:3.11-slim-bookworm` image has time zone data. `zoneinfo` needs the system's or the `tzdata` package ([Python docs](https://docs.python.org/3.11/library/zoneinfo.html)); on Windows `psycopg` already installs `tzdata`.
+The technical points the draft left for the plan (how the last call returns JSON, the agent's LLM port, one database session per tool call, time zone data in the image) are answered in `plan.md`.
