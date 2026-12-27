@@ -41,7 +41,7 @@
 ## 3. Workflow (SDD, spec-anchored)
 
 Per spec: issue + branch `NNN-name` → `spec.md` (EARS criteria) → `plan.md` (new work only) → `tasks.md` → implement (test first, one commit per task) → update the spec → PR (+ green CI from spec 004 on) → merge with a merge commit.
-Shared rules: `specs/constitution.md` (v4.6.0: e5 embeddings and language detection from ADR 0009; v4.5.0: LangChain and Anthropic pins; v4.4.0: LLM rows from ADR 0008; v4.3.0: no permanent tests for removed code). Decisions: `docs/decisions/` (next: 0010). Architecture: `docs/architecture.md`. Marco's private guide to `/ask` (git-ignored; update it when `/ask` changes, and its [decided] labels in T8, T9 and T12): `docs/ask.md`.
+Shared rules: `specs/constitution.md` (v4.7.0: LangGraph and recording metadata from ADR 0010; v4.6.0: e5 embeddings and language detection from ADR 0009; v4.5.0: LangChain and Anthropic pins; v4.4.0: LLM rows from ADR 0008; v4.3.0: no permanent tests for removed code). Decisions: `docs/decisions/` (next: 0011). Architecture: `docs/architecture.md`. Marco's private guide to `/ask` (git-ignored; update it when `/ask` changes, and its [decided] labels in T8, T9 and T12): `docs/ask.md`.
 
 ## 4. Current state
 
@@ -62,7 +62,7 @@ Shared rules: `specs/constitution.md` (v4.6.0: e5 embeddings and language detect
   - End to end (24 questions, `python -m evaluation.ask_eval`): 15 right, 2 partly, 2 wrong, 1 missed, 4 of 4 unanswerable without an answer. The errors come from Whisper `tiny` and from retrieval. `max_tokens` 2048 is enough (max 584); about 0.03 USD per 100 questions. Live injection test: 5 of 5.
   - Evaluation data for spec 008: `evaluation/questions.json` (answer key), 4 recordings (CC BY-SA 4.0), `evaluation/results/`. The user `evaluation` (no known password) and its 4 batches are in the dev database.
   - Full suite: **352 passed, 0 skipped, 10 deselected** (5 benchmarks, 5 live LLM runs).
-- **Phase 7** (agent, `specs/007-agent`, issue #14, branch `007-agent`): **spec approved 2026-12-27** (Q1-Q13 as recommended), `plan.md` approved the same day (P1-P4 as recommended). New `POST /agent`, our own LangGraph graph, two read-only tools, limits of 4 tool calls and 60 s, daily limit shared with `/ask`.
+- **Phase 7** (agent, `specs/007-agent`, issue #14, branch `007-agent`): **spec approved 2026-12-27** (Q1-Q13 as recommended), `plan.md` approved the same day (P1-P4 as recommended). New `POST /agent`, our own LangGraph graph, two read-only tools, limits of 4 tool calls and 60 s, daily limit shared with `/ask`. `tasks.md` approved the same day (11 tasks). T1 done: ADR 0010, constitution v4.7.0, `langgraph` 1.3.6 (about 10 MiB). Next: T2 (`app/dates.py`).
 - Roadmap (`specs/000-vision.md` section 7): 3 security fixes · 4 CI · 5 storage + ingestion · 6 `/ask` with citations · 7 LangGraph agent · 8 RAGAS · ~~9 worker~~ (cut 2026-12-20) · 10 README + CD to Cloud Run.
 - Constitution section 1 has no TODO left (LLM rows added in v4.4.0).
 - **Memory (T13, 2026-12-14; Render spike, 2026-12-15): the API does NOT fit in 512 MiB without swap, nor on Render's free plan** (OOM kill while transcribing `vanilla.wav`; `docs/architecture.md` section 10). Decided by ADR 0007: Cloud Run with 2 GiB. **Spec 005 T12 (2026-12-20): with MiniLM it fits in 2 GiB** (peak 1379 MiB on a 30 MB upload). **Spec 006 T3b (2026-12-26): with e5 it fits with about 200 MiB to spare** (1033 MiB idle, peak 1852 MiB); 2 GiB is our setting, not Cloud Run's maximum. For spec 010, add about 60 MB of in-memory files on Cloud Run, set a low request concurrency, check the request timeout with 1 vCPU. Measure with swap off (`memswap_limit`), never trust `memory.peak` or `anon` alone. Theory notes (git-ignored): `docs/theory/`.
@@ -85,7 +85,7 @@ Shared rules: `specs/constitution.md` (v4.6.0: e5 embeddings and language detect
 - [x] Cheat sheet: memory commands (override file, cgroup files, `docker inspect` for `OOMKilled`), `pip freeze` + `fc`, `pip check`, `--dry-run`, chunk queries (2026-12-20).
 - [ ] `python -m pytest tests\test_auth.py` alone fails `test_import_runs_no_commands` (`app` has no attribute `main` if nothing imported it first); the full suite passes. Small test fix, own commit.
 - [x] **Spec 005**: merged 2026-12-20 (PR #10).
-- [x] **Spec 006**: merged 2026-12-27 (PR #13). **Next: spec 007, the agent**: `tasks.md`, then T1 (ADR 0010, constitution v4.7.0, install LangGraph).
+- [x] **Spec 006**: merged 2026-12-27 (PR #13). **Next: spec 007, the agent**: T2 to T11 in `specs/007-agent/tasks.md`.
 
 ## 6. Decisions already made for future specs
 

@@ -4,7 +4,7 @@
 - **Spec:** `specs/007-agent/spec.md` (approved 2026-12-27). This file is the **how**; it can change without changing the spec.
 - **Last updated:** 2026-12-27
 
-> Facts marked **[checked]** were tried on 2026-12-27 with the installed `langchain-anthropic` 1.9.2 against a fake HTTP server on this machine (no key, no network). Facts marked **[check in T1]** depend on LangGraph, which is not installed yet.
+> Facts marked **[checked]** were tried on 2026-12-27 with the installed `langchain-anthropic` 1.9.2 against a fake HTTP server on this machine (no key, no network). The facts that depended on LangGraph were checked in T1, the same day, with `langgraph` 1.3.6 (end of section 2).
 
 ---
 
@@ -64,7 +64,14 @@ A key without a reducer is overwritten by each update ([Graph API](https://docs.
 
 The graph is compiled once, when the module loads: it holds no user data.
 
-**[check in T1]:** that an exception raised in a node leaves `invoke()` unchanged (so `LLMTimeout` still becomes a 504), that one compiled graph can serve several requests at once, and where `GraphRecursionError` is imported from. The two documentation pages read for this plan don't say.
+**Checked in T1 (2026-12-27, `langgraph` 1.3.6, a small graph of the same shape, no LLM):**
+- **Exceptions:** an exception raised in a node leaves `invoke()` as the same object, so `LLMTimeout` still becomes a 504. LangGraph only adds a note to it, with the node's name and a random id: no user data.
+- **Several requests at once:** 400 runs of one compiled graph on 16 threads, each with its own user, mixed no state and no context.
+- **`GraphRecursionError`** is imported from `langgraph.errors` and is a subclass of `RecursionError`.
+- **`recursion_limit` needs one more than the number of steps:** the longest run (9 steps) fails with 9 and works with 10. So 12 leaves a margin of 2.
+- **Threads:** the nodes ran in the thread that called `invoke()`, which is the request's own.
+- **Without a checkpointer**, the state and the context can hold any Python object (`Evidence`, the `AgentLLM`, the embedder).
+- **Memory of the import:** about 10 MiB on top of `app.main` (447 MiB, models not loaded), measured in the Linux image; building a graph and running it 100 times adds less than 1 MiB.
 
 ## 3. The LLM port (`agent_llm.py`)
 
@@ -206,7 +213,7 @@ A tool result is JSON, never free text (AC-5.5):
 
 | # | Task | Criteria | Day |
 |---|---|---|---|
-| 1 | ADR 0010 and constitution v4.7.0; install and pin `langgraph`; check the facts marked [check in T1]; memory of the import | AC-7.1 | 1 |
+| 1 | ADR 0010 and constitution v4.7.0; install and pin `langgraph`; check the facts that depend on it; memory of the import | AC-7.1 | 1 |
 | 2 | `dates.py` | AC-3.6, AC-3.7 | 1 |
 | 3 | Filters in `search_chunks()`; `read_only_session()` | AC-2.2 to AC-2.4, AC-5.3 | 1 |
 | 4 | `Evidence` and the `search_transcript` tool | AC-2.1, AC-2.5, AC-3.4, AC-3.9, AC-4.4, AC-5.1, AC-5.2, AC-5.4, AC-5.5 | 1 |

@@ -31,6 +31,7 @@
 - **Tests:** none new (docs and a dependency). The full suite must still pass.
 - **Done when:** the full suite passes with the new packages; plan section 2 has no open fact left; the memory number is in the plan. IF the import costs more than about 100 MiB, THEN Marco decides before T2, because the limit of AC-7.3 leaves about that much (1950 − 1852).
 - **Commits:** `docs(constitution): v4.7.0, LangGraph and recording metadata (ADR 0010)`, then `build(deps): add langgraph` (constitution amendments have their own commit, as in spec 006).
+- **Done 2026-12-27:** ADR 0010, constitution v4.7.0 (its history is in git: the file has no history section). `langgraph` 1.3.6: exactly the 5 expected packages are new, none changed, torch is still the CPU build. The open facts are answered in plan section 2. The import costs about 10 MiB in the Linux image, far below the 100 MiB that needed a decision. Tracing is off: no LangSmith variable in `.env.example`, compose, the `Dockerfile` or CI. Full suite: 352 passed, 10 deselected.
 - **After T1, with Marco's OK:** push the branch; Marco opens the pull request as a draft (`Closes #14`), so CI runs on every push.
 
 ### T2. `dates.py`: the calendar and the UTC limits
