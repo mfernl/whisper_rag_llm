@@ -56,7 +56,7 @@ Shared rules: `specs/constitution.md` (v4.6.0: e5 embeddings and language detect
   - Test users `memcheck_t12` and `memcheck_t12b` (no known password) and their batches are in the dev database.
   - `tests/test.py` is Marco's local scratch file, excluded via `.git/info/exclude`.
 - **ADR 0008** merged in PR #11 (`39cd6a0`, 2026-12-21): Claude Haiku 5.5 for `/ask` and the agent, Gemini free tier as the RAGAS judge, constitution v4.4.0.
-- **Phase 6** (`/ask` with citations, `specs/006-ask`, issue #12): **spec closed 2026-12-27** (T1 to T12, T3b), PR #13 open: push, green CI and merge are left. Per-task details are in `specs/006-ask/tasks.md`, results in `spec.md` section 5, the pipeline in `docs/architecture.md` section 4.
+- **Phase 6** (`/ask` with citations, `specs/006-ask`, issue #12): **closed**. PR #13 merged 2026-12-27 (`6bc5b4f`), CI green on the branch; T1 to T12 and T3b done. Per-task details are in `specs/006-ask/tasks.md`, results in `spec.md` section 5, the pipeline in `docs/architecture.md` section 4.
   - Code: `app/ask.py` (order of the steps), `retrieval.py`, `answers.py` (prompt, validation), `llm.py` (Claude adapter), `limits.py` (100 questions per user and UTC day); `GET /transcriptions`. No answer = `answered: false` and empty lists; the API returns no "I don't know" text, so the demo client must write it.
   - Setup (ADR 0009): Whisper with language detection + `multilingual-e5-small` + 45 s chunks, k = 5, threshold 0.79. Hit rate at 5 0.95, MRR 0.81 (gate 0.8). **G13:** any overlap in time counts as a hit; counting only chunks that cover the whole answer, the MRR is 0.72.
   - End to end (24 questions, `python -m evaluation.ask_eval`): 15 right, 2 partly, 2 wrong, 1 missed, 4 of 4 unanswerable without an answer. The errors come from Whisper `tiny` and from retrieval. `max_tokens` 2048 is enough (max 584); about 0.03 USD per 100 questions. Live injection test: 5 of 5.
@@ -70,7 +70,7 @@ Shared rules: `specs/constitution.md` (v4.6.0: e5 embeddings and language detect
 
 **Plan to finish by 2027-01-15 (decided 2026-12-20; vision section 7 has the order of cuts):**
 - [ ] Week 1 (to 12-27): ~~spec 005, PR #10 merged, branches rebased, ADR 0008 accepted~~ (done 2026-12-20); push the ADR branch and merge its PR (Marco). ~~Marco: answer spec 006 Q1-Q13~~ (spec approved 2026-12-21); check the Google Cloud prepayment; record 3-4 real recordings and write 15-20 answerable + 3-5 unanswerable questions (expected recording, time range, answer).
-- [ ] Week 2 (to 01-03): ~~spec 006 `/ask` with citations~~ (closed 2026-12-27, PR #13 to merge). In parallel: Dockerfile with Whisper baked in, Cloud Run config.
+- [ ] Week 2 (to 01-03): ~~spec 006 `/ask` with citations~~ (merged 2026-12-27, PR #13). In parallel: Dockerfile with Whisper baked in, Cloud Run config.
 - [ ] Week 3 (to 01-10): spec 007 agent (two tools, at most 3 days), spec 008 RAGAS (2 days). In parallel: README draft.
 - [ ] Week 4 (buffer, to 01-15): spec 010 deploy (Marco: Google Cloud account, billing, budget), README with RAGAS numbers and the demo link, first public post.
 - Never cut: the evaluation set, citations, the injection test, the live demo.
@@ -83,7 +83,8 @@ Shared rules: `specs/constitution.md` (v4.6.0: e5 embeddings and language detect
 - [x] PR #8 (spike + ADR 0007) merged; Render resources and `.env.render` deleted (2026-12-15).
 - [x] Cheat sheet: memory commands (override file, cgroup files, `docker inspect` for `OOMKilled`), `pip freeze` + `fc`, `pip check`, `--dry-run`, chunk queries (2026-12-20).
 - [ ] `python -m pytest tests\test_auth.py` alone fails `test_import_runs_no_commands` (`app` has no attribute `main` if nothing imported it first); the full suite passes. Small test fix, own commit.
-- [x] **Spec 005**: merged 2026-12-20 (PR #10). Next: ADR 0008 PR, then spec 006.
+- [x] **Spec 005**: merged 2026-12-20 (PR #10).
+- [x] **Spec 006**: merged 2026-12-27 (PR #13). **Next: spec 007, the agent** (issue, branch `007-agent` from `main`, `spec.md` draft).
 
 ## 6. Decisions already made for future specs
 
