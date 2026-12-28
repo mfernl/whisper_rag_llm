@@ -3,7 +3,7 @@
 - **Status:** Approved 2026-12-27
 - **Spec:** `specs/007-agent/spec.md` · **Plan:** `specs/007-agent/plan.md`
 - **Issue:** #14 · **Branch:** `007-agent` (the pull request says `Closes #14`)
-- **Last updated:** 2026-12-27
+- **Last updated:** 2026-12-28
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 007 AC-x.y: ...`, and each task names the criteria (AC) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. The tests of spec 006 must pass **unchanged** after every task (plan section 1).
@@ -78,6 +78,7 @@
   - **What `s1` holds until T8:** the type, id, owner and date, which is all `search_chunks()` knows. T8 completes it with the duration and the state.
 - **Done when:** the tests pass.
 - **Commit:** `feat(agent): search_transcript tool and the labels of a run`
+- **Done 2026-12-28:** 36 tests in `tests/test_agent_tools.py` (27 without Docker); full suite 417 passed, 10 deselected. The text is embedded before the session opens, but no test checks that order; the test of T6 (AC-4.6) is about the LLM call. A database error is not caught, so it becomes the 500 of AC-4.4 (tested in T6 and T7). 15 wrong versions of the function (each filter ignored, UTC days, the threshold on the worst fragment, an owner or a real id shown, labels forgotten between two searches...) each fail at least one test; two of them passed at first, and gave a new test and a new check. **For T8:** `Source` holds type, id, owner and date; add the duration and the state.
 
 ## Block B: the agent with one tool (day 2)
 
