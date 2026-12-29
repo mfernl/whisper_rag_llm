@@ -1,7 +1,7 @@
 # CLAUDE.md — whisper_rag_llm
 
 > Loaded at the start of every session: **how we work** and **where to pick up**. Keep it short; history lives in `specs/*/tasks.md` and git.
-> Last updated: 2026-12-28.
+> Last updated: 2026-12-29.
 
 ## 1. How Claude works in this project
 
@@ -16,6 +16,7 @@
   - **Marco may take any C task he finds interesting** (decided 2026-12-01): he tries it and Claude reviews it. **Claude does not edit Marco's code** (changed 2026-12-16): it says what is right, what is wrong and why, with hints, and Marco fixes it; Claude reviews again until it's done, then explains the finished task in full (what each part does and why). Same for any "check the files".
   - **First time a pattern or tool appears** (e.g. the first GitHub Actions workflow): Claude writes it and explains each block; Marco asks questions.
   - **Until 2027-01-15 (decided 2026-12-20, to finish the project):** the backend plumbing moves to "Claude does, Marco reviews": spec 005 T6, T7, T8, T10, T12, T13, the RAGAS harness, Dockerfile and Cloud Run config, README drafts. Marco implements (mentored) the retrieval eval, retrieval, the prompt with citations, the prompt-injection guardrail, the agent, and reads the RAGAS results. Docs and config run in a parallel session on its own git worktree while Marco implements. Still ask before each task, in one line.
+  - **Order the tasks so that Marco learns (asked 2026-12-29, for every new spec):** when a spec uses a technology that is new to Marco, `tasks.md` goes from the bottom up. First a very small version that works from end to end, with fakes (for an agent: the loop, one tool, a fake LLM), and then each real piece in the place where it fits. Each task says what it teaches and who uses what it returns. Reason: in spec 007 the tool (T4) and the LLM (T5) came before the loop that joins them (T6), so it was hard to see why each one returned what it did.
   - Lighter process: no separate clarify/analyze rounds; Claude's drafts carry an "Open questions" section that Marco answers. If a task's category is unclear, Claude asks in one line.
 - **Design patterns + SOLID**: at each new feature's `plan.md` (Phase 5 on, and 003), suggest fitting patterns with *why* and a source link; say so when none is needed. Point out the SOLID principles that matter.
 - **Always cite sources** for claims about techniques and tools, and explain *why* for proposals about how Marco should work. Mark Claude's own judgment as such. SDD background and references: `docs/sdd.md`.
@@ -62,7 +63,7 @@ Shared rules: `specs/constitution.md` (v4.7.0: LangGraph and recording metadata 
   - End to end (24 questions, `python -m evaluation.ask_eval`): 15 right, 2 partly, 2 wrong, 1 missed, 4 of 4 unanswerable without an answer. The errors come from Whisper `tiny` and from retrieval. `max_tokens` 2048 is enough (max 584); about 0.03 USD per 100 questions. Live injection test: 5 of 5.
   - Evaluation data for spec 008: `evaluation/questions.json` (answer key), 4 recordings (CC BY-SA 4.0), `evaluation/results/`. The user `evaluation` (no known password) and its 4 batches are in the dev database.
   - Full suite: **352 passed, 0 skipped, 10 deselected** (5 benchmarks, 5 live LLM runs).
-- **Phase 7** (agent, `specs/007-agent`, issue #14, branch `007-agent`): **spec approved 2026-12-27** (Q1-Q13 as recommended), `plan.md` approved the same day (P1-P4 as recommended). New `POST /agent`, our own LangGraph graph, two read-only tools, limits of 4 tool calls and 60 s, daily limit shared with `/ask`. `tasks.md` approved the same day (11 tasks). T1 done: ADR 0010, constitution v4.7.0, `langgraph` 1.3.6 (about 10 MiB). T2 done: `app/dates.py`. T3 done: date and recording filters in `search_chunks()`, `read_only_session()`. T4 done: `app/agent_tools.py` (`Evidence`, `SearchArgs`, `search_transcript()`). Full suite: 417 passed, 10 deselected. Next: T5.
+- **Phase 7** (agent, `specs/007-agent`, issue #14, branch `007-agent`): **spec approved 2026-12-27** (Q1-Q13 as recommended), `plan.md` approved the same day (P1-P4 as recommended). New `POST /agent`, our own LangGraph graph, two read-only tools, limits of 4 tool calls and 60 s, daily limit shared with `/ask`. `tasks.md` approved the same day (11 tasks). T1 done: ADR 0010, constitution v4.7.0, `langgraph` 1.3.6 (about 10 MiB). T2 done: `app/dates.py`. T3 done: date and recording filters in `search_chunks()`, `read_only_session()`. T4 done: `app/agent_tools.py` (`Evidence`, `SearchArgs`, `search_transcript()`). T5 done, except its run by hand with the real LLM (ask first): `app/agent_llm.py`, `app/agent_prompt.py`. Full suite: 451 passed, 10 deselected. Next: T6; before it, Marco reviews the code and the tests of T5.
 - Roadmap (`specs/000-vision.md` section 7): 3 security fixes · 4 CI · 5 storage + ingestion · 6 `/ask` with citations · 7 LangGraph agent · 8 RAGAS · ~~9 worker~~ (cut 2026-12-20) · 10 README + CD to Cloud Run.
 - Constitution section 1 has no TODO left (LLM rows added in v4.4.0).
 - **Memory (T13, 2026-12-14; Render spike, 2026-12-15): the API does NOT fit in 512 MiB without swap, nor on Render's free plan** (OOM kill while transcribing `vanilla.wav`; `docs/architecture.md` section 10). Decided by ADR 0007: Cloud Run with 2 GiB. **Spec 005 T12 (2026-12-20): with MiniLM it fits in 2 GiB** (peak 1379 MiB on a 30 MB upload). **Spec 006 T3b (2026-12-26): with e5 it fits with about 200 MiB to spare** (1033 MiB idle, peak 1852 MiB); 2 GiB is our setting, not Cloud Run's maximum. For spec 010, add about 60 MB of in-memory files on Cloud Run, set a low request concurrency, check the request timeout with 1 vCPU. Measure with swap off (`memswap_limit`), never trust `memory.peak` or `anon` alone. Theory notes (git-ignored): `docs/theory/`.
@@ -85,7 +86,7 @@ Shared rules: `specs/constitution.md` (v4.7.0: LangGraph and recording metadata 
 - [x] Cheat sheet: memory commands (override file, cgroup files, `docker inspect` for `OOMKilled`), `pip freeze` + `fc`, `pip check`, `--dry-run`, chunk queries (2026-12-20).
 - [ ] `python -m pytest tests\test_auth.py` alone fails `test_import_runs_no_commands` (`app` has no attribute `main` if nothing imported it first); the full suite passes. Small test fix, own commit.
 - [x] **Spec 005**: merged 2026-12-20 (PR #10).
-- [x] **Spec 006**: merged 2026-12-27 (PR #13). **Next: spec 007, the agent**: T5 to T11 in `specs/007-agent/tasks.md`.
+- [x] **Spec 006**: merged 2026-12-27 (PR #13). **Next: spec 007, the agent**: T6 to T11 in `specs/007-agent/tasks.md`.
 
 ## 6. Decisions already made for future specs
 

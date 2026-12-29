@@ -3,7 +3,7 @@
 - **Status:** Approved 2026-12-27
 - **Spec:** `specs/007-agent/spec.md` · **Plan:** `specs/007-agent/plan.md`
 - **Issue:** #14 · **Branch:** `007-agent` (the pull request says `Closes #14`)
-- **Last updated:** 2026-12-28
+- **Last updated:** 2026-12-29
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 007 AC-x.y: ...`, and each task names the criteria (AC) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. The tests of spec 006 must pass **unchanged** after every task (plan section 1).
@@ -99,6 +99,7 @@
   - **By hand, real LLM (under 0.01 USD, asked before running):** two or three real questions, first step only: does it call the tool, or answer `answered: false` at once (the risk of plan section 3)? And one last call with a hand-written history and `allow_tools=False`: does the real API accept it and return the JSON? Write the results into plan section 3.
 - **Done when:** the tests pass with no key set; the two by-hand questions are answered in the plan. IF the LLM answers without searching, THEN apply the fixes in the order of plan section 3 before T6.
 - **Commit:** `feat(agent): LLM port with tools, and the agent's system prompt`
+- **Done 2026-12-29, except the run by hand:** 34 tests, all without Docker (19 in `tests/test_agent_llm.py`, 15 in `tests/test_agent_prompt.py`); full suite 451 passed, 10 deselected. 26 wrong versions of the two files (no `strict`, the stop reason ignored, an error that quotes the reply, the thinking block lost, retries, no rule about tools...) each fail at least one test. Found while writing it: with `parallel_tool_calls=False`, LangChain also adds `disable_parallel_tool_use` to `tool_choice` "none", a field that Anthropic's SDK doesn't define for it, so only the normal calls have that option. **Pending:** the run by hand with the real LLM (needs Marco's OK), with its results in plan section 3. It also has to show that the real API accepts the last call, because the fake server accepts anything.
 
 ### T6. The graph: loop, limits, deadline
 - **Closes:** AC-4.1, AC-4.2, AC-4.3 (part), AC-4.4 (part), AC-4.6 (part), AC-5.5 · **Depends on:** T1, T4, T5.
