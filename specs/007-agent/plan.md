@@ -48,7 +48,7 @@ START → llm ──(tool call)──→ tools ──→ llm ...
 
 A key without a reducer is overwritten by each update ([Graph API](https://docs.langchain.com/oss/python/langgraph/graph-api)).
 
-**Context** (what is fixed for a run; it is never in the state or in a message): `AgentContext`, a frozen dataclass with `username` (`None` searches everybody's, only for an admin), `time_zone`, `deadline`, the `AgentLLM` and the embedder. Declared with `StateGraph(AgentState, context_schema=AgentContext)` and read in a node with `runtime: Runtime[AgentContext]` ([Graph API](https://docs.langchain.com/oss/python/langgraph/graph-api)). This is where the identity travels (AC-5.1).
+**Context** (what is fixed for a run; it is never in the state or in a message): `AgentContext`, a frozen dataclass with `username` (`None` searches everybody's, only for an admin), `zone`, `deadline`, the `AgentLLM`, the embedder and the clock (a fake one in the tests). Declared with `StateGraph(AgentState, context_schema=AgentContext)` and read in a node with `runtime: Runtime[AgentContext]` ([Graph API](https://docs.langchain.com/oss/python/langgraph/graph-api)). This is where the identity travels (AC-5.1).
 
 **Nodes and routing:**
 - **`llm`**: `allow_tools = len(steps) < MAX_TOOL_CALLS` (4), then `next_step(messages, allow_tools, timeout)`. The fifth LLM call can't call tools, so the run always ends (AC-4.2).

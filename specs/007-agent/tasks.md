@@ -119,6 +119,7 @@
   - `app/agent.py` (plan section 2): `AgentState`, `AgentContext`, the `llm` and `tools` nodes, the routing, the graph compiled once.
 - **Done when:** the tests pass. IF day 2 ends without a working loop, THEN use `create_agent` (Q10), after asking Marco.
 - **Commit:** `feat(agent): LangGraph loop with 4 tool calls and 60 seconds at most`
+- **Done 2026-12-29:** 37 tests in `tests/test_agent.py`, 34 without Docker; full suite 488 passed, 10 deselected. Built in five small steps, each with its tests: state and context, the `llm` node, the `tools` node, the graph, the limits. 43 wrong versions (labels lost between two calls, 0 results taken as an error, only the calls of earlier turns counted, always 30 s, no second barrier...) each fail at least one test. The calls over the limit and the unknown tools are in `steps` too, with their error. **For T7:** run it with `AGENT_GRAPH.invoke(state, context=AgentContext(...))`. The first state needs its five keys (the two messages, an empty `Evidence()`, two empty lists, `answer: None`), and `deadline` is `time.monotonic() + RUN_TIMEOUT_SECS`.
 
 ### T7. `POST /agent`
 - **Closes:** AC-1.1, AC-1.2, AC-1.3, AC-1.4, AC-1.5, AC-1.6 (part), AC-4.3, AC-4.4, AC-4.5, AC-4.6, AC-4.7, AC-5.7, AC-6.1 (part), AC-6.2 (part) · **Depends on:** T6.
