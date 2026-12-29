@@ -89,7 +89,7 @@ class AgentLLM(Protocol):
 
 - **Why a new port:** `AnswerGenerator.generate(system, user)` has no history and no tools, and giving it both would break the "no tools" guarantee of `/ask` (spec 006 AC-5.4). Two small interfaces are better than one that does everything (section 8, I).
 - **One model with tools and JSON output together.** Every request carries both tools (`strict`) and `output_config.format` with the `AgentAnswer` schema, so a reply is either a tool call or the final JSON ([structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)). `bind_tools(...)` with `output_config=...` builds that request **[checked]**. A separate call for the answer would add about 1.3 s and one more LLM call to every question.
-- **The last call** uses `tool_choice={"type": "none"}`: the tools stay in the request, because the history mentions them, but can't be called **[checked: the request; T5 checks the real API]**.
+- **The last call** uses `tool_choice={"type": "none"}`: the tools stay in the request, because the history mentions them, but can't be called **[checked, also with the real API]**.
 - **History:** messages are only added, never edited. The reply's thinking blocks go back as they came **[checked]**.
 - **Reading a reply:** a tool call runs only if the stop reason is `tool_use`, as Anthropic says ([strict tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use)). Otherwise the text is parsed with `AgentAnswer.model_validate_json()`. A cut answer, a refusal, unreadable JSON or a tool call in the last step is an `LLMProviderError` (502), whose message never quotes the text (as in spec 006).
 - **Timeout per call:** `invoke(messages, timeout=...)` works and raises a subclass of `anthropic.APITimeoutError` **[checked]**, which becomes `LLMTimeout`, like today.
@@ -97,6 +97,20 @@ class AgentLLM(Protocol):
 - Same settings as `/ask`: `claude-haiku-5-5`, `effort="low"`, `max_tokens=2048`, `max_retries=0`. `load_agent_llm()` returns `None` without a key (503).
 
 **Risk:** with tools and a JSON format in the same request, the LLM could answer `answered: false` at once instead of searching. T5 tries a few real questions (under 0.01 USD). IF it happens, THEN the fix is, in order: a clearer prompt; no JSON format until the first tool call.
+
+**Checked in T5 (2026-12-29, real API, Haiku 5.5, 5 calls with invented fragments; "today" was Tuesday 2026-12-29):** the risk didn't appear, so no fix is needed.
+
+| Call | Result | Tokens (in / out) | Seconds |
+|---|---|---|---|
+| First step, simple question in Spanish | asks for a search, no filters | 2225 / 127 | 6.7 |
+| First step, "last Tuesday" | asks for a search, 2026-12-22 to 2026-12-22 | 2219 / 199 | 7.6 |
+| First step, "la semana pasada" | asks for a search, 2026-12-21 to 2026-12-27 | 2224 / 203 | 7.4 |
+| Last call (`allow_tools=False`), the answer is in the fragments | `answered: true`, cites the right one | 2570 / 71 | 2.3 |
+| Last call, the answer is not in the fragments | `answered: false`, no statements | 2511 / 15 | 1.9 |
+
+- The real API accepts `tool_choice` "none" with the tool still in the request, and the thinking block that goes back in the history.
+- One run of each call: it shows that it works, not how often. The evaluation of T10 measures that.
+- The first steps took about 7 s and the last calls about 2 s. The cause wasn't measured; the API compiles a new schema before it answers ([schema compilation](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules#schema-compilation)), which could be part of it. Five calls of 7 s fit in the 60 s of AC-4.3.
 
 ## 4. The tools (R2, R3, `agent_tools.py`)
 

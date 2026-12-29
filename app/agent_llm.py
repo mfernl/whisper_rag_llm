@@ -29,7 +29,7 @@ class AgentStatement(Statement):
 
 
 class AgentAnswer(LLMAnswer):
-    """The answer to the LLM, as a list of fragments and evidence taken from the sources selected."""
+    """The answer to the user's question, as a list of claims taken from the fragments."""
     answered: bool
     statements: list[AgentStatement]
 
