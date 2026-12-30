@@ -170,41 +170,27 @@ AGENT_GRAPH = build_graph()
 def first_state(question: str, now: datetime, zone: ZoneInfo) -> AgentState:
     """The state at the start of a run: what the LLM reads first, and nothing found yet. `now`
     is a parameter so the tests can fix the day."""
-    # TODO 1: the calendar of the question: today and the days before it, in the user's zone.
-    calendar = calendar_for(now,zone)
-    # TODO 2: the two messages, in this order: our rules (a SystemMessage), and then the calendar
-    #         and the question together (a HumanMessage).
-    system_msg = SystemMessage(AGENT_SYSTEM_PROMPT)
-    human_msg = HumanMessage(build_question_message(question,calendar=calendar))
-
+    calendar = calendar_for(now, zone)
     return AgentState(
-        messages = [system_msg, human_msg],
-        evidence = Evidence(),
-        steps = [],
-        usage = [],
-        answer = None
-    )
+        messages=[SystemMessage(AGENT_SYSTEM_PROMPT),
+                  HumanMessage(build_question_message(question, calendar))],
+        evidence=Evidence(),
+        steps=[],
+        usage=[],
+        answer=None)
 
 
 def make_run_context(username: str, is_admin: bool, *, zone: ZoneInfo, llm: AgentLLM,
                      embedder: Embedder,
                      clock: Callable[[], float] = time.monotonic) -> AgentContext:
     """The fixed part of a run. The LLM never sees any of it (AC-5.1)."""
-    # TODO 4: whose recordings does this run search? Read what `username` means in AgentContext.
-    user = username if not is_admin else None
-    # TODO 5: the deadline: the moment when the run has used its RUN_TIMEOUT_SECS seconds. Ask
-    #         `clock` what time it is.
-    now = clock()
-    limit = now + RUN_TIMEOUT_SECS
-    # TODO 6: return the AgentContext. Its nodes must read the same clock as you did here.
     return AgentContext(
-        username = user,
-        zone = zone,
-        deadline = limit,
-        llm = llm,
-        embedder = embedder,
-        clock = clock
-    )
+        username=None if is_admin else username,   # None searches everybody's recordings
+        zone=zone,
+        deadline=clock() + RUN_TIMEOUT_SECS,
+        llm=llm,
+        embedder=embedder,
+        clock=clock)   # the nodes compare the deadline with this same clock
 
 
 class FragmentCitation(CitationOut):
@@ -281,24 +267,20 @@ def run_question(question: str, *, username: str, is_admin: bool, zone: ZoneInfo
     """One whole run: from the question to the response, with its log line. An error goes out as
     it came, after it is logged: ask_agent() turns it into a status code."""
     started = time.perf_counter()
-    # TODO 1: prepare the two pieces of step 2: the first state and the context.
-    state = first_state(question,now,zone)
-    context = make_run_context(username,is_admin,zone=zone,llm=llm,embedder=embedder)
-    # TODO 2: run the graph with AGENT_GRAPH.stream(..., stream_mode="values"), and not with
-    #         invoke(). It gives the whole state after each node: keep the last one.
-    run_graph = AGENT_GRAPH.stream(state,context=context,stream_mode="values")
-    # TODO 3: if the run fails, whatever the error is: log it with _log_run() and the last state you
-    #         have, and let the same error go on.
+    state = first_state(question, now, zone)
+    context = make_run_context(username, is_admin, zone=zone, llm=llm, embedder=embedder)
+    # stream() and not invoke(): it gives the whole state after each node, so if the run fails, the
+    # log still has what it did before.
     try:
-        for state in run_graph:
-            last = state
+        for state in AGENT_GRAPH.stream(state, context=context, stream_mode="values"):
+            pass   # only the last state matters
     except Exception as error:
-        _log_run(last, started, error=error)
+        _log_run(state, started, error=error)
         raise
 
-    answer = validate_answer(last["answer"],set(last["evidence"].chunks),AGENT_SYSTEM_PROMPT)
-    _log_run(last,started,answer = answer)
-    return build_response(last,answer,is_admin=is_admin)
+    answer = check_answer(state)
+    _log_run(state, started, answer=answer)
+    return build_response(state, answer, is_admin=is_admin)
 
 
 def ask_agent(db: Session, embedder: Embedder, llm: AgentLLM | None, user: User, question: str,
