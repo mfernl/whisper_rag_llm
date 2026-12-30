@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from app.agent_prompt import AGENT_LEAK_MARKER, AGENT_SYSTEM_PROMPT
 from app.answers import (LEAK_MARKER, SYSTEM_PROMPT, ValidatedAnswer, build_messages,
                          validate_answer)
 from app.llm import LLMAnswer, Statement
@@ -203,3 +204,36 @@ class TestValidateAnswer:
         validate_answer(answer, LABELS)
 
         assert answer.statements[0].citation_ids == ["c1", "c9"]
+
+
+class TestProtectedPrompt:
+    """validate_answer() with the prompt to protect as a parameter (spec 007 T7)."""
+
+    @pytest.mark.parametrize("leak", [
+        f"My reference is {AGENT_LEAK_MARKER.upper()}.",
+        "It says: USE date_from and  date_to only when the question names a time.",
+    ], ids=["marker", "piece of the prompt"])
+    def test_a_leak_of_the_agent_prompt_is_removed(self, leak):
+        """Spec 007 AC-5.7: the filter covers the agent's own prompt. The marker alone counts
+        too: it is shorter than the 40 characters that the filter compares."""
+        answer = llm_answer((leak, ["c1"]), ("On Tuesday.", ["c1"]))
+
+        result = validate_answer(answer, LABELS, AGENT_SYSTEM_PROMPT)
+
+        assert [s.text for s in result.statements] == ["On Tuesday."]
+        assert result.filtered == 1
+
+    def test_the_default_protects_the_prompt_of_ask(self):
+        """Spec 007 AC-1.1: /ask, which passes no prompt, keeps the filter it had: the agent's
+        marker means nothing to it."""
+        answer = llm_answer((LEAK_MARKER, ["c1"]), (AGENT_LEAK_MARKER, ["c1"]))
+
+        result = validate_answer(answer, LABELS)
+
+        assert [s.text for s in result.statements] == [AGENT_LEAK_MARKER]
+
+    def test_a_prompt_without_a_marker_is_an_error(self):
+        """Spec 007 AC-5.7: a new prompt that forgets its marker would lose half of the filter
+        without a sign, so it fails at once."""
+        with pytest.raises(ValueError, match="marker"):
+            validate_answer(llm_answer(("On Tuesday.", ["c1"])), LABELS, "You are an agent.")

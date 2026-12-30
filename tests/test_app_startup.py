@@ -162,6 +162,31 @@ class TestLifespan:
         assert seen == {"generator": generator}
         assert calls == [1]
 
+    def test_app_starts_without_the_llm_of_the_agent(self, pg_engine, fake_loader, fake_embedder,
+                                                     monkeypatch):
+        """Spec 007 AC-1.5: without a key the API starts too, and /agent has no LLM (503)."""
+        monkeypatch.setattr(main.app.state, "agent_llm", "left over", raising=False)
+        seen = {}
+
+        run_lifespan(lambda: seen.update(llm=main.app.state.agent_llm))
+
+        assert seen == {"llm": None}
+
+    def test_the_llm_of_the_agent_is_created_once(self, pg_engine, fake_loader, fake_embedder,
+                                                  monkeypatch):
+        """Spec 007 AC-7.4: startup creates it and keeps it on app.state, where the tests can
+        replace it."""
+        calls = []
+        llm = object()
+        monkeypatch.setattr(main.app.state, "agent_llm", None, raising=False)
+        monkeypatch.setattr(main, "load_agent_llm", lambda: calls.append(1) or llm)
+        seen = {}
+
+        run_lifespan(lambda: seen.update(llm=main.app.state.agent_llm))
+
+        assert seen == {"llm": llm}
+        assert calls == [1]
+
 
 @pytest.fixture
 def load_model_calls(monkeypatch):
