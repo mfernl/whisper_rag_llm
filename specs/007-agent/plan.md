@@ -1,6 +1,6 @@
 # 007 — Plan: the agent
 
-- **Status:** Approved 2026-12-27 (P1-P4 in section 10 answered the same day, as recommended)
+- **Status:** Done 2026-12-31. Approved 2026-12-27 (P1-P4 in section 10 answered the same day, as recommended)
 - **Spec:** `specs/007-agent/spec.md` (approved 2026-12-27). This file is the **how**; it can change without changing the spec.
 - **Last updated:** 2026-12-31
 

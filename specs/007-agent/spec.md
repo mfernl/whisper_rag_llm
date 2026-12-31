@@ -1,6 +1,6 @@
 # 007 — Agent: questions that combine transcript content and metadata
 
-- **Status:** In progress: T1 to T10 done, T11 (close) open. Approved 2026-12-27 (Marco answered Q1-Q13 the same day, section 7)
+- **Status:** Done 2026-12-31 (T1 to T11; every row of section 5 passes). Approved 2026-12-27 (Marco answered Q1-Q13 the same day, section 7)
 - **Phase:** 7
 - **Issue / branch:** #14 · `007-agent` (the PR closes the issue)
 - **Last updated:** 2026-12-31
@@ -91,7 +91,7 @@ Dates are stored with a time zone and shown in UTC. **A session id is `<random>#
 - **Measured for `/ask`** (spec 006 section 5): 2200 input and 165 output tokens, 1.3 s and 0.0003 USD per question.
 
 ### 3.5 Memory
-Peak of 1852 MiB out of 2048 on a 30 MB upload (`docs/architecture.md` section 10): about 200 MiB to spare, and about 60 MB less on Cloud Run. Importing LangChain and Anthropic cost about 78 MiB (spec 006 plan, section 4.3); LangGraph's cost is unknown (AC-7.3).
+Peak of 1852 MiB out of 2048 on a 30 MB upload (`docs/architecture.md` section 10): about 200 MiB to spare, and about 60 MB less on Cloud Run. Importing LangChain and Anthropic cost about 78 MiB (spec 006 plan, section 4.3); LangGraph's cost is unknown (AC-7.3; measured on 2026-12-31: about 7 MiB, `docs/architecture.md` section 10).
 
 ## 4. Requirements and acceptance criteria
 
@@ -246,8 +246,8 @@ Test names are chosen in `tasks.md`. The last column names the task that closed 
 | AC-6.3 | Review of the file; a test checks its fields | Yes (T10) |
 | AC-6.4, AC-6.5 | By hand; result and decision recorded here | Yes (T10) |
 | AC-7.1 | Review | Yes (T1) |
-| AC-7.2 | Review | No |
-| AC-7.3 | By hand; result in `docs/architecture.md` section 10 | No |
+| AC-7.2 | Review of `docs/architecture.md` sections 5 and 6, and of spec 006 | Yes (T11) |
+| AC-7.3 | By hand; result in `docs/architecture.md` section 10 | Yes (T11, 2026-12-31: over 1950 MiB, also without the agent. Decided: a larger instance, 3 GiB) |
 | AC-7.4 | Existing `no_llm_key` fixture and review | Yes (T5) |
 
 ### Results

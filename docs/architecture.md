@@ -13,12 +13,12 @@ Each part is labelled **[current]** (already in the code), **[decided]** (agreed
 
 | Component | Role | Status |
 |---|---|---|
-| API (FastAPI + Uvicorn) | Auth, upload/real-time endpoints, `/ask` | [current, `/ask` since spec 006] |
+| API (FastAPI + Uvicorn) | Auth, upload/real-time endpoints, `/ask`, `/agent` | [current, `/ask` since spec 006, `/agent` since spec 007] |
 | Whisper `tiny` (in-process, CPU) | Audio → text with timestamps | [current] |
 | `multilingual-e5-small` (in-process, CPU) | Text → 384-dim vector | [current, since ADR 0009; MiniLM before] |
 | PostgreSQL + pgvector | Users, transcriptions, real-time sessions, chunks and their vectors | [current, written by the endpoints since spec 005] |
-| External LLM: Claude Haiku 5.5 (Anthropic API, ADR 0008) | Writes the answer from the retrieved text | [current, since spec 006] |
-| LangGraph agent | Picks between vector search and metadata (SQL) queries | [planned, Phase 7] |
+| External LLM: Claude Haiku 5.5 (Anthropic API, ADR 0008) | Writes the answer from the retrieved text; in `/agent`, also chooses the tools | [current, since spec 006] |
+| LangGraph agent (in-process, ADR 0010) | Runs the loop of `/agent`: the LLM picks between vector search and metadata queries, our code runs them | [current, since spec 007] |
 | Worker | Moves transcription/ingestion off the request path | [not planned: phase 9 cut on 2026-12-20] |
 
 ---
@@ -96,10 +96,27 @@ POST /ask {"question"} → token (401) → 1 to 500 characters (422) → LLM key
 
 ---
 
-## 5. Agent (Phase 7) [planned]
-A LangGraph agent wraps the question pipeline as tools:
-- `search_transcript`: the vector search from section 4.
-- `query_metadata`: SQL over transcription metadata (dates, durations, sessions…).
+## 5. Agent — `/agent` [current, since spec 007]
+For questions that name a day ("What did they say about the budget last Tuesday?"), are about the recordings themselves ("How many did I upload last week?"), or need two steps ("What does my longest recording say about engines?"). `/ask` stays as it is.
+```
+POST /agent {"question", "time_zone"} → token (401) → question and time zone (422) → LLM key set (503)
+  → the daily limit of /ask, shared (429); the question is counted now       (app/limits.py)
+  → system message: our fixed rules                                          (app/agent_prompt.py)
+    user message: calendar (today and the 14 days before) + question, as JSON  (app/dates.py)
+  → the LangGraph loop, at most 4 tool calls and 60 s (504)                  (app/agent.py)
+      llm ──(tool call)──► tools ──► llm ...                                 (app/agent_llm.py, app/agent_tools.py)
+       └───(answer)──► end
+  → validation, as in /ask                                                   (app/answers.py)
+  → {answered, statements, citations, steps}
+```
+- **Two tools, both only read:** `search_transcript` is the search of section 4 with optional filters by day and by recording; `query_metadata` runs fixed queries (count, total length, and the first 20 recordings; `app/recordings.py`). The LLM never writes SQL. Each call has its own read-only PostgreSQL transaction.
+- **The LLM decides, our code runs.** The LLM only gives a tool name and arguments. The code checks them, turns local days into UTC limits, and adds the owner filter. Who asks is in the run's hidden context, never in a message or in a tool's arguments, so a hidden order in a recording can't change it.
+- **Labels, not ids:** the LLM sees `c1` (fragment), `s1` (recording) and `q1` (query). A citation copies its values from the database. `steps` shows every tool call with the dates used, so a wrong "last Tuesday" is easy to see.
+- **An answer without any tool call is not accepted:** the LLM is asked once more, and that time the API forces a tool call. So a question makes at most 6 LLM calls. Not every Claude model accepts a forced call: check it before changing `LLM_MODEL` (plan of spec 007, section 3).
+- **Prompt injection:** checked with a fake LLM that obeys the attacker, and with the real one, 5 of 5 runs (spec 007 section 5).
+- **Ports and Adapters:** the loop depends on the `AgentLLM` protocol; `AnthropicAgentLLM` is the only code of the agent that knows Anthropic.
+- **Log:** one line per question with the tools, LLM calls, tokens, chunk ids and time; never the question or a text.
+- **Measured** (spec 007 section 5, second run): right tools and dates in 11 of 12 new questions, 11 of 12 right answers, 16 of 20 on the old ones, and 4 of 4 unanswerable ones without an answer. About 4 s and 0.001 USD per question, 3 times `/ask`.
 
 ---
 
@@ -109,11 +126,12 @@ A LangGraph agent wraps the question pipeline as tools:
 |---|---|---|
 | Audio | No | — |
 | Embeddings (vectors) | No | — (the model runs locally) |
-| Transcript text: the retrieved chunks (5 at most) + the question | **Yes** | Anthropic (Claude Haiku 5.5, ADR 0008) |
-| Usernames, source ids, times and similarities of the chunks | No | — (`/ask` adds the source and the times to the answer afterwards) |
+| Transcript text: the retrieved chunks (5 at most in `/ask`; 5 for each search in `/agent`) + the question | **Yes** | Anthropic (Claude Haiku 5.5, ADR 0008) |
+| Only `/agent`: dates, durations, types and states of the user's recordings, where each chunk starts, and today's date with the time zone | **Yes** | Anthropic (constitution section 5, v4.7.0) |
+| Usernames, source ids and similarities of the chunks | No | — (the source is added to the answer afterwards). `/ask` doesn't send the times of the chunks either |
 | Credentials and secrets | No | — |
 
-Nothing is sent if no chunk reaches the threshold or no key is set. Anthropic's inference runs "global", so the texts can leave the EU (spec 006 G7). The `/ask` endpoint description says what is sent and to whom; the README must say it too (constitution section 5, spec 010).
+Nothing is sent if no key is set. `/ask` also sends nothing if no chunk reaches the threshold; `/agent` always sends the question, because the LLM chooses the search. Anthropic's inference runs "global", so the texts can leave the EU (spec 006 G7). The descriptions of both endpoints say what is sent and to whom; the README must say it too (constitution section 5, spec 010).
 
 LangChain can also send prompts to LangSmith, but only if tracing is switched on (`LANGSMITH_TRACING`): never set it here.
 

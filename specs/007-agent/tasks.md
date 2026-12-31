@@ -1,6 +1,6 @@
 # 007 — Tasks
 
-- **Status:** Approved 2026-12-27. T1 to T10 done, T11 open
+- **Status:** Done 2026-12-31. Approved 2026-12-27
 - **Spec:** `specs/007-agent/spec.md` · **Plan:** `specs/007-agent/plan.md`
 - **Issue:** #14 · **Branch:** `007-agent` (the pull request says `Closes #14`)
 - **Last updated:** 2026-12-31
@@ -198,7 +198,8 @@
   - Spec 007: "Passes today?" for every criterion, status "Done".
   - Cheat sheet: the evaluation and live-test commands. `CLAUDE.md` section 4. The pull request description, ready for review.
 - **Done when:** the full suite passes locally and in CI; every criterion is Yes or names the by-hand run that checks it.
-- **Commit:** `docs(spec): close spec 007`
+- **Commits:** `docs: amend constitution to v4.8.0, 3 GiB of memory`, then `docs(spec): close spec 007`
+- **Done 2026-12-31:** the memory passed the limit of AC-7.3. In the first measurement with 2 GiB the server died during the third 30 MB upload. Five more measurements, two of them with the code of `main`, showed that the agent adds about 7 MiB and that the peak comes from the transcription. Decided: 3 GiB (ADR 0007, "Changes"; constitution v4.8.0); five uploads in a row then peaked at 2006 MiB. `docs/architecture.md` sections 1, 5, 6 and 10; the out-of-scope rows of specs 006 and 005 that pointed to `007-agent`; every traceability row is Yes. Final review of the branch's code: no bug found. Full suite: 702 passed, 0 skipped, 15 deselected (5 benchmarks, 10 live runs). CI runs when the branch is pushed.
 
 ---
 
