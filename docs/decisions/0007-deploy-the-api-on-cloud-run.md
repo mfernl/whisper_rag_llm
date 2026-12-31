@@ -1,6 +1,6 @@
 # 0007 — Deploy the API on Google Cloud Run instead of Render
 
-- Status: Accepted
+- Status: Accepted; point 3 changed on 2026-12-31 (3 GiB, see "Changes")
 - Date: 2026-12-15
 - Constitution: v4.0.1 → v4.1.0 (MINOR: section 2 changes the deployment target and its memory limit; it relaxes a constraint, so no existing spec becomes non-compliant)
 - Changes: `specs/000-vision.md` (the sections that say "deployed on Render", roadmap row 10), `docs/architecture.md` section 10 (the memory decision), `docs/spikes/render-memory-check.md` (clean-up), the notes for spec 010 (`CLAUDE.md` section 6)
@@ -55,6 +55,13 @@ Reasons:
 - **Spec 010 changes**: "README + CD to Render" becomes CD to Cloud Run. Running `alembic upgrade head && uvicorn ...` at startup still works (one instance at most), but the startup probe window (240 s by default) must cover the migration.
 - **Render clean-up** once the Cloud Run service works: delete the spike's web service and the throwaway admin; the database stays.
 - Constitution section 2 no longer holds the 512 MB limit; the new target and memory limit go there instead.
+
+## Changes
+**2026-12-31: 3 GiB instead of 2 GiB (point 3). 1 vCPU stays.** Constitution v4.7.0 → v4.8.0 (MINOR).
+- **Why:** with Whisper and `multilingual-e5-small`, several 30 MB uploads in a row reached 1922 of 2048 MiB, and once the server died (spec 007 AC-7.3, `docs/architecture.md` section 10). The code without the agent has the same peaks. With 3 GiB, five uploads in a row peaked at 2006 MiB.
+- **1 vCPU is still enough:** Cloud Run asks for 2 vCPU only above 4 GiB ([CPU limits](https://docs.cloud.google.com/run/docs/configuring/services/cpu)).
+- **Price:** the free tier covers about 33 hours of request time a month at Tier 1 prices instead of 50 (360,000 GiB-seconds ÷ 3 GiB), fewer in Frankfurt.
+- **Not chosen:** a smaller upload limit (about 15 MB), which would halve the longest recording; leaving it for spec 010, because the server could die meanwhile.
 
 ## Answered questions
 Answered by the developer on 2026-12-15:

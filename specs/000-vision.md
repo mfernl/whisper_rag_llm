@@ -53,5 +53,5 @@ Each phase has one spec folder, one GitHub issue, one branch and one pull reques
 | 6 | `/ask`: answers with cited fragments and timestamps | `specs/006-ask/` |
 | 7 | Agent combining transcript search and metadata queries | `specs/007-agent/` |
 | 8 | Answer quality evaluated with RAGAS | `specs/008-evaluation/` |
-| 9 | ~~Worker + multi-service Docker Compose~~ **Cut on 2026-12-20**: the API runs as one Cloud Run instance with 2 GiB (ADR 0007), ingestion already runs in a thread, and a queue (Celery + Redis) would add services the deployment doesn't need | — |
+| 9 | ~~Worker + multi-service Docker Compose~~ **Cut on 2026-12-20**: the API runs as one Cloud Run instance with 3 GiB (ADR 0007), ingestion already runs in a thread, and a queue (Celery + Redis) would add services the deployment doesn't need | — |
 | 10 | README + continuous deployment to Cloud Run (ADR 0007) | `specs/010-readme-cd/` |

@@ -20,13 +20,13 @@ services:
       - whisper-cache:/user_home/.cache/whisper
       - embeddings-cache:/user_home/.cache/embeddings # the embedding model, downloaded once (spec 005 AC-3.6)
     command: uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-    # 2 GiB and no swap (memswap_limit = memory limit), like Cloud Run (ADR 0007, spec 005 AC-7.1).
-    # Whisper tiny + MiniLM already use about 512 MiB right after startup.
+    # 3 GiB and no swap (memswap_limit = memory limit), like Cloud Run (ADR 0007, spec 005 AC-7.1).
+    # Several 30 MB uploads in a row can fill 2 GiB (docs/architecture.md section 10).
     deploy:
       resources:
         limits:
-          memory: 2G
-    memswap_limit: 2G
+          memory: 3G
+    memswap_limit: 3G
     env_file:
       - .env
     depends_on:

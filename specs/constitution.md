@@ -1,5 +1,5 @@
 # Constitution — whisper_rag_llm
-Version: 4.7.0 · Date: 2026-12-27
+Version: 4.8.0 · Date: 2026-12-31
 
 ## 1. Fixed stack
 Changing any of these elements requires opening a decision record (ADR) in `docs/decisions/`.
@@ -24,9 +24,9 @@ Exact versions are pinned in `requirements.txt` (and torch also in the `Dockerfi
 **LLM (Phases 6 to 8):** decided in ADR 0008 (v4.4.0, 2026-12-20); see the two LLM rows above. Only text (the question and the retrieved chunks) and, for the agent, recording metadata go to the provider (section 5, Third parties). The API key lives in `.env` locally and in Secret Manager on Cloud Run, never in git.
 
 ## 2. Constraints
-- Deployment (ADR 0007): the API on Google Cloud Run, region `europe-west3` (Frankfurt), **2 GiB of RAM and 1 vCPU per instance**, at most 1 instance, scale to zero, built from the repository's `Dockerfile` with the Whisper model inside the image. Secrets in Google Secret Manager. The database on Render's free Postgres (Frankfurt), which expires every 30 days: it is then recreated, and the deployed data is lost. Internet access is available.
+- Deployment (ADR 0007): the API on Google Cloud Run, region `europe-west3` (Frankfurt), **3 GiB of RAM and 1 vCPU per instance**, at most 1 instance, scale to zero, built from the repository's `Dockerfile` with the Whisper model inside the image. Secrets in Google Secret Manager. The database on Render's free Postgres (Frankfurt), which expires every 30 days: it is then recreated, and the deployed data is lost. Internet access is available.
 - Embeddings are generated with the model loaded in the memory of the Cloud Run service.
-- Memory: the container's writable file system is in memory, so files the API writes (uploaded audio) count against the 2 GiB. History: the API with Whisper tiny did not fit in Render's free 512 MB (OOM-killed while transcribing a 7-second file, locally on 2026-12-14 and on Render on 2026-12-15), which is why the target changed. With Whisper and the embedding model, the measured peak is 1852 of 2048 MiB (one 30 MB upload, 2026-12-26, ADR 0009). Method and numbers: `docs/architecture.md` section 10.
+- Memory: the container's writable file system is in memory, so files the API writes (uploaded audio) count against the 3 GiB. History: the API with Whisper tiny did not fit in Render's free 512 MB (OOM-killed while transcribing a 7-second file, locally on 2026-12-14 and on Render on 2026-12-15), which is why the target changed. With Whisper and the embedding model, 2 GiB were too tight for several 30 MB uploads in a row (peaks up to 1922 MiB, and one server that died, 2026-12-31), so the limit went from 2 to 3 GiB. With 3 GiB the measured peak is 2006 of 3072 MiB (five uploads in a row). Method and numbers: `docs/architecture.md` section 10.
 
 ## 3. Quality gates (Definition of Done)
 - A task is done when its tests and the whole suite are green.

@@ -214,7 +214,7 @@ checkout ─► Python 3.11 (pip cache) ─► ffmpeg ─► torch CPU ─► re
 - **Checked on 2026-12-14** (spec 004 T12): a pull request with a failing test showed "Merging is blocked"; a direct `git push` to `main` was rejected with `GH013: Repository rule violations` (required check `test`, changes must be made through a pull request).
 - **Renaming the job `test` breaks the rule**: pull requests would wait forever for a check that never comes. Rename it in the ruleset in the same change.
 
-## 10. Memory [512 MB: measured 2026-12-14 locally and 2026-12-15 on Render, Whisper tiny only · 2 GiB with Whisper and MiniLM: measured 2026-12-20, spec 005 T12 · 2 GiB with Whisper and e5: measured 2026-12-26, spec 006 T3b]
+## 10. Memory [512 MB: measured 2026-12-14 locally and 2026-12-15 on Render, Whisper tiny only · 2 GiB with Whisper and MiniLM: measured 2026-12-20, spec 005 T12 · 2 GiB with Whisper and e5: measured 2026-12-26, spec 006 T3b, and again 2026-12-31 with the agent, spec 007 T11 · **3 GiB, the limit since 2026-12-31**]
 
 **Result: the API does not fit in 512 MiB of RAM, locally or on Render's free plan.** Locally, with no swap, transcribing a 7-second file (`vanilla.wav`) makes the kernel kill the API (out-of-memory kill), with or without uvicorn's `--reload` (spec 004 R8, AC-8.1). Background on the terms (cgroups, anonymous memory, page cache, swap, exit code 137): [Docker: resource constraints](https://docs.docker.com/engine/containers/resource_constraints/) and [Linux kernel: cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html).
 
@@ -235,7 +235,7 @@ The same request (`PUT /upload` with `vanilla.wav`, Whisper `tiny`) on a Free we
 
 ### Decision
 
-**Decided 2026-12-15 (ADR 0007): the API moves to Google Cloud Run with 2 GiB and 1 vCPU per instance** (Frankfurt, at most 1 instance, Whisper baked into the image); the database stays on Render's free Postgres. Options that were weighed: transcribe in the Phase 9 worker, a lighter Whisper runtime, a paid Render plan, other free hosts (most also give 512 MB). On Cloud Run the container's writable file system is in memory, so uploaded audio counts against the 2 GiB. Measure again in spec 005, when MiniLM is added.
+**Decided 2026-12-15 (ADR 0007): the API moves to Google Cloud Run with 2 GiB and 1 vCPU per instance** (Frankfurt, at most 1 instance, Whisper baked into the image); the database stays on Render's free Postgres. **Since 2026-12-31 it is 3 GiB** (end of this section). Options that were weighed: transcribe in the Phase 9 worker, a lighter Whisper runtime, a paid Render plan, other free hosts (most also give 512 MB). On Cloud Run the container's writable file system is in memory, so uploaded audio counts against the 2 GiB. Measure again in spec 005, when MiniLM is added.
 
 ### On the 2 GiB target with Whisper and MiniLM (spec 005 T12, 2026-12-20)
 
@@ -272,6 +272,31 @@ The same request (`PUT /upload` with `vanilla.wav`, Whisper `tiny`) on a Free we
 - **For Cloud Run (spec 010):** the temp WAV was in memory here (`tmpfs`), as it will be there, but Starlette's spooled copy of the upload (about 30 MB) was not: expect about 1880 MiB. If that is too tight, raise the memory setting or lower the 30 MB limit; 2 GiB is the project's choice (ADR 0007), not Cloud Run's maximum.
 - **Times are not comparable** with the table above: this audio is different (three of the evaluation recordings joined) and other work ran on the computer during part of the test. Spec 010 must check the request timeout with 1 vCPU.
 - **Method:** as above, in a throwaway container and database, removed afterwards. **Limits:** the same, and only three big uploads.
+
+### With the agent (spec 007 T11, 2026-12-31)
+
+**Result: 2 GiB is too tight for 30 MB uploads, and the agent isn't the reason.** In one of six measurements the server closed the connection during the third big upload, without an answer. The same measurements with the code of `main`, without the agent, give the same peaks.
+
+`anon` + `shmem` in MiB, 2 GiB, no swap, production command. Each row is a new container and database; each number is one 30 MB upload (15.6 min of speech), in order.
+
+| Code | How it ran | Idle | Peak of each 30 MB upload |
+|---|---|---|---|
+| Agent | alone | 980 | 1605, **1922**, **server died** |
+| Agent | next to the row below | 981 | 1690, 1767, 1698, 1836, 1800 |
+| `main` | next to the row above | 975 | 1600, 1749, 1806, 1884, 1735 |
+| `main` | alone | 973 | 1495, 1710, 1882, 1841 |
+| Agent | alone | 980 | 1588, 1735, 1751, 1825 |
+| Agent, `MALLOC_ARENA_MAX=2` | alone | 980 | 1522, 1716, 1815, 1858 |
+
+- **The agent adds about 7 MiB.** LangGraph, the tools and the client are loaded at startup; an upload doesn't use them.
+- **The peak comes while Whisper transcribes,** not in the ingestion: in the last five rows, the highest value after the transcription was 1563 MiB.
+- **The first big uploads leave more memory in use** (about 1100 MiB before them, 1210 to 1570 after), so the third or fourth has the highest peak. The same file varies by up to 300 MiB between uploads.
+- **Limiting the allocator's arenas didn't help** (`MALLOC_ARENA_MAX=2`, [glibc](https://sourceware.org/glibc/manual/latest/html_node/Memory-Allocation-Tunables.html)).
+- **Why the server died is not proven.** An out-of-memory kill is the likely reason (Claude's judgment): the upload before it was 126 MiB below the limit. The script removed that container before its exit state was read; the later runs read it, and none of them died.
+- **Decision (2026-12-31, spec 007 AC-7.3): 3 GiB,** here and on Cloud Run (ADR 0007, "Changes"). Not chosen: smaller uploads, or waiting for spec 010.
+- **With 3 GiB, five uploads in a row** (agent, alone, idle 980 MiB): peaks 1628, 1782, 1939, **2006** and 1753 MiB, all answered with 200, no kill. That leaves about 1 GiB. **Not known:** whether the memory at rest stops growing after more uploads (it was 1647 MiB after the fifth).
+- **For Cloud Run (spec 010):** add about 30 MB for Starlette's copy of the upload, which was not in memory here.
+- **Method:** as above, in throwaway compose projects with their own database and copies of the model caches, removed afterwards. The audio is three of the evaluation recordings joined and cut to 29.98 MB.
 
 **Method:**
 - `docker compose up --build` on Docker Desktop 29.10.1 (WSL 2, cgroup v2), dev database migrated with `alembic upgrade head`. Runs 2 and 3 used a temporary override file (not committed) with `memswap_limit: 512m`, which sets RAM + swap = 512 MiB, so no swap; run 3 also replaced the command.
