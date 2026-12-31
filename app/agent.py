@@ -9,7 +9,7 @@ import operator
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timezone
 from typing import Annotated, Literal, TypedDict
 from zoneinfo import ZoneInfo
 
@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.agent_llm import AgentAnswer, AgentLLM
 from app.agent_prompt import AGENT_SYSTEM_PROMPT, build_question_message
-from app.agent_tools import Evidence, ToolResult, search_transcript
+from app.agent_tools import Evidence, ToolResult, query_metadata, search_transcript
 from app.answers import ValidatedAnswer, validate_answer
 from app.ask import CitationOut, StatementOut, format_time
 from app.dates import calendar_for
@@ -31,7 +31,7 @@ from app.embeddings import Embedder
 from app.limits import check_question_quota
 from app.llm import LLM_TIMEOUT_SECS, LLMProviderError, LLMTimeout
 from app.models import AskLog, User
-from app.retrieval import RetrievedChunk
+from app.recordings import RecordingState, RecordingType
 
 logger = logging.getLogger(__name__)
 
@@ -103,8 +103,10 @@ def call_llm(state: AgentState, runtime: Runtime[AgentContext]) -> dict:
     }
 
 
+# The agent's tools: exactly two, and both only read (AC-5.3).
+TOOLS = ("search_transcript", "query_metadata")
 # What the LLM reads when it asks for a tool that doesn't exist.
-UNKNOWN_TOOL = "Unknown tool: the only one is search_transcript."
+UNKNOWN_TOOL = f"Unknown tool: the only ones are {' and '.join(TOOLS)}."
 # And when one reply asks for more calls than the run has left.
 TOO_MANY_CALLS = "Not run: no tool calls are left. Answer with what you have."
 
@@ -126,6 +128,10 @@ def run_tools(state: AgentState, runtime: Runtime[AgentContext]) -> dict:
                                          embedder=runtime.context.embedder,
                                          username=runtime.context.username,
                                          zone=runtime.context.zone)
+        elif tool["name"] == "query_metadata":
+            response = query_metadata(tool["args"], evidence,
+                                      username=runtime.context.username,
+                                      zone=runtime.context.zone)
         else:
             response = ToolResult(content=UNKNOWN_TOOL, evidence=evidence, error=UNKNOWN_TOOL)
 
@@ -193,11 +199,42 @@ def make_run_context(username: str, is_admin: bool, *, zone: ZoneInfo, llm: Agen
         clock=clock)   # the nodes compare the deadline with this same clock
 
 
+# The three kinds of citation (AC-6.1). `kind` says which one it is, so a client knows the fields
+# to expect. The owner of a fragment or a recording is only for admins: exclude_if hides the field
+# when it is None, so a normal user never sees it.
+
 class FragmentCitation(CitationOut):
-    """One cited fragment: the citation of /ask, plus `kind`. T8 adds two more kinds."""
+    """What was said (c1): the citation of /ask, plus `kind`."""
     kind: Literal["fragment"]
-    # Not shown when it is None, so a normal user never sees the field.
     username: str | None = Field(default=None, exclude_if=lambda owner: owner is None)
+
+
+class RecordingCitation(BaseModel):
+    """One recording (s1): its date, its duration and whether it can be searched."""
+    kind: Literal["recording"]
+    id: str
+    source_type: RecordingType
+    source_id: str
+    created_at: datetime
+    duration_ms: int
+    state: RecordingState
+    username: str | None = Field(default=None, exclude_if=lambda owner: owner is None)
+
+
+class QueryCitation(BaseModel):
+    """One question to the database (q1): its filters, null if not used, and its totals. It is
+    what "you uploaded nothing last Tuesday" cites, because there is no recording to cite."""
+    kind: Literal["query"]
+    id: str
+    date_from: date | None
+    date_to: date | None
+    type: RecordingType | None
+    total_recordings: int
+    total_duration_ms: int
+
+
+Citation = Annotated[FragmentCitation | RecordingCitation | QueryCitation,
+                     Field(discriminator="kind")]
 
 
 class AgentResponse(BaseModel):
@@ -205,35 +242,47 @@ class AgentResponse(BaseModel):
     `answered` is false (AC-1.3)."""
     answered: bool
     statements: list[StatementOut]
-    citations: list[FragmentCitation]
+    citations: list[Citation]
     steps: list[ToolStep]
 
 
 def check_answer(state: AgentState) -> ValidatedAnswer:
     """What can be trusted of the LLM's answer, at the end of a run (AC-5.7)."""
-    # Only fragments can be cited: a recording (s1) can't, until T8.
-    return validate_answer(state["answer"], set(state["evidence"].chunks), AGENT_SYSTEM_PROMPT)
+    return validate_answer(state["answer"], state["evidence"].labels(), AGENT_SYSTEM_PROMPT)
 
 
-def _cite(label: str, chunk: RetrievedChunk, *, is_admin: bool) -> FragmentCitation:
+def _cite(label: str, evidence: Evidence, *, is_admin: bool) -> Citation:
     """The citation of one label. Every value comes from the database, never from the LLM's text
     (AC-6.2)."""
-    return FragmentCitation(kind="fragment", id=label, source_type=chunk.source_type,
-                            source_id=chunk.source_id, start_ms=chunk.start_ms,
-                            end_ms=chunk.end_ms, start=format_time(chunk.start_ms),
-                            text=chunk.text, username=chunk.owner if is_admin else None)
+    if label in evidence.chunks:
+        chunk = evidence.chunks[label]
+        return FragmentCitation(kind="fragment", id=label, source_type=chunk.source_type,
+                                source_id=chunk.source_id, start_ms=chunk.start_ms,
+                                end_ms=chunk.end_ms, start=format_time(chunk.start_ms),
+                                text=chunk.text, username=chunk.owner if is_admin else None)
+    if label in evidence.sources:
+        recording = evidence.sources[label]
+        return RecordingCitation(kind="recording", id=label, source_type=recording.type,
+                                 source_id=recording.id,
+                                 # In UTC, as GET /transcriptions gives it.
+                                 created_at=recording.date.astimezone(timezone.utc),
+                                 duration_ms=recording.duration_ms, state=recording.state,
+                                 username=recording.owner if is_admin else None)
+    query = evidence.queries[label]
+    return QueryCitation(kind="query", id=label, date_from=query.date_from, date_to=query.date_to,
+                         type=query.type, total_recordings=query.total_recordings,
+                         total_duration_ms=query.total_duration_ms)
 
 
 def build_response(state: AgentState, answer: ValidatedAnswer, *, is_admin: bool) -> AgentResponse:
     """The final state as the user sees it. `answer` is what check_answer() returned."""
-    chunks = state["evidence"].chunks
     # Each cited label once, in order of first use (a dict keeps the insertion order).
     cited = dict.fromkeys(label for s in answer.statements for label in s.citation_ids)
     return AgentResponse(
         answered=answer.answered,
         statements=[StatementOut(text=s.text, citations=s.citation_ids)
                     for s in answer.statements],
-        citations=[_cite(label, chunks[label], is_admin=is_admin) for label in cited],
+        citations=[_cite(label, state["evidence"], is_admin=is_admin) for label in cited],
         steps=state["steps"])
 
 
@@ -243,8 +292,7 @@ def _log_run(state: AgentState, started: float, *, answer: ValidatedAnswer | Non
     Only names, ids and counts: never the question, a search text, a fragment or the answer.
     `started` comes from time.perf_counter()."""
     # The LLM writes the name of an unknown tool, so that name is a text too.
-    tools = [step.tool if step.tool == "search_transcript" else "unknown"
-             for step in state["steps"]]
+    tools = [step.tool if step.tool in TOOLS else "unknown" for step in state["steps"]]
     # llm_calls are the calls that answered: a call that failed gives no tokens.
     line = (f"tools={tools} llm_calls={len(state['usage'])} "
             f"input_tokens={sum(u.input_tokens for u in state['usage'])} "

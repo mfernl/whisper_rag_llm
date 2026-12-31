@@ -11,6 +11,7 @@ from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
 import app.agent_llm as agent_llm
+from app.agent import TOOLS
 from app.agent_llm import AgentAnswer, AnthropicAgentLLM, load_agent_llm
 from app.llm import LLMProviderError, LLMTimeout
 
@@ -61,34 +62,43 @@ def test_reads_the_final_answer(fake_anthropic):
     assert (step.input_tokens, step.output_tokens) == (900, 60)
 
 
-def test_request_has_the_tool_and_the_format(fake_anthropic):
-    """Spec 007 AC-4.6, AC-5.1: the tool goes with `strict`, one call at a time, next to the
-    format of the answer, and it has no field for a user."""
+def test_request_has_the_two_tools_and_the_format(fake_anthropic):
+    """Spec 007 AC-4.6, AC-5.1, AC-5.3: exactly two tools go with `strict`, one call at a time,
+    next to the format of the answer, and neither has a field for a user."""
     fake_anthropic.reply(text(json.dumps(ANSWER)))
 
     next_step(fake_anthropic)
 
     [request] = fake_anthropic.requests
-    [tool] = request["tools"]
-    assert (tool["name"], tool["strict"]) == ("search_transcript", True)
-    assert set(tool["input_schema"]["properties"]) == {"text", "date_from", "date_to",
-                                                       "recording"}
+    assert {tool["name"]: set(tool["input_schema"]["properties"]) for tool in request["tools"]} == {
+        "search_transcript": {"text", "date_from", "date_to", "recording"},
+        "query_metadata": {"date_from", "date_to", "type", "order"}}
+    assert [tool["strict"] for tool in request["tools"]] == [True, True]
     assert request["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}
     answer_format = request["output_config"]["format"]
     assert answer_format["type"] == "json_schema"
     assert set(answer_format["schema"]["properties"]) == {"answered", "statements"}
 
 
-def test_last_call_cannot_use_the_tool(fake_anthropic):
-    """Spec 007 AC-4.2: with allow_tools=False the LLM can't call a tool, but the tool stays in
-    the request, because the history mentions it. "none" takes no other field."""
+def test_the_tools_sent_are_the_ones_that_run(fake_anthropic):
+    """Spec 007 AC-5.3: the names that the LLM gets are those that the graph knows."""
+    fake_anthropic.reply(text(json.dumps(ANSWER)))
+
+    next_step(fake_anthropic)
+
+    assert tuple(tool["name"] for tool in fake_anthropic.requests[0]["tools"]) == TOOLS
+
+
+def test_last_call_cannot_use_the_tools(fake_anthropic):
+    """Spec 007 AC-4.2: with allow_tools=False the LLM can't call a tool, but both stay in the
+    request, because the history mentions them. "none" takes no other field."""
     fake_anthropic.reply(text(json.dumps(ANSWER)))
 
     step = next_step(fake_anthropic, allow_tools=False)
 
     [request] = fake_anthropic.requests
     assert request["tool_choice"] == {"type": "none"}
-    assert [tool["name"] for tool in request["tools"]] == ["search_transcript"]
+    assert [tool["name"] for tool in request["tools"]] == ["search_transcript", "query_metadata"]
     assert "format" in request["output_config"]
     assert step.answer == AgentAnswer.model_validate(ANSWER)
 

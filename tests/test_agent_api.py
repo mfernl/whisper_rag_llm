@@ -2,7 +2,7 @@
 import json
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -13,15 +13,17 @@ from app import agent
 from app.agent import RUN_TIMEOUT_SECS, AgentState, ToolStep
 from app.agent_llm import AgentAnswer
 from app.agent_prompt import AGENT_LEAK_MARKER, AGENT_SYSTEM_PROMPT
-from app.agent_tools import INVALID_ARGUMENTS, Evidence
+from app.agent_tools import INVALID_ARGUMENTS, Evidence, ToolResult
 from app.limits import DAILY_QUESTION_LIMIT
 from app.llm import LLMProviderError, LLMTimeout
 from app.models import AskLog
 from app.retrieval import RetrievedChunk
 from tests.helpers import bearer
 from tests.test_agent import FakeSearch, make_state
-from tests.test_agent_tools import QueryEmbedder, make_source
+from tests.test_agent_tools import QueryEmbedder, make_query, make_source
 from tests.test_retrieval import add_batch, add_chunk
+from tests.test_transcriptions import add_batch as add_upload
+from tests.test_transcriptions import add_session as add_meeting
 
 MADRID = ZoneInfo("Europe/Madrid")
 QUESTION = "What did they say about the budget last Tuesday?"
@@ -134,7 +136,8 @@ WRONG_CALL = ToolStep(tool="search_transcript", results=0, error=INVALID_ARGUMEN
 
 def final_state(*statements, answered=True, steps=(SEARCH,)):
     """Supports spec 007 T7: the end of a run that found three fragments (c1, c2, and c3 from a
-    real-time session) and one recording (s1). The answer is given as (text, labels) pairs."""
+    real-time session), one recording (s1) and one query (q1). The answer is given as (text,
+    labels) pairs."""
     evidence = Evidence()
     for number, kind in enumerate(["batch", "batch", "session"], start=1):
         evidence, _ = evidence.add_chunk(RetrievedChunk(
@@ -142,6 +145,7 @@ def final_state(*statements, answered=True, steps=(SEARCH,)):
             source_id=f"{kind}-{number}", start_ms=number * 210_000,
             end_ms=number * 210_000 + 30_000, similarity=0.9, owner="articuno"))
     evidence, _ = evidence.add_source(make_source())
+    evidence, _ = evidence.add_query(make_query())
     answer = AgentAnswer.model_validate({"answered": answered, "statements": [
         {"text": text, "citation_ids": labels} for text, labels in statements]})
     return make_state(evidence=evidence, answer=answer, steps=list(steps))
@@ -182,21 +186,40 @@ def test_only_the_cited_fragments_in_order_of_first_use():
         ("c1", "fragment 1", "batch", "batch-1", "03:30")]
 
 
-def test_only_an_admin_sees_the_owner():
-    """Spec 007 AC-6.2: the owner is in the citation of an admin. For a user the field isn't
-    there at all."""
-    state = final_state(("It was cut.", ["c1"]))
+def test_one_citation_of_each_kind():
+    """Spec 007 AC-6.1, AC-6.2: a fragment, a recording and a query, each with its own fields. The
+    LLM's text has a wrong count and a wrong date; the citations have the right ones."""
+    state = final_state(("You uploaded 99 recordings.", ["q1"]),
+                        ("The longest one is from 1 January.", ["s1", "c1"]))
+
+    response = respond(state)
+
+    assert [s["citations"] for s in response["statements"]] == [["q1"], ["s1", "c1"]]
+    query, recording, fragment = response["citations"]
+    assert query == {"kind": "query", "id": "q1", "date_from": "2026-12-14",
+                     "date_to": "2026-12-20", "type": None, "total_recordings": 3,
+                     "total_duration_ms": 965_000}
+    assert recording == {"kind": "recording", "id": "s1", "source_type": "batch",
+                         "source_id": "b1", "created_at": "2026-12-15T00:00:00Z",
+                         "duration_ms": 346_000, "state": "searchable"}
+    assert (fragment["kind"], fragment["id"]) == ("fragment", "c1")
+
+
+@pytest.mark.parametrize("label", ["c1", "s1"])
+def test_only_an_admin_sees_the_owner(label):
+    """Spec 007 AC-6.2: the owner of a fragment or a recording is in the citation of an admin. For
+    a user the field isn't there at all."""
+    state = final_state(("It was cut.", [label]))
 
     assert respond(state, is_admin=True)["citations"][0]["username"] == "articuno"
     assert "username" not in respond(state)["citations"][0]
 
 
 def test_what_the_llm_invents_is_removed():
-    """Spec 007 AC-5.7: an invented label (c9) goes away, and so does a statement that cites
-    nothing real. A recording (s1) was found in this run, but it can't be cited until T8. The
-    counts are for the log."""
-    state = final_state(("It was cut.", ["c9", "c1"]), ("Invented.", ["c9"]),
-                        ("It is from Tuesday.", ["s1"]), ("Uncited.", []))
+    """Spec 007 AC-5.7: invented labels of the three kinds go away, and so does a statement that
+    cites nothing real. The counts are for the log."""
+    state = final_state(("It was cut.", ["c9", "c1"]), ("Invented.", ["s9"]),
+                        ("Invented too.", ["q9"]), ("Uncited.", []))
 
     answer = agent.check_answer(state)
     response = respond(state)
@@ -335,6 +358,19 @@ def test_run_logs_no_text(run, fake_agent_llm, caplog):
     assert "tools=['search_transcript', 'unknown']" in line
     for private in ("SECRET", QUESTION, "a chunk", "articuno"):
         assert private not in line
+
+
+def test_run_logs_the_metadata_tool(run, fake_agent_llm, monkeypatch, caplog):
+    """Spec 007 AC-4.7: the second tool is in the line with its own name."""
+    def fake_query(arguments, evidence, **context):
+        return ToolResult(content="the list", evidence=evidence)
+    monkeypatch.setattr(agent, "query_metadata", fake_query)
+    fake_agent_llm.will_call(("query_metadata", {}))
+    fake_agent_llm.will_answer()
+
+    run()
+
+    assert "tools=['query_metadata']" in log_line(caplog)[1]
 
 
 def test_a_leak_makes_the_line_a_warning(run, fake_agent_llm, caplog):
@@ -509,14 +545,108 @@ class TestEndpoint:
         assert (fake_agent_llm.calls, questions(db_session)) == ([], [])
 
     def test_description_says_what_leaves_the_server(self):
-        """Spec 007 AC-1.6 (part; T8 adds the durations, types and states), AC-4.5: the OpenAPI
-        text names the provider, what is sent, what isn't, and the shared limit."""
+        """Spec 007 AC-1.6, AC-4.5: the OpenAPI text names the provider, what is sent, what isn't,
+        and the shared limit."""
         text = main.app.openapi()["paths"]["/agent"]["post"]["description"]
 
         assert "Anthropic (Claude Haiku 5.5)" in text
-        assert "your question, the retrieved transcript fragments and the dates" in text
+        assert ("your question, the retrieved transcript fragments and the dates, durations, types "
+                "and states of your recordings") in text
         assert "Audio, embeddings, usernames and source ids are not sent" in text
         assert "100 questions per user and UTC day, together with /ask (429)" in text
+
+
+class TestMetadata:
+    """Questions about the recordings themselves, with the real tools and the test database."""
+
+    def test_a_count_cites_its_query(self, agent_client, user_headers, other_user, db_session,
+                                     fake_agent_llm):
+        """Spec 007 AC-3.2, AC-5.2, AC-6.1, AC-6.2: the LLM writes a wrong count and a wrong date.
+        The citations have the right ones, and nothing of zapdos is counted."""
+        moment = datetime(2026, 12, 22, 9, tzinfo=timezone.utc)
+        add_upload(db_session, "articuno", "b1", moment, duration_ms=60_000)
+        add_meeting(db_session, "articuno", "7#articuno", moment + timedelta(hours=1),
+                    closed_at=moment + timedelta(hours=2), request_durations_ms=(5000, 6000),
+                    status="failed")
+        add_upload(db_session, "zapdos", "b2", moment)
+        db_session.commit()
+        dates = {"date_from": "2026-12-21", "date_to": "2026-12-27"}
+        fake_agent_llm.will_call(("query_metadata", dates))
+        fake_agent_llm.will_answer(("You uploaded 99 recordings.", ["q1"]),
+                                   ("The last one is from 1 January.", ["s1"]))
+
+        response = post(agent_client, user_headers)
+
+        assert response.status_code == 200
+        assert response.json()["citations"] == [
+            {"kind": "query", "id": "q1", **dates, "type": None, "total_recordings": 2,
+             "total_duration_ms": 71_000},
+            {"kind": "recording", "id": "s1", "source_type": "session", "source_id": "7#articuno",
+             "created_at": "2026-12-22T10:00:00Z", "duration_ms": 11_000, "state": "failed"}]
+        assert response.json()["steps"] == [
+            {"tool": "query_metadata", "arguments": {**dates, "order": "newest"}, "results": 2,
+             "error": None}]
+
+    def test_no_recordings_is_an_answer(self, agent_client, user_headers, fake_agent_llm):
+        """Spec 007 AC-6.1: "you uploaded nothing" has no recording to cite, so it cites the query.
+        Without that, our own check would delete the statement."""
+        fake_agent_llm.will_call(("query_metadata", {"date_from": "2026-12-22",
+                                                     "date_to": "2026-12-22"}))
+        fake_agent_llm.will_answer(("You uploaded nothing.", ["q1"]))
+
+        response = post(agent_client, user_headers).json()
+
+        assert response["answered"] is True
+        [citation] = response["citations"]
+        assert (citation["kind"], citation["total_recordings"], citation["total_duration_ms"]) == (
+            "query", 0, 0)
+
+    def test_what_my_longest_recording_says(self, agent_client, user_headers, db_session,
+                                            fake_agent_llm):
+        """Spec 007 AC-2.1, AC-3.4: two steps. The query finds the longest recording, and the
+        search uses its label, so a better fragment of another recording stays out. No message to
+        the LLM has a real id or the username."""
+        moment = datetime(2026, 12, 22, 9, tzinfo=timezone.utc)
+        add_meeting(db_session, "articuno", "7#articuno", moment, closed_at=moment,
+                    request_durations_ms=(900_000,), status="done")
+        add_upload(db_session, "articuno", "upload-1", moment, duration_ms=1000)
+        add_chunk(db_session, 0.90, "The engine has four strokes.", session_id="7#articuno")
+        add_chunk(db_session, 0.95, "Another engine.", batch_id="upload-1")
+        db_session.commit()
+        fake_agent_llm.will_call(("query_metadata", {"order": "longest"}))
+        fake_agent_llm.will_call(("search_transcript", {"text": "engines", "recording": "s1"}))
+        fake_agent_llm.will_answer(("It has four strokes.", ["c1", "s1"]))
+
+        response = post(agent_client, user_headers).json()
+
+        assert [(c["kind"], c["source_id"]) for c in response["citations"]] == [
+            ("fragment", "7#articuno"), ("recording", "7#articuno")]
+        assert [(s["tool"], s["results"]) for s in response["steps"]] == [
+            ("query_metadata", 2), ("search_transcript", 1)]
+        sent = " ".join(str(message.content) for call in fake_agent_llm.calls
+                        for message in call["messages"])
+        assert "The engine has four strokes." in sent
+        for private in ("articuno", "7#", "upload-1"):
+            assert private not in sent
+
+    def test_an_admin_counts_everybodys(self, agent_client, admin, user, other_user, db_session,
+                                        fake_agent_llm):
+        """Spec 007 AC-5.2, AC-6.2: the recordings of every user, with the owner only in the
+        citations and never in what the LLM reads."""
+        from app.auth import create_access_token
+        moment = datetime(2026, 12, 22, 9, tzinfo=timezone.utc)
+        add_upload(db_session, "articuno", "b1", moment)
+        add_upload(db_session, "zapdos", "b2", moment - timedelta(hours=1))
+        db_session.commit()
+        fake_agent_llm.will_call(("query_metadata", {}))
+        fake_agent_llm.will_answer(("There are two.", ["q1", "s1", "s2"]))
+
+        response = post(agent_client, bearer(create_access_token(admin.username))).json()
+
+        query, first, second = response["citations"]
+        assert query["total_recordings"] == 2
+        assert (first["username"], second["username"]) == ("articuno", "zapdos")
+        assert "zapdos" not in str(fake_agent_llm.calls[-1]["messages"])
 
 
 class TestFailures:

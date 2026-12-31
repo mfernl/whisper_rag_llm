@@ -146,7 +146,7 @@
 
 ### T8. `query_metadata` and its two citations
 - **Closes:** AC-1.6, AC-3.1, AC-3.2, AC-3.3, AC-3.4, AC-3.5, AC-3.7, AC-3.9, AC-5.1, AC-5.2, AC-5.3, AC-5.4, AC-6.1, AC-6.2 · **Depends on:** T7.
-- **Files:** `app/recordings.py`, `app/agent_tools.py`, `app/agent_prompt.py`, `app/agent.py`, `app/main.py`, `tests/test_recordings.py`, and the agent's test files.
+- **Files:** `app/recordings.py`, `app/agent_tools.py`, `app/agent_prompt.py`, `app/agent_llm.py`, `app/agent.py`, `app/main.py`, `tests/test_recordings.py`, and the agent's test files.
 - **Steps:**
   - Tests first, `find_recordings()` on the test database: each filter and each order; ties always in the same order; a batch and a session on the limits of a day; 21 recordings give a total of 21, the right total duration and 20 rows; an open session without requests has duration 0; no match gives 0 and 0, not `None`; user A never sees user B's, an admin sees both.
   - `app/recordings.py` (plan section 4.4): one `UNION ALL` subquery with the owner filter inside both halves, one query for the totals and one for the rows, both in the same read-only session. No SQL built from text.
@@ -156,6 +156,7 @@
   - The prompt gets the second tool and its rule (take counts and totals from the query, never count the list). Exactly two tools are bound. The OpenAPI description adds the metadata.
 - **Done when:** the tests pass; the graph's nodes and routing (T6) didn't change; the reviewed SQL is in the commit message body.
 - **Commit:** `feat(agent): query_metadata tool, recording and query citations`
+- **Done 2026-12-31:** 77 new tests (34 in `tests/test_recordings.py`); full suite 622 passed, 10 deselected. 53 wrong versions (no owner filter in one half, totals of the list instead of all the recordings, a batch taken as open, a real id shown, labels of one kind lost when another is added...) each fail at least one test. SQL reviewed: one `SELECT` for the totals and one for the list, the owner filter in both halves of the `UNION ALL`, every filter before `LIMIT`. The graph has the same nodes and arrows; `run_tools()` has one more branch, for the second tool. `Source` is now `Recording`, in `app/recordings.py`. Decided while writing it: the query citation and the tool's result also have `type`, because AC-6.1 asks for the filters used; the order is not a filter, so two orders of the same query share their `q` label; `results` in `steps` counts the listed recordings, and the total is in the citation. Known and accepted: the totals and the list are two statements, so an upload saved between them can be in only one of the two. Not run yet with the real LLM: the prompt changed, and T9 and T10 test it. **For T10:** check that the LLM calls `query_metadata` first for "my longest recording", and that it cites the query when there are no recordings.
 
 ### T9. The disobedient LLM and the live injection test
 - **Closes:** AC-5.8, AC-5.9 · **Depends on:** T8 (T7 if the spec is cut).

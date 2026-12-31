@@ -1,4 +1,4 @@
-"""Spec 007 T4: the labels of a run, and the search tool."""
+"""Spec 007 T4, T8: the labels of a run, and the two tools."""
 import json
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -6,12 +6,18 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import text
+from sqlalchemy.exc import InternalError
 
 from app import agent_tools
-from app.agent_tools import (DATE_OUT_OF_RANGE, INVALID_ARGUMENTS, REVERSED_DATES,
-                             UNKNOWN_RECORDING, Evidence, SearchArgs, Source, search_transcript)
+from app.agent_tools import (DATE_OUT_OF_RANGE, INVALID_ARGUMENTS, INVALID_QUERY,
+                             REVERSED_DATES, UNKNOWN_RECORDING, Evidence, MetadataArgs,
+                             MetadataQuery, SearchArgs, query_metadata, search_transcript)
+from app.recordings import Recording
 from app.retrieval import RetrievedChunk
 from tests.test_retrieval import QUERY, add_batch, add_chunk, add_session
+from tests.test_transcriptions import add_batch as add_upload
+from tests.test_transcriptions import add_session as add_meeting
 
 
 def make_chunk(chunk_id, similarity=0.9):
@@ -23,8 +29,16 @@ def make_chunk(chunk_id, similarity=0.9):
 
 def make_source(type="batch", id="b1"):
     """Supports spec 007 AC-3.4: a recording where only the type and the id matter."""
-    return Source(type=type, id=id, owner="articuno",
-                  date=datetime(2026, 12, 15, tzinfo=timezone.utc))
+    return Recording(type=type, id=id, owner="articuno",
+                     date=datetime(2026, 12, 15, tzinfo=timezone.utc), duration_ms=346_000,
+                     state="searchable")
+
+
+def make_query(**changes):
+    """Supports spec 007 AC-6.1: a query of one week that found 3 recordings."""
+    values = {"date_from": date(2026, 12, 14), "date_to": date(2026, 12, 20), "type": None,
+              "total_recordings": 3, "total_duration_ms": 965_000, **changes}
+    return MetadataQuery(**values)
 
 
 def test_two_chunks_two_recordings():
@@ -102,6 +116,36 @@ def test_adding_old_evidence_empty():
     assert (list(with_chunk.chunks), list(with_chunk.sources)) == (["c1"], [])
     assert (list(with_both.chunks), list(with_both.sources)) == (["c1"], ["s1"])
     assert (list(with_more.chunks), list(with_more.sources)) == (["c1", "c2"], ["s1"])
+
+
+def test_queries_have_their_own_labels():
+    """Spec 007 AC-6.1: q1, q2... The same filters with the same totals are the same query. With
+    another filter or another total it is a new one, because its citation says something else."""
+    evidence, first = Evidence().add_query(make_query())
+    evidence, again = evidence.add_query(make_query())
+    evidence, other_filter = evidence.add_query(make_query(type="session"))
+    evidence, other_total = evidence.add_query(make_query(total_recordings=4))
+
+    assert [first, again, other_filter, other_total] == ["q1", "q1", "q2", "q3"]
+    assert evidence.queries["q1"] == make_query()
+
+
+def test_adding_one_kind_keeps_the_others():
+    """Spec 007 AC-2.5: whatever is added last, no label of another kind is lost, and all of them
+    can be cited."""
+    for order in (("chunk", "source", "query"), ("query", "chunk", "source"),
+                  ("source", "query", "chunk")):
+        evidence = Evidence()
+        for kind in order:
+            if kind == "chunk":
+                evidence, _ = evidence.add_chunk(make_chunk(812))
+            elif kind == "source":
+                evidence, _ = evidence.add_source(make_source())
+            else:
+                evidence, _ = evidence.add_query(make_query())
+
+        assert evidence.labels() == {"c1", "s1", "q1"}
+
 
 @pytest.mark.parametrize("arguments", [
     {"text": "budget"},
@@ -351,3 +395,214 @@ def test_search_result_is_safe_json(db_session, user, read_only_on_test_db):
     assert json.loads(result.content)["note"] == agent_tools.UNTRUSTED_NOTE
     assert "x7f" not in result.content
     assert "articuno" not in result.content
+
+
+def test_search_completes_the_recording(db_session, user, read_only_on_test_db):
+    """Spec 007 AC-6.1: a recording found only by a search also has its duration and its state,
+    from the database, so it can be cited."""
+    add_batch(db_session, "articuno", "b1", NOON)   # 300 seconds, not ingested yet
+    add_chunk(db_session, 0.9, batch_id="b1")
+
+    result = run_search({"text": "budget"})
+
+    assert result.evidence.source("s1") == Recording(
+        type="batch", id="b1", owner="articuno", date=NOON, duration_ms=300_000, state="pending")
+
+
+# The metadata tool. Its queries are tested in tests/test_recordings.py.
+
+def test_metadata_args_defaults():
+    """Spec 007 AC-3.1: every argument is optional, and the newest recordings come first."""
+    args = MetadataArgs.model_validate({})
+
+    assert (args.date_from, args.date_to, args.type, args.order) == (None, None, None, "newest")
+
+
+@pytest.mark.parametrize("arguments, type, order", [
+    ({"type": "Batch", "order": "Longest"}, "batch", "longest"),
+    ({"type": "SESSION", "order": "oldest"}, "session", "oldest"),
+    ({"type": None}, None, "newest"),
+])
+def test_metadata_args_any_capitals(arguments, type, order):
+    """Spec 007 AC-5.4 (plan section 4.1): the LLM can change the capitals of a fixed value, and
+    it still means the same."""
+    args = MetadataArgs.model_validate(arguments)
+
+    assert (args.type, args.order) == (type, order)
+
+
+@pytest.mark.parametrize("arguments, wrong_field", [
+    ({"username": "zapdos"}, "username"),
+    ({"type": "meeting"}, "type"),
+    ({"type": 5}, "type"),
+    ({"order": "random"}, "order"),
+    ({"order": ["newest"]}, "order"),
+    ({"date_from": "2026-02-30"}, "date_from"),
+    ({"date_to": "last Tuesday"}, "date_to"),
+], ids=["unknown field", "unknown type", "type is a number", "unknown order", "order is a list",
+        "impossible date", "date in words"])
+def test_metadata_args_rejects(arguments, wrong_field):
+    """Spec 007 AC-5.4: the server refuses wrong arguments. A value that is not a text is also a
+    ValidationError, and not another error that would end as a 500."""
+    with pytest.raises(ValidationError) as error:
+        MetadataArgs.model_validate(arguments)
+
+    assert [problem["loc"] for problem in error.value.errors()] == [(wrong_field,)]
+
+
+def test_metadata_args_has_no_identity_field():
+    """Spec 007 AC-5.1: exactly these four fields, so none for a user, an owner or a role."""
+    schema = MetadataArgs.model_json_schema()
+
+    assert set(schema["properties"]) == {"date_from", "date_to", "type", "order"}
+    assert schema["additionalProperties"] is False
+
+
+def run_query(arguments, username="articuno", evidence=None):
+    """Supports spec 007 T8: one query_metadata call, from Madrid. Returns the result and what the
+    LLM reads, decoded."""
+    result = query_metadata(arguments, evidence or Evidence(), username=username, zone=MADRID)
+    return result, json.loads(result.content)
+
+
+def test_query_result(db_session, user, read_only_on_test_db):
+    """Spec 007 AC-3.2, AC-3.3, AC-3.5: the whole result. The dates are the local ones: the upload
+    was at 23:30 UTC on the 14th, 00:30 of the 15th in Madrid. The order is an argument, but not
+    a filter, so it isn't in the result."""
+    add_upload(db_session, "articuno", "b1", datetime(2026, 12, 14, 23, 30, tzinfo=timezone.utc),
+               duration_ms=346_000)
+    add_meeting(db_session, "articuno", "x1", NOON, request_durations_ms=(3_600_000, 5_000))
+    db_session.commit()   # the tool reads with its own session
+
+    result, read = run_query({"date_from": "2026-12-15", "date_to": "2026-12-15", "type": None,
+                              "order": "newest"})
+
+    assert read == {
+        "query": "q1", "date_from": "2026-12-15", "date_to": "2026-12-15", "type": None,
+        "total_recordings": 2, "total_duration": "1:05:51", "listed": 2, "list_is_cut": False,
+        "recordings": [
+            {"id": "s1", "type": "session", "date": "2026-12-15 13:00", "duration": "1:00:05",
+             "state": "open"},
+            {"id": "s2", "type": "batch", "date": "2026-12-15 00:30", "duration": "05:46",
+             "state": "searchable"}]}
+    assert (result.results, result.error) == (2, None)
+    assert result.arguments == {"date_from": "2026-12-15", "date_to": "2026-12-15",
+                                "order": "newest"}
+    assert result.evidence.queries["q1"] == MetadataQuery(
+        date_from=date(2026, 12, 15), date_to=date(2026, 12, 15), type=None, total_recordings=2,
+        total_duration_ms=3_951_000)
+    assert result.evidence.source("s2").id == "b1"
+
+
+def test_query_uses_every_argument(db_session, user, read_only_on_test_db):
+    """Spec 007 AC-3.1, AC-3.7: the dates, the type and the order reach the query."""
+    add_upload(db_session, "articuno", "day 14", NOON - timedelta(days=1), duration_ms=9000)
+    add_upload(db_session, "articuno", "short", NOON, duration_ms=1000)
+    add_upload(db_session, "articuno", "long", NOON - timedelta(hours=1), duration_ms=5000)
+    add_meeting(db_session, "articuno", "meeting", NOON, request_durations_ms=(7000,))
+    db_session.commit()
+
+    def found(**arguments):
+        result, read = run_query(arguments)
+        return [result.evidence.source(r["id"]).id for r in read["recordings"]]
+
+    assert found(date_from="2026-12-15", type="batch", order="longest") == ["long", "short"]
+    assert found(date_to="2026-12-14") == ["day 14"]
+    assert found(type="session") == ["meeting"]
+    assert found(order="Shortest") == ["short", "long", "meeting", "day 14"]
+
+
+def test_query_says_that_the_list_is_cut(db_session, user, read_only_on_test_db):
+    """Spec 007 AC-3.2: 21 recordings, 20 in the list. The LLM reads the real total and that the
+    list is cut; `steps` counts what was returned."""
+    for number in range(21):
+        add_upload(db_session, "articuno", f"b{number}", NOON - timedelta(days=number),
+                   duration_ms=60_000)
+    db_session.commit()
+
+    result, read = run_query({})
+
+    assert (read["total_recordings"], read["listed"], read["list_is_cut"]) == (21, 20, True)
+    assert read["total_duration"] == "21:00"
+    assert len(read["recordings"]) == result.results == 20
+
+
+def test_query_finds_nothing(db_session, user, read_only_on_test_db):
+    """Spec 007 AC-6.1: no recordings is not an error, and the query still has its label, so the
+    answer "you uploaded nothing" can cite it."""
+    result, read = run_query({"date_from": "2026-12-22", "date_to": "2026-12-22"})
+
+    assert (read["query"], read["total_recordings"], read["total_duration"]) == ("q1", 0, "00:00")
+    assert (read["recordings"], read["list_is_cut"]) == ([], False)
+    assert (result.results, result.error) == (0, None)
+    assert result.evidence.labels() == {"q1"}
+
+
+def test_query_and_search_share_the_labels(db_session, user, read_only_on_test_db):
+    """Spec 007 AC-2.5, AC-2.1: "my longest recording". The query calls it s1, the search uses
+    that label as its filter, and its fragment says s1 too. A better fragment of another recording
+    stays out."""
+    add_batch(db_session, "articuno", "b1", NOON)   # 300 seconds
+    add_upload(db_session, "articuno", "b2", NOON, duration_ms=1000)
+    add_chunk(db_session, 0.9, "from the longest", batch_id="b1")
+    add_chunk(db_session, 0.95, "from the other", batch_id="b2")
+
+    query, read = run_query({"order": "longest"})
+    longest = read["recordings"][0]["id"]
+    search = run_search({"text": "engines", "recording": longest}, evidence=query.evidence)
+
+    assert longest == "s1"
+    assert [(f["recording"], f["text"]) for f in fragments(search)] == [("s1", "from the longest")]
+    assert search.evidence.labels() == {"q1", "s1", "s2", "c1"}
+
+
+def test_query_only_the_askers_recordings(db_session, user, other_user, read_only_on_test_db):
+    """Spec 007 AC-5.2, AC-3.4: articuno never counts zapdos's recordings; an admin counts both.
+    The LLM never reads an id or an owner: a session id has the username in it."""
+    add_meeting(db_session, "articuno", "7#articuno", NOON, request_durations_ms=(1000,))
+    add_meeting(db_session, "zapdos", "8#zapdos", NOON, request_durations_ms=(2000,))
+    db_session.commit()
+
+    own, own_read = run_query({})
+    admin, admin_read = run_query({}, username=None)
+
+    assert (own_read["total_recordings"], own_read["total_duration"]) == (1, "00:01")
+    assert own.evidence.source("s1").owner == "articuno"
+    assert (admin_read["total_recordings"], admin_read["total_duration"]) == (2, "00:03")
+    for private in ("articuno", "zapdos", "7#", "8#"):
+        assert private not in own.content
+        assert private not in admin.content
+
+
+@pytest.mark.parametrize("arguments, sentence", [
+    ({"username": "zapdos"}, INVALID_QUERY),
+    ({"order": "random"}, INVALID_QUERY),
+    ({"date_from": "2026-12-20", "date_to": "2026-12-14"}, REVERSED_DATES),
+    ({"date_to": "9999-12-31"}, DATE_OUT_OF_RANGE),
+], ids=["unknown field", "unknown order", "reversed dates", "date without limits"])
+def test_query_wrong_call(monkeypatch, arguments, sentence):
+    """Spec 007 AC-3.9, AC-4.4, AC-5.4: a wrong call gives the LLM a fixed sentence, runs no query
+    and leaves the labels as they were."""
+    def no_query(*args, **kwargs):
+        raise AssertionError("a wrong call must not run a query")
+    monkeypatch.setattr(agent_tools, "find_recordings", no_query)
+    evidence, _ = Evidence().add_source(make_source())
+
+    result = query_metadata(arguments, evidence, username="articuno", zone=MADRID)
+
+    assert (result.content, result.error) == (sentence, sentence)
+    assert (result.results, result.arguments) == (0, {})
+    assert result.evidence == evidence
+
+
+@pytest.mark.parametrize("call", [lambda: run_search({"text": "budget"}), lambda: run_query({})],
+                         ids=["search_transcript", "query_metadata"])
+def test_both_tools_can_only_read(db_session, user, read_only_on_test_db, monkeypatch, call):
+    """Spec 007 AC-5.3: a bug that tried to write inside a tool fails in PostgreSQL."""
+    def write(db, *args, **kwargs):
+        db.execute(text("DELETE FROM batch_transcription"))
+    monkeypatch.setattr(agent_tools, "search_chunks", write)
+    monkeypatch.setattr(agent_tools, "find_recordings", write)
+
+    with pytest.raises(InternalError, match="read-only transaction"):
+        call()

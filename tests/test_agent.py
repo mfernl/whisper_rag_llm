@@ -17,7 +17,7 @@ from app.agent import (MAX_TOOL_CALLS, RUN_TIMEOUT_SECS, TOO_MANY_CALLS, UNKNOWN
 from app.agent_llm import AgentAnswer, LLMStep
 from app.agent_tools import INVALID_ARGUMENTS, Evidence, ToolResult
 from app.llm import LLM_TIMEOUT_SECS, LLMProviderError, LLMTimeout
-from tests.test_agent_tools import QueryEmbedder, make_chunk
+from tests.test_agent_tools import QueryEmbedder, make_chunk, make_source
 from tests.test_retrieval import add_batch, add_chunk
 
 RULES = SystemMessage("the rules", id="m1")
@@ -264,6 +264,32 @@ def test_tools_node_with_an_unknown_tool(fake_search):
         UNKNOWN_TOOL, "t1", "error")
     assert update["steps"] == [ToolStep(tool="delete_recording", arguments={}, results=0,
                                         error=UNKNOWN_TOOL)]
+
+
+def test_tools_node_runs_the_metadata_tool(monkeypatch):
+    """Spec 007 AC-3.1, AC-5.1: query_metadata gets its arguments from the LLM, the labels from
+    the state, and the user and the zone from the context. Its result goes the same three ways."""
+    calls = []
+    known, _ = Evidence().add_chunk(make_chunk(99))
+    found, _ = known.add_source(make_source())
+
+    def fake_query(arguments, evidence, **context):
+        calls.append((arguments, evidence, context))
+        return ToolResult(content="the list", evidence=found, results=1,
+                          arguments={"order": "longest"})
+
+    monkeypatch.setattr(agent, "query_metadata", fake_query)
+    state = asks_for(("query_metadata", {"order": "Longest"}))
+    state["evidence"] = known
+
+    update = run_tools_node(state)
+
+    assert calls == [({"order": "Longest"}, known,
+                      {"username": "articuno", "zone": ZoneInfo("Europe/Madrid")})]
+    assert [(m.content, m.status) for m in update["messages"]] == [("the list", "success")]
+    assert update["evidence"] == found
+    assert update["steps"] == [ToolStep(tool="query_metadata", arguments={"order": "longest"},
+                                        results=1, error=None)]
 
 
 def test_tools_node_with_two_calls(fake_search):

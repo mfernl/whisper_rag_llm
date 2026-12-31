@@ -492,13 +492,15 @@ class AgentRequest(AskRequest):
 
 @app.post("/agent", response_model=AgentResponse, description=(
     "Ask a question about your recordings that can also name a day, such as \"What did they say "
-    "about the budget last Tuesday?\". An agent decides what to search, and can search up to 4 "
-    "times. Every statement of the answer cites the fragments it comes from, and `steps` shows "
-    "the searches it made. If the recordings don't hold the answer, `answered` is false. Admins "
-    "ask about every user's recordings. "
-    "Sends your question, the retrieved transcript fragments and the dates of their recordings, "
-    "with today's date in your time zone, to Anthropic (Claude Haiku 5.5). Audio, embeddings, "
-    "usernames and source ids are not sent. "
+    "about the budget last Tuesday?\", or be about the recordings themselves, such as \"How many "
+    "did I upload last week?\". An agent decides what to search and what to count, with up to 4 "
+    "calls to its two tools, which only read. Every statement of the answer cites where it comes "
+    "from: a fragment, a recording or a query with its totals. `steps` shows the calls it made. If "
+    "the recordings don't hold the answer, `answered` is false. Admins ask about every user's "
+    "recordings. "
+    "Sends your question, the retrieved transcript fragments and the dates, durations, types and "
+    "states of your recordings, with today's date in your time zone, to Anthropic (Claude Haiku "
+    "5.5). Audio, embeddings, usernames and source ids are not sent. "
     "At most 500 characters, and a known time zone (422). At most 100 questions per user and UTC "
     "day, together with /ask (429). No LLM configured: 503; the LLM fails: 502; it takes too "
     "long, at most 60 seconds in total: 504."))

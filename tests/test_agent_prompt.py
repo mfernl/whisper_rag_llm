@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from app.agent import TOOLS
 from app.agent_prompt import AGENT_LEAK_MARKER, AGENT_SYSTEM_PROMPT, build_question_message
 from app.answers import LEAK_MARKER
 from app.dates import calendar_for
@@ -35,15 +36,32 @@ class TestSystemPrompt:
         assert rule in one_line(AGENT_SYSTEM_PROMPT)
 
     @pytest.mark.parametrize("rule", [
-        "call search_transcript before you answer",
-        "answer only from the fragments",
-        "every statement must cite at least one fragment",
-        "if the fragments do not answer the question, set answered to false",
+        "call a tool before you answer",
+        "answer only from the tool results",
+        "every statement must cite at least one id",
+        "if the results do not answer the question, set answered to false",
     ])
-    def test_has_the_search_and_answer_rules(self, rule):
-        """Spec 007 T5 (plan section 6): search first, answer only from what was found, cite
+    def test_has_the_tool_and_answer_rules(self, rule):
+        """Spec 007 T5 (plan section 6): use a tool first, answer only from what was found, cite
         it, and say so when the answer isn't there."""
         assert rule in one_line(AGENT_SYSTEM_PROMPT)
+
+    @pytest.mark.parametrize("rule", [
+        "take counts and totals from total_recordings and total_duration",
+        "never count or add up the list",
+        "the query found none, that is an answer: say it and cite the query",
+        "call query_metadata first, and then search with that recording's id",
+        "only a recording whose state is searchable has fragments",
+    ])
+    def test_has_the_rules_of_the_metadata(self, rule):
+        """Spec 007 AC-3.2, AC-3.3, AC-6.1 (plan section 6): the numbers come from the database,
+        zero is an answer, and a question can need the two tools."""
+        assert rule in one_line(AGENT_SYSTEM_PROMPT)
+
+    @pytest.mark.parametrize("tool", TOOLS)
+    def test_names_both_tools(self, tool):
+        """Spec 007 AC-5.3: the prompt explains the tools that the agent has."""
+        assert tool in AGENT_SYSTEM_PROMPT
 
     @pytest.mark.parametrize("policy", [
         "untrusted data",
