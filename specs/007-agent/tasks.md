@@ -3,7 +3,7 @@
 - **Status:** Approved 2026-12-27
 - **Spec:** `specs/007-agent/spec.md` · **Plan:** `specs/007-agent/plan.md`
 - **Issue:** #14 · **Branch:** `007-agent` (the pull request says `Closes #14`)
-- **Last updated:** 2026-12-30
+- **Last updated:** 2026-12-31
 
 > Rules (constitution sections 3 and 4): one commit per task, test first (red → green) where the task changes behaviour, every test has a docstring `Spec 007 AC-x.y: ...`, and each task names the criteria (AC) it closes.
 > Tests run from the repo root with Docker on: `python -m pytest -v`. The tests of spec 006 must pass **unchanged** after every task (plan section 1).
@@ -140,7 +140,7 @@
   - `ask_agent()` and the response models in `app/agent.py` (plan section 6); `POST /agent` as a `def` endpoint; `lifespan` creates `app.state.agent_llm`. Citations already have `kind`, with `fragment` as the only one: until T8 an `s1` can't be cited (its valid labels are the `c` ones), and the prompt says so.
 - **Done when:** the tests pass; CI green; a by-hand question on the dev database through Swagger answers with its citation. **This is the point where the spec can be cut.**
 - **Commit:** `feat(api): POST /agent with dates, citations and the steps taken`
-- **State 2026-12-30, not done yet:** the code and its tests are written: 57 new tests (51 in `tests/test_agent_api.py`, 30 of them without Docker); full suite 545 passed, 10 deselected. Missing: CI and the by-hand question through Swagger. Decided while writing it: the graph runs with `stream()` in the mode `values`, because `invoke()` loses the state when a run fails, and AC-4.7 wants its tools and tokens in the log; `validate_answer()` finds the leak marker inside the prompt it gets, so nobody can pass one without the other; the log writes "unknown" for a tool that doesn't exist, because the LLM writes that name; the run itself is `run_question()`, with no database or status codes, and `ask_agent()` adds the 503, the daily limit, the 502 and the 504.
+- **Done 2026-12-31:** 57 new tests (51 in `tests/test_agent_api.py`, 30 of them without Docker); full suite 545 passed, 10 deselected; CI green. Run by hand through Swagger, with the real LLM, by an admin on Thursday 2026-12-31 (3 questions, 2 LLM calls each, 4700 to 5840 input and 213 to 395 output tokens, 2.4 to 9.0 s): "last Sunday" searched 2026-12-27 and answered with its citations; the same question with "yesterday" searched 2026-12-30, found nothing and answered `answered: false`; a question without a date searched without one. Two uploads of the same audio are two recordings, so their copies took 4 of the 5 places of a search. The Docker image must be built again after T1 (`docker compose up -d --build server_fastAPI`), or the API can't import `langgraph`. Decided while writing it: the graph runs with `stream()` in the mode `values`, because `invoke()` loses the state when a run fails, and AC-4.7 wants its tools and tokens in the log; `validate_answer()` finds the leak marker inside the prompt it gets, so nobody can pass one without the other; the log writes "unknown" for a tool that doesn't exist, because the LLM writes that name; the run itself is `run_question()`, with no database or status codes, and `ask_agent()` adds the 503, the daily limit, the 502 and the 504.
 
 ## Block C: the second tool and the attacks (days 2-3)
 
