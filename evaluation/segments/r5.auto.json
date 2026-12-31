@@ -1,0 +1,63 @@
+{
+  "recording": "r5",
+  "mode": "auto",
+  "whisper_model": "tiny",
+  "language": "es",
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 7.68,
+      "text": "Plato dos empezamos a reunión del equipo. Hoy os jueves 10 de diciembre, hoy tenemos"
+    },
+    {
+      "start": 7.68,
+      "end": 15.0,
+      "text": "tres temas, la demo, el presupuesto y la página web. Primero la demo, queremos hacer"
+    },
+    {
+      "start": 15.0,
+      "end": 20.12,
+      "text": "antes en la vida, pero no hemos llegado a tiempo. Después de hablarlo hemos decidido"
+    },
+    {
+      "start": 20.12,
+      "end": 26.52,
+      "text": "hacer la demo el martes 10 y 9 de enero a la sonse de la mañana. Será por vídeo llamada"
+    },
+    {
+      "start": 26.52,
+      "end": 35.4,
+      "text": "y durar a media hora. Segundo el presupuesto, nos quedan 1.200 euros para todo el proyecto."
+    },
+    {
+      "start": 35.4,
+      "end": 42.0,
+      "text": "El servidor cuesta 30 euros al mes, así que podemos pagarlo sin problema. También hemos"
+    },
+    {
+      "start": 42.0,
+      "end": 46.24,
+      "text": "decidido no comprar un ordenador este año nuevo."
+    },
+    {
+      "start": 46.24,
+      "end": 53.04,
+      "text": "Tercero la página web, la primera versión estará solo en español, la versión"
+    },
+    {
+      "start": 53.04,
+      "end": 61.2,
+      "text": "en inglés, la haremos después de la demo. Para terminar las tareas, esta semana preparamos"
+    },
+    {
+      "start": 61.2,
+      "end": 67.04,
+      "text": "las preguntas de prueba y la semana que viene revisamos los textos de la página."
+    },
+    {
+      "start": 67.04,
+      "end": 73.64,
+      "text": "La próxima reunión es el jueves 10 y 7 a la misma hora. Gracias a todos y hasta luego."
+    }
+  ]
+}
