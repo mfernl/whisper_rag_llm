@@ -305,6 +305,7 @@ def test_run_with_two_searches(run, fake_agent_llm):
 
 def test_run_gets_the_question_and_its_day(run, fake_agent_llm):
     """Spec 007 AC-3.6: the LLM reads the question, and the calendar of `now` in the zone."""
+    fake_agent_llm.will_call(("search_transcript", {"text": "budget"}))
     fake_agent_llm.will_answer()
 
     run()
@@ -522,6 +523,7 @@ class TestEndpoint:
     def test_time_zone(self, agent_client, user_headers, fake_agent_llm, body, zone, today):
         """Spec 007 AC-1.2, AC-3.6: the calendar is the one of the time zone of the body, or of
         Madrid without one."""
+        fake_agent_llm.will_call(("search_transcript", {"text": "budget"}))
         fake_agent_llm.will_answer()
 
         assert post(agent_client, user_headers, **body).status_code == 200
@@ -707,6 +709,7 @@ class TestDailyLimit:
         db_session.add_all([AskLog(username=user.username, asked_at=NOW)
                             for _ in range(DAILY_QUESTION_LIMIT - 1)])
         db_session.commit()
+        fake_agent_llm.will_call(("search_transcript", {"text": "budget"}))
         fake_agent_llm.will_answer()
         assert post(agent_client, user_headers).status_code == 200
 
@@ -714,7 +717,7 @@ class TestDailyLimit:
         to_ask = agent_client.post("/ask", json={"question": QUESTION}, headers=user_headers)
 
         assert (to_agent.status_code, to_ask.status_code) == (429, 429)
-        assert len(fake_agent_llm.calls) == 1
+        assert len(fake_agent_llm.calls) == 2   # both for the first question
         assert len(questions(db_session)) == DAILY_QUESTION_LIMIT
 
 

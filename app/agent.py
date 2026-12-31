@@ -21,7 +21,7 @@ from langgraph.runtime import Runtime
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.agent_llm import AgentAnswer, AgentLLM
+from app.agent_llm import AgentAnswer, AgentLLM, LLMStep
 from app.agent_prompt import AGENT_SYSTEM_PROMPT, build_question_message
 from app.agent_tools import Evidence, ToolResult, query_metadata, search_transcript
 from app.answers import ValidatedAnswer, validate_answer
@@ -38,8 +38,8 @@ logger = logging.getLogger(__name__)
 # Limits of one question (AC-4.1 to AC-4.3).
 MAX_TOOL_CALLS = 4
 RUN_TIMEOUT_SECS = 60
-# LangGraph's own limit of steps, a second barrier. The longest run has 9: 5 calls to the LLM and
-# 4 to the tools. More than 12 means that our own count has a bug.
+# LangGraph's own limit of steps, a second barrier. The longest run has 9: the "llm" node 5 times
+# and the "tools" node 4 times. More than 12 means that our own count has a bug.
 RECURSION_LIMIT = 12
 
 
@@ -85,21 +85,33 @@ class AgentContext:
     clock: Callable[[], float] = time.monotonic   # the tests use a fake one, and don't wait
 
 
-def call_llm(state: AgentState, runtime: Runtime[AgentContext]) -> dict:
-    """The "llm" node: ask the LLM for its next step. Returns only the keys that change."""
+def _next_step(state: AgentState, context: AgentContext, *, force_tool: bool = False) -> LLMStep:
+    """One call to the LLM, with the time that the run has left."""
     # LLMTimeout and LLMProviderError are not caught: POST /agent turns them into 504 and 502.
-    context = runtime.context
     seconds_left = context.deadline - context.clock()
     if seconds_left <= 0:
         raise LLMTimeout("the question has used all its time")
     # With no tool calls left, this is the last call: the LLM has to answer.
-    step = context.llm.next_step(state["messages"],
+    return context.llm.next_step(state["messages"],
                                  allow_tools=len(state["steps"]) < MAX_TOOL_CALLS,
-                                 timeout=min(LLM_TIMEOUT_SECS, seconds_left))
+                                 timeout=min(LLM_TIMEOUT_SECS, seconds_left),
+                                 force_tool=force_tool)
+
+
+def call_llm(state: AgentState, runtime: Runtime[AgentContext]) -> dict:
+    """The "llm" node: ask the LLM for its next step. Returns only the keys that change."""
+    step = _next_step(state, runtime.context)
+    usage = [LLMUsage(step.input_tokens, step.output_tokens)]
+    # An answer before any tool call has no evidence, and it can be a wrong "I don't know". So it
+    # is thrown away, and the LLM is asked once more and has to use a tool (AC-1.4). An `if` and
+    # not a loop: there is never a third try.
+    if step.answer is not None and not state["steps"]:
+        step = _next_step(state, runtime.context, force_tool=True)
+        usage.append(LLMUsage(step.input_tokens, step.output_tokens))
     return {
         "messages": [step.message],
         "answer": step.answer,
-        "usage": [LLMUsage(step.input_tokens, step.output_tokens)],
+        "usage": usage,
     }
 
 
@@ -293,7 +305,8 @@ def _log_run(state: AgentState, started: float, *, answer: ValidatedAnswer | Non
     `started` comes from time.perf_counter()."""
     # The LLM writes the name of an unknown tool, so that name is a text too.
     tools = [step.tool if step.tool in TOOLS else "unknown" for step in state["steps"]]
-    # llm_calls are the calls that answered: a call that failed gives no tokens.
+    # llm_calls are the calls that answered: a call that failed gives no tokens. If the second try
+    # of call_llm() fails, the reply that it threw away is not counted either.
     line = (f"tools={tools} llm_calls={len(state['usage'])} "
             f"input_tokens={sum(u.input_tokens for u in state['usage'])} "
             f"output_tokens={sum(u.output_tokens for u in state['usage'])} "

@@ -29,12 +29,12 @@ def text(content):
     return {"type": "text", "text": content}
 
 
-def next_step(server, messages=HISTORY, allow_tools=True, timeout=5):
+def next_step(server, messages=HISTORY, allow_tools=True, timeout=5, force_tool=False):
     """Supports spec 007 T5: one step of the real adapter, against the fake server."""
     chat_model = ChatAnthropic(model="claude-haiku-5-5", max_tokens=2048, effort="low",
                                max_retries=0, api_key="test-not-a-key", base_url=server.url)
     return AnthropicAgentLLM(chat_model).next_step(messages, allow_tools=allow_tools,
-                                                   timeout=timeout)
+                                                   timeout=timeout, force_tool=force_tool)
 
 
 def test_reads_a_tool_call(fake_anthropic):
@@ -101,6 +101,22 @@ def test_last_call_cannot_use_the_tools(fake_anthropic):
     assert [tool["name"] for tool in request["tools"]] == ["search_transcript", "query_metadata"]
     assert "format" in request["output_config"]
     assert step.answer == AgentAnswer.model_validate(ANSWER)
+
+
+def test_a_forced_call_must_use_a_tool(fake_anthropic):
+    """Spec 007 AC-1.4: with force_tool=True the API can't answer yet: "any" means one of the
+    tools, and still one call at a time (AC-4.6). The rest of the request is the same."""
+    fake_anthropic.reply(TOOL_CALL, stop_reason="tool_use")
+    fake_anthropic.reply(TOOL_CALL, stop_reason="tool_use")
+
+    next_step(fake_anthropic)
+    step = next_step(fake_anthropic, force_tool=True)
+
+    normal, forced = fake_anthropic.requests
+    assert forced.pop("tool_choice") == {"type": "any", "disable_parallel_tool_use": True}
+    assert normal.pop("tool_choice")["type"] == "auto"
+    assert forced == normal
+    assert step.message.tool_calls[0]["name"] == "search_transcript"
 
 
 def test_reply_goes_back_as_it_came(fake_anthropic):

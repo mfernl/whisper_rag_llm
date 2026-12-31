@@ -51,10 +51,18 @@ A key without a reducer is overwritten by each update ([Graph API](https://docs.
 **Context** (what is fixed for a run; it is never in the state or in a message): `AgentContext`, a frozen dataclass with `username` (`None` searches everybody's, only for an admin), `zone`, `deadline`, the `AgentLLM`, the embedder and the clock (a fake one in the tests). Declared with `StateGraph(AgentState, context_schema=AgentContext)` and read in a node with `runtime: Runtime[AgentContext]` ([Graph API](https://docs.langchain.com/oss/python/langgraph/graph-api)). This is where the identity travels (AC-5.1).
 
 **Nodes and routing:**
-- **`llm`**: `allow_tools = len(steps) < MAX_TOOL_CALLS` (4), then `next_step(messages, allow_tools, timeout)`. The fifth LLM call can't call tools, so the run always ends (AC-4.2).
+- **`llm`**: `allow_tools = len(steps) < MAX_TOOL_CALLS` (4), then `next_step(messages, allow_tools, timeout)`. After 4 tool calls the LLM can't call tools, so the run always ends (AC-4.2). IF the reply is an answer and `steps` is empty, THEN the node throws it away and calls `next_step(..., force_tool=True)` once (AC-1.4, next paragraph).
 - **`tools`**: runs the one call of the last message (section 4) and adds one `ToolMessage` and one step.
 - **Routing after `llm`**: a tool call goes to `tools`; an answer goes to `END`.
-- **`recursion_limit=12`**: the longest run has 9 steps (5 `llm` and 4 `tools`), so it only triggers if our own count has a bug. `GraphRecursionError` then becomes a 500.
+- **`recursion_limit=12`**: the longest run has 9 steps (5 `llm` and 4 `tools`; the second try is inside an `llm` step), so it only triggers if our own count has a bug. `GraphRecursionError` then becomes a 500.
+
+**The second try (AC-1.4, added on 2026-12-31 after the first evaluation run).** In 5 of the 24 old questions the LLM answered `answered: false` in its first call, with no search, although the prompt forbids it.
+- **Inside the `llm` node, not a new node:** the graph keeps its nodes and arrows, and no other node sees the reply that was thrown away.
+- **The second reply replaces the first,** which never enters `messages`. An "I don't know" in the history could push the LLM to repeat it (Claude's judgment).
+- **`usage` gets one entry for each call,** because both are paid. One gap: IF the second call fails, THEN the node raises and the log line lacks the tokens of the first.
+- **The time is the run's (AC-4.3):** the second call gets `min(30, seconds left)` too.
+- **An `if`, not a loop:** IF the second reply is an answer too, THEN the run ends with it.
+- **Also with `answered: true`:** an answer before any tool call has nothing to cite, so `validate_answer()` would remove all its statements.
 
 **Our own `tools` node instead of `ToolNode` (P1).** It needs four things `ToolNode` doesn't give directly: the count of calls, the labels, the entry for `steps`, and one database session per call. It is about 25 lines, and it is the part that teaches what an agent does.
 
@@ -84,12 +92,14 @@ class LLMStep:
     output_tokens: int
 
 class AgentLLM(Protocol):
-    def next_step(self, messages: list[AnyMessage], *, allow_tools: bool, timeout: float) -> LLMStep: ...
+    def next_step(self, messages: list[AnyMessage], *, allow_tools: bool, timeout: float,
+                  force_tool: bool = False) -> LLMStep: ...
 ```
 
 - **Why a new port:** `AnswerGenerator.generate(system, user)` has no history and no tools, and giving it both would break the "no tools" guarantee of `/ask` (spec 006 AC-5.4). Two small interfaces are better than one that does everything (section 8, I).
 - **One model with tools and JSON output together.** Every request carries both tools (`strict`) and `output_config.format` with the `AgentAnswer` schema, so a reply is either a tool call or the final JSON ([structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)). `bind_tools(...)` with `output_config=...` builds that request **[checked]**. A separate call for the answer would add about 1.3 s and one more LLM call to every question.
 - **The last call** uses `tool_choice={"type": "none"}`: the tools stay in the request, because the history mentions them, but can't be called **[checked, also with the real API]**.
+- **A forced call** (`force_tool=True`, the second try of section 2) is the same request with `tool_choice={"type": "any", "disable_parallel_tool_use": true}`: the reply has to be a call to one of the two tools, and the LLM chooses which. A test compares the two requests. Not tried yet with the real API: the next evaluation run does it.
 - **History:** messages are only added, never edited. The reply's thinking blocks go back as they came **[checked]**.
 - **Reading a reply:** a tool call runs only if the stop reason is `tool_use`, as Anthropic says ([strict tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use)). Otherwise the text is parsed with `AgentAnswer.model_validate_json()`. A cut answer, a refusal, unreadable JSON or a tool call in the last step is an `LLMProviderError` (502), whose message never quotes the text (as in spec 006).
 - **Timeout per call:** `invoke(messages, timeout=...)` works and raises a subclass of `anthropic.APITimeoutError` **[checked]**, which becomes `LLMTimeout`, like today.
@@ -97,6 +107,10 @@ class AgentLLM(Protocol):
 - Same settings as `/ask`: `claude-haiku-5-5`, `effort="low"`, `max_tokens=2048`, `max_retries=0`. `load_agent_llm()` returns `None` without a key (503).
 
 **Risk:** with tools and a JSON format in the same request, the LLM could answer `answered: false` at once instead of searching. T5 tries a few real questions (under 0.01 USD). IF it happens, THEN the fix is, in order: a clearer prompt; no JSON format until the first tool call.
+
+**It happened in T10 (2026-12-31), and the fix is another one: force the call, as a second try.** The first evaluation run had it in 5 of the 24 old questions (q03, q15, q16, q17, q19), with about 16 output tokens each. The prompt already forbids it. Anthropic describes a similar case for Haiku 5.5, a JSON format that makes it skip a tool call when thinking is off (ours is on, with effort `low`), and forcing the call with `tool_choice` is one of its fixes ([prompting Claude Haiku 5.5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-haiku-5-5)).
+- **Why not in the first call:** a forced call has no thinking before it ([thinking with tool use](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/tool-use)), and the first call is the one that chooses the tool and works out the dates. It did that right in the 12 new questions, so it stays as it is. Only a question that would end without a search pays for the second call.
+- **It depends on the model:** Haiku 5.5 accepts forced calls, but Opus 5.5 and 5.6 and Sonnet 5.5 and 5.6 answer 400, which would be our 502 ([forcing tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools#forcing-tool-use)). Check it before changing `LLM_MODEL`.
 
 **Checked in T5 (2026-12-29, real API, Haiku 5.5, 5 calls with invented fragments; "today" was Tuesday 2026-12-29):** the risk didn't appear, so no fix is needed.
 

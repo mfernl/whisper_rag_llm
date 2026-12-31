@@ -96,6 +96,12 @@ def test_context_has_no_defaults(missing):
 
 # --- Step 2: the llm node. Called as a normal function, without a graph ---
 
+# The run has already used a tool, so its next answer is accepted (AC-1.4).
+ONE_SEARCH = ToolStep(tool="search_transcript", arguments={"text": "budget"}, results=0,
+                      error=None)
+FAILED_CALL = ToolStep(tool="search_transcript", arguments={}, results=0, error="Wrong date.")
+
+
 def run_llm_node(fake_agent_llm, state):
     """Supports spec 007 T6: call the node as LangGraph does, with the context in `runtime`."""
     return call_llm(state, Runtime(context=make_context(fake_agent_llm)))
@@ -119,7 +125,7 @@ def test_llm_node_with_the_answer(fake_agent_llm):
     """Spec 007 AC-4.7: the final answer goes into the state, with its message and tokens."""
     fake_agent_llm.will_answer(("It was cut.", ["c1"]))
 
-    update = run_llm_node(fake_agent_llm, make_state())
+    update = run_llm_node(fake_agent_llm, make_state(steps=[ONE_SEARCH]))
 
     assert update["answer"].answered is True
     assert update["answer"].statements[0].text == "It was cut."
@@ -131,13 +137,14 @@ def test_llm_node_sends_the_whole_history(fake_agent_llm):
     """Spec 007 AC-4.3: the LLM gets every message so far, can use its tool, and has at most
     30 s. The node reads the state and doesn't change it."""
     fake_agent_llm.will_answer()
-    state = make_state(messages=[RULES, QUESTION, AIMessage("earlier", id="m3")])
+    state = make_state(messages=[RULES, QUESTION, AIMessage("earlier", id="m3")],
+                       steps=[ONE_SEARCH])
 
     run_llm_node(fake_agent_llm, state)
 
     assert fake_agent_llm.calls == [{
         "messages": [RULES, QUESTION, AIMessage("earlier", id="m3")],
-        "allow_tools": True, "timeout": LLM_TIMEOUT_SECS}]
+        "allow_tools": True, "timeout": LLM_TIMEOUT_SECS, "force_tool": False}]
     assert len(state["messages"]) == 3
     assert state["usage"] == []
 
@@ -152,6 +159,60 @@ def test_llm_node_does_not_catch_errors(fake_agent_llm, error):
         run_llm_node(fake_agent_llm, make_state())
 
     assert raised.value is error
+
+
+@pytest.mark.parametrize("statements", [[], [("I know it.", ["c1"])]],
+                         ids=["I don't know", "an answer without evidence"])
+def test_llm_node_asks_again_if_no_tool_was_used(fake_agent_llm, statements):
+    """Spec 007 AC-1.4: an answer before any tool call is thrown away, and the LLM has to use a
+    tool. The history of the second call and the state don't have the first reply. Both calls
+    are paid, so both are counted (AC-4.7)."""
+    fake_agent_llm.will_answer(*statements)
+    fake_agent_llm.will_call(("search_transcript", {"text": "budget"}))
+
+    update = run_llm_node(fake_agent_llm, make_state())
+
+    first, second = fake_agent_llm.calls
+    assert (first["force_tool"], second["force_tool"]) == (False, True)
+    assert second["messages"] == [RULES, QUESTION]
+    [message] = update["messages"]
+    assert message.tool_calls[0]["args"] == {"text": "budget"}
+    assert update.get("answer") is None
+    assert update["usage"] == [LLMUsage(900, 60), LLMUsage(900, 60)]
+
+
+@pytest.mark.parametrize("error", [LLMTimeout("too slow"), LLMProviderError("down")])
+def test_llm_node_does_not_catch_errors_of_the_second_try(fake_agent_llm, error):
+    """Spec 007 AC-1.4, AC-1.5: if the second call fails, the run fails as with any other call. The
+    answer that was thrown away doesn't come back."""
+    fake_agent_llm.will_answer(("I know it.", ["c1"]))
+    fake_agent_llm.will_fail(error)
+
+    with pytest.raises(type(error)) as raised:
+        run_llm_node(fake_agent_llm, make_state())
+
+    assert raised.value is error
+
+
+@pytest.mark.parametrize("step", [ONE_SEARCH, FAILED_CALL], ids=["found nothing", "failed"])
+def test_llm_node_believes_an_answer_after_a_tool_call(fake_agent_llm, step):
+    """Spec 007 AC-1.4: "I don't know" after a tool call is a real answer, also if the call found
+    nothing or failed: the LLM is called once."""
+    fake_agent_llm.will_answer()
+
+    update = run_llm_node(fake_agent_llm, make_state(steps=[step]))
+
+    assert update["answer"].answered is False
+    assert len(fake_agent_llm.calls) == 1
+
+
+def test_llm_node_does_not_force_a_tool_that_was_asked_for(fake_agent_llm):
+    """Spec 007 AC-1.4: the normal case. The first reply is a tool call, so there is no second."""
+    fake_agent_llm.will_call(("search_transcript", {"text": "budget"}))
+
+    run_llm_node(fake_agent_llm, make_state())
+
+    assert [call["force_tool"] for call in fake_agent_llm.calls] == [False]
 
 
 # --- Step 3: the tools node. Also called without a graph ---
@@ -404,14 +465,31 @@ def test_agent_reads_the_result_of_its_search(fake_agent_llm, fake_search):
     assert (result.type, result.content) == ("tool", "result 1")
 
 
-def test_agent_can_answer_without_a_search(fake_agent_llm, fake_search):
-    """Spec 007 AC-1.4: if the LLM answers at once, no tool runs and the run ends."""
+def test_agent_searches_before_it_gives_up(fake_agent_llm, fake_search):
+    """Spec 007 AC-1.4: an LLM that says "I don't know" at once has to search, and then it finds
+    the answer. The first reply is not in the conversation, but its tokens are counted."""
+    fake_agent_llm.will_answer()
+    fake_agent_llm.will_call(("search_transcript", {"text": "budget"}))
+    fake_agent_llm.will_answer(("It was cut.", ["c1"]))
+
+    end = run_agent(fake_agent_llm)
+
+    assert end["answer"].statements[0].text == "It was cut."
+    assert [message.type for message in end["messages"]] == [
+        "system", "human", "ai", "tool", "ai"]
+    assert (len(end["steps"]), len(end["usage"])) == (1, 3)
+
+
+def test_agent_asks_again_only_once(fake_agent_llm, fake_search):
+    """Spec 007 AC-1.4, AC-4.2: if the second reply is an answer too, which the API doesn't allow,
+    the run ends with it. It never asks a third time."""
+    fake_agent_llm.will_answer()
     fake_agent_llm.will_answer()
 
     end = run_agent(fake_agent_llm)
 
     assert end["answer"].answered is False
-    assert (end["steps"], fake_search.calls) == ([], [])
+    assert (end["steps"], fake_search.calls, len(fake_agent_llm.calls)) == ([], [], 2)
 
 
 def test_agent_can_search_again(fake_agent_llm, fake_search):
@@ -518,6 +596,21 @@ def test_agent_stops_after_four_tool_calls(fake_agent_llm, fake_search):
     assert end["answer"].answered is True
 
 
+def test_agent_makes_six_llm_calls_at_most(fake_agent_llm, fake_search):
+    """Spec 007 AC-1.4, AC-4.2: the most expensive run has the second try and then the 4 tool calls.
+    The second try is not a step of the graph, so it doesn't use up LangGraph's own limit."""
+    fake_agent_llm.will_answer()
+    for _ in range(MAX_TOOL_CALLS):
+        fake_agent_llm.will_call(SEARCH)
+    fake_agent_llm.will_answer(("It was cut.", ["c1"]))
+
+    end = run_agent(fake_agent_llm)
+
+    assert [(call["allow_tools"], call["force_tool"]) for call in fake_agent_llm.calls] == [
+        (True, False), (True, True), (True, False), (True, False), (True, False), (False, False)]
+    assert (len(end["steps"]), len(end["usage"])) == (MAX_TOOL_CALLS, 6)
+
+
 def test_tools_node_does_not_run_the_calls_over_the_limit(fake_search):
     """Spec 007 AC-4.1, AC-4.6: 3 calls are used, and one reply asks for 3 more. Only the first
     one runs. The others get an error result, because every request needs one."""
@@ -562,6 +655,20 @@ def test_agent_gives_each_call_the_time_that_is_left(fake_agent_llm, fake_search
     assert [call["timeout"] for call in fake_agent_llm.calls] == [30, 30, 10]
 
 
+def test_the_second_try_uses_the_time_of_the_run(fake_agent_llm, fake_search):
+    """Spec 007 AC-4.3: asking again gives the run no more time. After a call of 40 s, the second
+    one has the 20 s that are left."""
+    fake_agent_llm.will_answer()
+    fake_agent_llm.will_call(SEARCH)
+    fake_agent_llm.will_answer()
+    slow = SlowLLM(fake_agent_llm, seconds=40)
+
+    with pytest.raises(LLMTimeout):
+        run_agent(slow, clock=slow.now, deadline=slow.now() + RUN_TIMEOUT_SECS)
+
+    assert [call["timeout"] for call in fake_agent_llm.calls] == [30, 20]
+
+
 def test_agent_stops_when_there_is_no_time(fake_agent_llm, fake_search):
     """Spec 007 AC-4.3: no single call is too slow, but two of 30 s use the whole minute. The
     third one is not made: LLMTimeout, which is a 504."""
@@ -581,7 +688,7 @@ def test_agent_has_a_second_barrier(fake_search):
     class Stubborn:
         calls = 0
 
-        def next_step(self, messages, *, allow_tools, timeout):
+        def next_step(self, messages, **options):
             self.calls += 1
             if self.calls > 20:
                 pytest.fail("the graph has no recursion_limit")

@@ -121,12 +121,16 @@ class MeteredAgentLLM:
 
     def reset(self) -> None:
         """Before each question."""
-        self.llm_calls = self.input_tokens = self.output_tokens = 0
+        self.llm_calls = self.forced_calls = self.input_tokens = self.output_tokens = 0
         self.messages = []   # of the last call: they have all the ones before
 
-    def next_step(self, messages: list, *, allow_tools: bool, timeout: float) -> LLMStep:
+    def next_step(self, messages: list, *, allow_tools: bool, timeout: float,
+                  force_tool: bool = False) -> LLMStep:
         self.messages = list(messages)
-        step = self._llm.next_step(messages, allow_tools=allow_tools, timeout=timeout)
+        # Before the call: a question that needed the second try counts, also if that call fails.
+        self.forced_calls += force_tool
+        step = self._llm.next_step(messages, allow_tools=allow_tools, timeout=timeout,
+                                   force_tool=force_tool)
         self.llm_calls += 1
         self.input_tokens += step.input_tokens
         self.output_tokens += step.output_tokens
@@ -259,6 +263,7 @@ def evaluate(db: Session, embedder: Embedder, agent_llm: AgentLLM, generator: An
         text = question["question"]
         agent = _measured(agent_meter,
                           lambda: ask_agent(db, embedder, agent_meter, user, text, zone, now))
+        agent["forced_calls"] = agent_meter.forced_calls
         agent["labels"] = agent_meter.labels(recording_of_day)
         if agent["error"] is None:
             agent["problems"] = find_problems(question, [ToolStep(**s) for s in agent["steps"]],
@@ -320,8 +325,11 @@ def reading_sheet(results: list[dict]) -> str:
         verdict = f"wrong: {'; '.join(agent['problems'])}" if agent["problems"] else "right"
         lines += [f"## {r['question_id']}. {r['question']}", "",
                   f"**Expected:** {r['expected_answer'] or 'I do not know (unanswerable)'}", "",
-                  f"**Tools and dates:** {verdict}", "",
-                  *[_step_line(step, agent["labels"]) for step in agent["steps"]], "",
+                  f"**Tools and dates:** {verdict}", ""]
+        if agent["forced_calls"]:
+            lines += [f"**Forced calls:** {agent['forced_calls']}, because the LLM first answered "
+                      "without using a tool (AC-1.4)", ""]
+        lines += [*[_step_line(step, agent["labels"]) for step in agent["steps"]], "",
                   *_answer_lines("Agent", agent)]
         if r["ask"] is not None:
             lines += _answer_lines("/ask", r["ask"])
@@ -335,10 +343,12 @@ def summary(results: list[dict]) -> str:
     unanswerable = [r for r in results if r["kind"] == "old_unanswerable"]
     silent = {name: sum(r[name]["answered"] is False for r in unanswerable)
               for name in ("agent", "ask")}
+    forced = sum(r["agent"]["forced_calls"] > 0 for r in results)
     lines = [f"New questions, right tools and dates: {sum(not a['problems'] for a in new)} "
              f"of {len(new)}", "",
              f"Old unanswerable questions without an answer: agent {silent['agent']} of "
              f"{len(unanswerable)}, /ask {silent['ask']} of {len(unanswerable)}", "",
+             f"Questions where the agent was forced to use a tool: {forced} of {len(results)}", "",
              "| Agent, tool calls | Questions | Mean input tokens | Mean output tokens | Mean USD "
              "| Mean seconds | Max seconds |", "|---|---|---|---|---|---|---|"]
     finished = [r["agent"] for r in results if r["agent"]["error"] is None]

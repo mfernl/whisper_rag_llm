@@ -63,9 +63,9 @@ class RecordingLLM:
         self.steps = []
         self.messages = []   # of the last call: they have all the ones before
 
-    def next_step(self, messages, *, allow_tools, timeout):
+    def next_step(self, messages, **options):
         self.messages = list(messages)
-        step = self._llm.next_step(messages, allow_tools=allow_tools, timeout=timeout)
+        step = self._llm.next_step(messages, **options)
         self.steps.append(step)
         return step
 

@@ -48,10 +48,11 @@ class AgentLLM(Protocol):
     """Anything that can take the next step of a run: the real adapter, or a test fake
     (conftest.py, fake_agent_llm)."""
 
-    def next_step(self, messages: list[AnyMessage], *, allow_tools: bool,
-                  timeout: float) -> LLMStep:
+    def next_step(self, messages: list[AnyMessage], *, allow_tools: bool, timeout: float,
+                  force_tool: bool = False) -> LLMStep:
         """`messages` is the whole history. allow_tools=False is the last call of a run: the
-        LLM has to answer. Raises LLMTimeout or LLMProviderError."""
+        LLM has to answer. force_tool=True is the opposite: it has to call a tool. Raises
+        LLMTimeout or LLMProviderError."""
         ...
 
 
@@ -86,13 +87,23 @@ class AnthropicAgentLLM:
         }
         # One tool call at a time. Only here: "none" has no such field in Anthropic's API.
         self._model = chat_model.bind_tools(**options, parallel_tool_calls=False)
+        # "any": the reply has to be a tool call. The LLM can't think before a forced call, so the
+        # graph uses it only as a second try. Haiku 5.5 accepts it, but not every Claude model
+        # does (plan section 3): check it before changing LLM_MODEL.
+        self._model_forced = chat_model.bind_tools(**options, parallel_tool_calls=False,
+                                                   tool_choice={"type": "any"})
         # The last call keeps the tools, because the history mentions them, but can't use them.
         # A dict, not the string "none": LangChain would look for a tool with that name.
         self._model_last_call = chat_model.bind_tools(**options, tool_choice={"type": "none"})
 
-    def next_step(self, messages: list[AnyMessage], *, allow_tools: bool,
-                  timeout: float) -> LLMStep:
-        model = self._model if allow_tools else self._model_last_call
+    def next_step(self, messages: list[AnyMessage], *, allow_tools: bool, timeout: float,
+                  force_tool: bool = False) -> LLMStep:
+        if force_tool:
+            model = self._model_forced
+        elif allow_tools:
+            model = self._model
+        else:
+            model = self._model_last_call
         try:
             message = model.invoke(messages, timeout=timeout)
         except anthropic.APITimeoutError as error:   # first: it is an APIError too

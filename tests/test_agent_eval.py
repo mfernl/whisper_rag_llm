@@ -12,9 +12,9 @@ import pytest
 
 from app.agent import ToolStep
 from app.llm import LLMAnswer, LLMProviderError, Statement
-from evaluation.agent_eval import (EVALUATION_DIR, cost_usd, evaluate, find_problems,
-                                   load_questions, new_output, reading_sheet, store_recordings,
-                                   summary)
+from evaluation.agent_eval import (EVALUATION_DIR, MeteredAgentLLM, cost_usd, evaluate,
+                                   find_problems, load_questions, new_output, reading_sheet,
+                                   store_recordings, summary)
 
 KEY = json.loads((EVALUATION_DIR / "agent_questions.json").read_text(encoding="utf-8"))
 QUESTIONS = {q["id"]: q for q in KEY["questions"]}
@@ -208,7 +208,7 @@ def segments_dir(tmp_path):
 def results(db_session, read_only_on_test_db, fake_embedder, fake_agent_llm, fake_answer_generator,
             segments_dir, monkeypatch):
     """Supports spec 007 AC-6.4: the whole evaluation of the small key with fake models. The LLM
-    fails in the last question."""
+    answers q01 at first without a tool (AC-1.4), and fails in the last question."""
     # The fake vectors have no meaning, so no similarity would pass the threshold.
     monkeypatch.setattr("app.agent_tools.RELEVANCE_THRESHOLD", -1)
     monkeypatch.setattr("app.ask.RELEVANCE_THRESHOLD", -1)
@@ -217,6 +217,7 @@ def results(db_session, read_only_on_test_db, fake_embedder, fake_agent_llm, fak
     fake_agent_llm.will_call(("query_metadata", {**WEEK, "order": "longest"}))
     fake_agent_llm.will_call(("search_transcript", {"text": "nido", "recording": "s1"}))
     fake_agent_llm.will_answer(("En los árboles.", ["c1"]))
+    fake_agent_llm.will_answer()
     fake_agent_llm.will_call(("search_transcript", {"text": "nido", **FRIDAY}))
     fake_agent_llm.will_answer()
     fake_agent_llm.will_fail(LLMProviderError("down"))
@@ -255,6 +256,18 @@ class TestTheRun:
         assert (agent["llm_calls"], agent["input_tokens"], agent["output_tokens"]) == (3, 2700, 180)
         assert agent["seconds"] >= 0
         assert "2026-12-11" in results["q01"]["agent"]["problems"][0]
+
+    def test_the_forced_calls_are_counted(self, results):
+        """Spec 007 AC-1.4, AC-6.4: how often the LLM answered without a tool is part of the result.
+        The sheet shows it in the question that needed it, and only there."""
+        forced = {name: r["agent"]["forced_calls"] for name, r in results.items()}
+        text = reading_sheet(list(results.values()))
+
+        assert forced == {"a01": 0, "a09": 0, "q01": 1, "q21": 0}
+        assert results["q01"]["agent"]["llm_calls"] == 3
+        assert "Questions where the agent was forced to use a tool: 1 of 4" in text
+        assert text.count("**Forced calls:** 1") == text.count("**Forced calls:**") == 1
+        assert text.index("## q01.") < text.index("**Forced calls:**") < text.index("## q21.")
 
     def test_only_the_old_questions_go_to_ask(self, results):
         """Spec 007 AC-6.4 (plan P2): /ask answers the old questions over the same chunks, to
@@ -295,8 +308,24 @@ class TestTheRun:
         assert "New questions, right tools and dates: 2 of 2" in text
         # A failed question is not "I don't know".
         assert "Old unanswerable questions without an answer: agent 0 of 1, /ask 0 of 1" in text
-        assert "| 1 | 2 | 1800 | 120 |" in text
+        # The mean of a01 (2 LLM calls) and q01 (3, one of them forced).
+        assert "| 1 | 2 | 2250 | 150 |" in text
         assert "| 2 | 1 | 2700 | 180 |" in text
+
+
+def test_the_meter_counts_a_forced_call_that_fails(fake_agent_llm):
+    """Spec 007 AC-6.4: the meter passes force_tool on, and counts it before the call: a question
+    that ends in a 502 there needed the second try too."""
+    fake_agent_llm.will_fail(LLMProviderError("down"))
+    meter = MeteredAgentLLM(fake_agent_llm)
+
+    with pytest.raises(LLMProviderError):
+        meter.next_step([], allow_tools=True, timeout=5, force_tool=True)
+
+    assert fake_agent_llm.calls[0]["force_tool"] is True
+    assert (meter.forced_calls, meter.llm_calls) == (1, 0)
+    meter.reset()
+    assert meter.forced_calls == 0
 
 
 def test_cost():

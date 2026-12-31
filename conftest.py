@@ -424,7 +424,7 @@ class FakeAgentLLM:
         fake_agent_llm.will_call(("search_transcript", {"text": "budget"}))
         fake_agent_llm.will_answer(("It was cut.", ["c1"]))
 
-    `calls` has the messages, allow_tools and timeout of each next_step()."""
+    `calls` has the messages, allow_tools, timeout and force_tool of each next_step()."""
 
     def __init__(self):
         self.calls = []
@@ -450,13 +450,13 @@ class FakeAgentLLM:
         """An LLMTimeout or an LLMProviderError instead of a reply."""
         self._script.append(error)
 
-    def next_step(self, messages, *, allow_tools, timeout):
+    def next_step(self, messages, *, allow_tools, timeout, force_tool=False):
         # Imported here: app.agent_llm loads torch, and most tests don't need it.
         from app.agent_llm import AgentAnswer, LLMStep
 
         # A copy: the graph goes on adding messages to its history.
         self.calls.append({"messages": list(messages), "allow_tools": allow_tools,
-                           "timeout": timeout})
+                           "timeout": timeout, "force_tool": force_tool})
         if not self._script:
             pytest.fail(f"FakeAgentLLM: call number {len(self.calls)} is not in the script")
         reply = self._script.pop(0)
