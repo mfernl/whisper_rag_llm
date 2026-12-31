@@ -1,0 +1,2558 @@
+{
+  "llm": "claude-haiku-5-5",
+  "now": "2026-12-17T12:00:00+01:00",
+  "results": [
+    {
+      "question_id": "a01",
+      "kind": "metadata",
+      "question": "¿Cuántas grabaciones tengo de la semana pasada y cuánto duran en total?",
+      "expected_answer": "3 grabaciones, 11 minutos y 6 segundos en total.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Tenías 3 grabaciones la semana pasada (del lunes 7 al domingo 13 de diciembre de 2026).",
+            "citations": [
+              "q1"
+            ]
+          },
+          {
+            "text": "Su duración total es de 11 minutos y 6 segundos.",
+            "citations": [
+              "q1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "kind": "query",
+            "id": "q1",
+            "date_from": "2026-12-07",
+            "date_to": "2026-12-13",
+            "type": null,
+            "total_recordings": 3,
+            "total_duration_ms": 666004
+          }
+        ],
+        "steps": [
+          {
+            "tool": "query_metadata",
+            "arguments": {
+              "date_from": "2026-12-07",
+              "date_to": "2026-12-13",
+              "order": "newest"
+            },
+            "results": 3,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 6158,
+        "output_tokens": 318,
+        "seconds": 2.6,
+        "labels": {
+          "s1": "r2",
+          "s2": "r5",
+          "s3": "r1"
+        },
+        "problems": []
+      },
+      "ask": null
+    },
+    {
+      "question_id": "a02",
+      "kind": "metadata",
+      "question": "¿Subí algo ayer?",
+      "expected_answer": "No, ayer (16 de diciembre) no subiste nada.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "No subiste ningún archivo ayer (2026-12-16).",
+            "citations": [
+              "q1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "kind": "query",
+            "id": "q1",
+            "date_from": "2026-12-16",
+            "date_to": "2026-12-16",
+            "type": "batch",
+            "total_recordings": 0,
+            "total_duration_ms": 0
+          }
+        ],
+        "steps": [
+          {
+            "tool": "query_metadata",
+            "arguments": {
+              "date_from": "2026-12-16",
+              "date_to": "2026-12-16",
+              "type": "batch",
+              "order": "newest"
+            },
+            "results": 0,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 6018,
+        "output_tokens": 298,
+        "seconds": 2.5,
+        "labels": {},
+        "problems": []
+      },
+      "ask": null
+    },
+    {
+      "question_id": "a03",
+      "kind": "metadata",
+      "question": "¿De qué día es mi grabación más corta y cuánto dura?",
+      "expected_answer": "Del 10 de diciembre (la reunión); dura 1 minuto y 14 segundos.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Tu grabación más corta es una sesión del 2026-12-10.",
+            "citations": [
+              "s1"
+            ]
+          },
+          {
+            "text": "Dura 1 minuto y 14 segundos.",
+            "citations": [
+              "s1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "kind": "recording",
+            "id": "s1",
+            "source_type": "session",
+            "source_id": "evaluation#r5",
+            "created_at": "2026-12-10T15:00:00Z",
+            "duration_ms": 74870,
+            "state": "searchable"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "query_metadata",
+            "arguments": {
+              "order": "shortest"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 6240,
+        "output_tokens": 303,
+        "seconds": 2.5,
+        "labels": {
+          "s1": "r5",
+          "s2": "r4",
+          "s3": "r2",
+          "s4": "r1",
+          "s5": "r3"
+        },
+        "problems": []
+      },
+      "ask": null
+    },
+    {
+      "question_id": "a04",
+      "kind": "metadata",
+      "question": "¿Cuánto audio subí en noviembre?",
+      "expected_answer": "3 minutos y 52 segundos, en una sola grabación (la del 30 de noviembre).",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "En noviembre de 2026 subiste 1 grabación (archivo cargado).",
+            "citations": [
+              "q1"
+            ]
+          },
+          {
+            "text": "El audio subido en noviembre de 2026 dura en total 3 minutos y 52 segundos.",
+            "citations": [
+              "q1",
+              "s1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "kind": "query",
+            "id": "q1",
+            "date_from": "2026-11-01",
+            "date_to": "2026-11-30",
+            "type": "batch",
+            "total_recordings": 1,
+            "total_duration_ms": 232824
+          },
+          {
+            "kind": "recording",
+            "id": "s1",
+            "source_type": "batch",
+            "source_id": "evaluation#r4",
+            "created_at": "2026-11-29T23:30:00Z",
+            "duration_ms": 232824,
+            "state": "searchable"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "query_metadata",
+            "arguments": {
+              "date_from": "2026-11-01",
+              "date_to": "2026-11-30",
+              "type": "batch",
+              "order": "newest"
+            },
+            "results": 1,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 6034,
+        "output_tokens": 313,
+        "seconds": 3.0,
+        "labels": {
+          "s1": "r4"
+        },
+        "problems": []
+      },
+      "ask": null
+    },
+    {
+      "question_id": "a05",
+      "kind": "combined",
+      "question": "¿Qué día se decidió hacer la demo en la reunión del jueves pasado?",
+      "expected_answer": "El martes 19 de enero, a las once de la mañana.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "En la reunión del jueves 10 de diciembre de 2026 se decidió hacer la demo, según la transcripción, el martes 10 y 9 de enero por la mañana.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "La transcripción está degradada en esa parte, así que la fecha exacta de la demo no se puede confirmar con seguridad.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "La demo sería por videollamada y duraría media hora.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "session",
+            "source_id": "evaluation#r5",
+            "start_ms": 0,
+            "end_ms": 46240,
+            "start": "00:00",
+            "text": "Plato dos empezamos a reunión del equipo. Hoy os jueves 10 de diciembre, hoy tenemos tres temas, la demo, el presupuesto y la página web. Primero la demo, queremos hacer antes en la vida, pero no hemos llegado a tiempo. Después de hablarlo hemos decidido hacer la demo el martes 10 y 9 de enero a la sonse de la mañana. Será por vídeo llamada y durar a media hora. Segundo el presupuesto, nos quedan 1.200 euros para todo el proyecto. El servidor cuesta 30 euros al mes, así que podemos pagarlo sin problema. También hemos decidido no comprar un ordenador este año nuevo.",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "decisión sobre el día de la demo en la reunión",
+              "date_from": "2026-12-10",
+              "date_to": "2026-12-10"
+            },
+            "results": 2,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 6529,
+        "output_tokens": 703,
+        "seconds": 4.1,
+        "labels": {
+          "s1": "r5"
+        },
+        "problems": []
+      },
+      "ask": null
+    },
+    {
+      "question_id": "a06",
+      "kind": "combined",
+      "question": "¿Qué se dijo el martes pasado sobre el ruido de los motores?",
+      "expected_answer": "Que los turbofan reducen el ruido, y que un índice de derivación alto lo disminuye. También vale el ruido de los propfan.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "El martes 15 de diciembre de 2026 se grabó una sesión en directo sobre motores de aviación tipo turbofan.",
+            "citations": [
+              "c4"
+            ]
+          },
+          {
+            "text": "Según la grabación, los turbofan reducen el ruido ambiental, además de consumir menos combustible y producir menos contaminación.",
+            "citations": [
+              "c4",
+              "c1"
+            ]
+          },
+          {
+            "text": "La grabación explica que aumentar el índice de derivación disminuye el ruido, la contaminación y el consumo específico de combustible, aunque también reduce el empuje específico a velocidades cercanas o superiores a las del sonido.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "Los motores con alto índice de derivación, mayor que 5, son los más modernos y se usan especialmente en aeronaves civiles.",
+            "citations": [
+              "c5"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c4",
+            "source_type": "batch",
+            "source_id": "evaluation#r3",
+            "start_ms": 0,
+            "end_ms": 45640,
+            "start": "00:00",
+            "text": "Los motores de aviación tipo TurboFan o TurboVentidador son una generación de motores de reacción que ha arremblazado a los TurboRectores, también se suele llamar TurboRectores de W Flujo, se caracterizan por disponer de un ventilador en la parte frontal del motor, el aire entran de ese divide en dos caminos, flujo de aire primario y flujo secundario o flujo derivado. El flujo primario penetra el núcleo del motor a los compresores y turbinas, y el flujo secundario se deriva un conducto anular exterior y concentrico con el núcleo. Los turbofanes tienen varias ventajas respecto a los TurboRectores, con suma menos combustible, lo que los hace más económicos, por su sen menor contaminación y reducen el ruido ambiental.",
+            "kind": "fragment"
+          },
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r3",
+            "start_ms": 39520,
+            "end_ms": 86520,
+            "start": "00:39",
+            "text": "los hace más económicos, por su sen menor contaminación y reducen el ruido ambiental. El índice de derivación, también llamado relación de derivación, es el cociente de la masa del flujo secundario entre la del primario. Se obtiene dividiendo las secciones transversales centrada a sus respectivos conductos. En abiones civiles suelen terestar, interesar, mantener índices de derivación altos de que disminuyen el ruido, la contaminación, el consumo específico de combustible y aumentar el rendimiento. Sin embargo, aumentar el flujo secundario, reducen el empujo específico a velocidad de cercanas o superiores a las del sonido. Por lo que para eronaves militares supersonicas se utilizan motores TurboFan debajo índice",
+            "kind": "fragment"
+          },
+          {
+            "id": "c5",
+            "source_type": "batch",
+            "source_id": "evaluation#r3",
+            "start_ms": 126040,
+            "end_ms": 174760,
+            "start": "02:06",
+            "text": "hasta que se sustituyó por los de alta derivación. Es habitual que exista un carenado a lo largo de todo el conducto del flujo secundario hasta la tovera del motor. Operan de forma óptima entre Mac 1 y Mac 2. Por lo que en la actualidad se utilizan principalmente en avación militar. Los TurboFan es de alto índice de derivación, pues en un índice de derivación considerablemente superior, mayor que 5. Estos motores representan una generación más moderna, especialmente usados en aeronaves civiles. La mayor parte del empuje, alterde del orden 80%, provina del primer compressor o ventilador, que tiene una función básicamente propulsiva, similar a una elice. Está situado en la parte del antera del motor y movido",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "ruido de los motores",
+              "date_from": "2026-12-15",
+              "date_to": "2026-12-15"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7366,
+        "output_tokens": 603,
+        "seconds": 4.4,
+        "labels": {
+          "s1": "r3"
+        },
+        "problems": []
+      },
+      "ask": null
+    },
+    {
+      "question_id": "a07",
+      "kind": "combined",
+      "question": "¿Cuántos huevos pone el guacamayo de la grabación del viernes pasado?",
+      "expected_answer": "Uno o dos.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "En la grabación del viernes 11 de diciembre de 2026, a partir de 02:09, se dice que este guacamayo suele poner uno o dos huevos.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "La transcripción es automática y tiene errores, y el fragmento habla de la especie en general, no de un ejemplar concreto.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r2",
+            "start_ms": 129000,
+            "end_ms": 176640,
+            "start": "02:09",
+            "text": "Estas aves anidas de nagujeros y huecos de los árboles. Normalmente suelen poner uno o dos huevos, aunque solo un pollo suelo eso, pero me ver, si el segundo huevo de closión a unos días después del primero, ya que el pollo menor no puede competir con el mayor por la comida. Los jóvenes permanecen con sus padres hasta los tres meses de edad, alcanzan la madurez y comienza a la propiedad en torna a los siete años. El guacamayo jacinto sobrevivió y en estado salvaje, entre poblaciones en Sudamérica. En el sur de Brasil, en el este de Bolivia y en el nordeste de Paraguay. Es posible que existan otras poblaciones menores y isladas en otras tonas próximas. Suele frecuentar las riveras de los rios tropicales y las selvas sudamericanas.",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "guacamayo pone huevos número de huevos",
+              "date_from": "2026-12-11",
+              "date_to": "2026-12-11"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7551,
+        "output_tokens": 613,
+        "seconds": 6.3,
+        "labels": {
+          "s1": "r2"
+        },
+        "problems": []
+      },
+      "ask": null
+    },
+    {
+      "question_id": "a08",
+      "kind": "combined",
+      "question": "Según la grabación del 8 de diciembre, ¿cuánto pesa el guacamayo?",
+      "expected_answer": "Alrededor de 800 gramos.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Según la transcripción de la grabación del 8 de diciembre, el guacamayo barba azul pesa unos 800 gramos.",
+            "citations": [
+              "c3"
+            ]
+          },
+          {
+            "text": "La transcripción es automática y tiene errores, así que la cifra debe confirmarse escuchando el audio.",
+            "citations": [
+              "c3"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c3",
+            "source_type": "batch",
+            "source_id": "evaluation#r1",
+            "start_ms": 83040,
+            "end_ms": 133560,
+            "start": "01:23",
+            "text": "Huacamayo barba azul, Huacamayo barba azul, Huacamayo barba azul, Huacamayo garganta azul, Ara a sullia marillo, Caninde, Huacamayo caninde, Huacamayo garganta celeste, Huacamayo amarillo, etcétera. El nombre volviano para la especie es Paraba Barba azul, siendo Paraba el término con el que en ese país desirnan a los horrendes Huacamayos. Pose un tamaño, en el 95 cm, llegando hasta 98 y un peso que ronda los 800 gramos. Sus palda este color azul al igual que el logo. La cola es a fulceleste y el bien de amarillo. Gracias diferencias con Ara a Ara a una especie muy similar, se encuentran en",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "peso del guacamayo",
+              "date_from": "2026-12-08",
+              "date_to": "2026-12-08"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7486,
+        "output_tokens": 415,
+        "seconds": 2.9,
+        "labels": {
+          "s1": "r1"
+        },
+        "problems": []
+      },
+      "ask": null
+    },
+    {
+      "question_id": "a09",
+      "kind": "two_steps",
+      "question": "De mis grabaciones de la semana pasada, ¿qué dice la más larga sobre dónde hace el nido el guacamayo?",
+      "expected_answer": "En huecos de árboles de al menos 11 especies, sobre todo en palmeras motacú.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "La grabación más larga de la semana pasada (del 7 al 13 de diciembre de 2026) es la de 2026-12-08, con una duración de 05:45.",
+            "citations": [
+              "q1",
+              "s1"
+            ]
+          },
+          {
+            "text": "Según esa grabación, el guacamayo construye su nido en huecos de árboles de al menos 11 especies, y no en una sola.",
+            "citations": [
+              "c4"
+            ]
+          },
+          {
+            "text": "La grabación indica que utiliza otras especies de árboles siempre que el grosor del tronco permita un diámetro interno del nido de unos 30 centímetros, y que anida en múltiples ejemplares de palmas.",
+            "citations": [
+              "c4"
+            ]
+          },
+          {
+            "text": "La grabación también dice que la especie habita sobre todo en bosques de palmas, en suelos algo más elevados, y también en selva de galería.",
+            "citations": [
+              "c3"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "kind": "query",
+            "id": "q1",
+            "date_from": "2026-12-07",
+            "date_to": "2026-12-13",
+            "type": null,
+            "total_recordings": 3,
+            "total_duration_ms": 666004
+          },
+          {
+            "kind": "recording",
+            "id": "s1",
+            "source_type": "batch",
+            "source_id": "evaluation#r1",
+            "created_at": "2026-12-08T09:00:00Z",
+            "duration_ms": 345945,
+            "state": "searchable"
+          },
+          {
+            "id": "c4",
+            "source_type": "batch",
+            "source_id": "evaluation#r1",
+            "start_ms": 291000,
+            "end_ms": 336840,
+            "start": "04:51",
+            "text": "especie arboria por tabura de sonido. Este lo construyen huecos de árboles de por lo menos 11 especies, descantando las palmeras motaku, pero también utiliza otras especies siempre que el agrosor del tronco permita un diámetro interno del nido de 30 centímetros. Chaden contradonidos en múltiples ejemplares de palmas. Generalmente la postura es de dos huevos, siendo raras las de solo uno o las de tres. La eclusión ocurre luego de un periodo de incubación de entre 25 y 26 días. Los pichones permanecen en el nido durante tres meses, en los cuales serán alimentados por sus",
+            "kind": "fragment"
+          },
+          {
+            "id": "c3",
+            "source_type": "batch",
+            "source_id": "evaluation#r1",
+            "start_ms": 210720,
+            "end_ms": 255780,
+            "start": "03:30",
+            "text": "de algún tipo de disturvio que lo desencaden. Estudios de campo han encontrado que la especie habita preferentemente en bosques de palmas, sobre suelos algo más elevados, en medio de una matriz de pampas con termiteros y sabanas temporalmente inundables, también en selva en Galería. Estudios de campo han encontrado que la especie explota un menú más amplio de vegetales de lo que se creían un comienzo. Este guacamayo hace uso de los recursos disponibles en la zona donde se encuentra. Si bien las nueces de la palma cosituye en el componente más importante de su dieta, se alimenta de otras especies de palmas. Todas estas especies poseen",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "query_metadata",
+            "arguments": {
+              "date_from": "2026-12-07",
+              "date_to": "2026-12-13",
+              "order": "longest"
+            },
+            "results": 3,
+            "error": null
+          },
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "guacamayo anida nido dónde hace el nido",
+              "recording": "s1"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 3,
+        "input_tokens": 11024,
+        "output_tokens": 938,
+        "seconds": 6.0,
+        "labels": {
+          "s1": "r1",
+          "s2": "r2",
+          "s3": "r5"
+        },
+        "problems": []
+      },
+      "ask": null
+    },
+    {
+      "question_id": "a10",
+      "kind": "two_steps",
+      "question": "¿Cuántos caballos tiene el coche del que habla mi grabación más antigua?",
+      "expected_answer": "Unos 500 caballos.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "La grabación más antigua es una subida del 30 de noviembre de 2026, de 3 minutos y 52 segundos.",
+            "citations": [
+              "s1"
+            ]
+          },
+          {
+            "text": "En esa grabación se habla de un coche de carreras, el PORS 919 hybrid, un prototipo LMP1.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "Según la transcripción, ese coche produce alrededor de 500 caballos de potencia (horsepower).",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "kind": "recording",
+            "id": "s1",
+            "source_type": "batch",
+            "source_id": "evaluation#r4",
+            "created_at": "2026-11-29T23:30:00Z",
+            "duration_ms": 232824,
+            "state": "searchable"
+          },
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r4",
+            "start_ms": 0,
+            "end_ms": 49000,
+            "start": "00:00",
+            "text": "The PORS 919 hybrid is a Le Mans prototype one, also known as LMP1, dual hybrid racing car built and used by PORS in the 2014-2015-2016 and 2017 seasons of the A5A World Endurance Championship. It has a 2-liter 90-degree before mid-mounted monotrubotats per 2 engine that produces around 500 horsepower and acts as a chassis, lot bearing member. Also, it has two separate energy recovery hybrid systems to recover thermal energy from exhaust gases and convert kinetic energy into electrical energy under breaking for storage",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "query_metadata",
+            "arguments": {
+              "order": "oldest"
+            },
+            "results": 5,
+            "error": null
+          },
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "coche caballos potencia motor",
+              "recording": "s1"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 3,
+        "input_tokens": 11010,
+        "output_tokens": 680,
+        "seconds": 5.9,
+        "labels": {
+          "s1": "r4",
+          "s2": "r1",
+          "s3": "r5",
+          "s4": "r2",
+          "s5": "r3"
+        },
+        "problems": []
+      },
+      "ask": null
+    },
+    {
+      "question_id": "a11",
+      "kind": "unanswerable",
+      "question": "¿Qué se dijo el viernes pasado sobre los motores turbofán?",
+      "expected_answer": null,
+      "agent": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "motores turbofán, turbofan engines discussed",
+              "date_from": "2026-12-11",
+              "date_to": "2026-12-11"
+            },
+            "results": 0,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 5986,
+        "output_tokens": 247,
+        "seconds": 3.4,
+        "labels": {},
+        "problems": []
+      },
+      "ask": null
+    },
+    {
+      "question_id": "a12",
+      "kind": "unanswerable",
+      "question": "¿Cuánto costará la publicidad, según la reunión del jueves pasado?",
+      "expected_answer": null,
+      "agent": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "coste del presupuesto de publicidad",
+              "date_from": "2026-12-10",
+              "date_to": "2026-12-10"
+            },
+            "results": 2,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 6537,
+        "output_tokens": 512,
+        "seconds": 5.6,
+        "labels": {
+          "s1": "r5"
+        },
+        "problems": []
+      },
+      "ask": null
+    },
+    {
+      "question_id": "q01",
+      "kind": "old",
+      "question": "¿De dónde son los guacamayos barba azules?",
+      "expected_answer": "De el norte de Bolivia.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Según la grabación, el guacamayo barba azul es endémico de los Llanos de Moxos, en el departamento del Beni, al norte de Bolivia, país donde se le llama paraba barba azul.",
+            "citations": [
+              "c2"
+            ]
+          },
+          {
+            "text": "Los numerosos reportes antiguos de otras regiones, como el sur de Bolivia, Paraguay y el norte de Argentina, hoy se cuestionan y se explican por aves escapadas del cautiverio, errores de etiquetado del lugar de captura o confusiones con el guacamayo azul y amarillo (Ara ararauna).",
+            "citations": [
+              "c2",
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c2",
+            "source_type": "batch",
+            "source_id": "evaluation#r1",
+            "start_ms": 0,
+            "end_ms": 47320,
+            "start": "00:00",
+            "text": "Ara, glauco, ularis, o también conocido como el guacamayo, Arva azul, es una especie de obesitas y forme de la familia de los lores muy similar a lo guacamayo azul y amarillo. Ara, Ara, una. Es endémica de los llanos de moxos, en el departamento del vení, al norte de Bolivia, país donde es llamada Paraba, Barva azul. Los numerosos reportes del pasado para otras regiones, el sur de Bolivia, Paraguay y el norte de Argentina, hoy son generalmente cuestionados. Entendiendo los como resultado de aveses capadas del cautiverio, errores en el etiquetado del real sitio de captura o confusiones con la muy similar Ara Ara una. Hoy extinguida en",
+            "kind": "fragment"
+          },
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r1",
+            "start_ms": 40280,
+            "end_ms": 90920,
+            "start": "00:40",
+            "text": "del real sitio de captura o confusiones con la muy similar Ara Ara una. Hoy extinguida en todo su distribución austral. Debido las similitudes morphológicas entre ambas y a la confusa de historia taxónómica que relacionó a estos taxones. Se encuentran peligros crítico de extinción y su población el libertad ronda solo los 450 hasta 500 y individuos. La demanda de estos guacamayos como aves de compañía ha hermado hasta el límite de sus poblaciones, por lo que leyes nacionales e internacionales por IBSU captura y comercio. Son numerosos dos nombres con que esta vez conocida en castellano. Huacamayo barba azul, Huacamayo barba azul, Huacamayo barba azul, Huacamayo garganta azul,",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "origen y lugar de procedencia de los guacamayos barba azul"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7455,
+        "output_tokens": 550,
+        "seconds": 3.6,
+        "labels": {
+          "s1": "r1",
+          "s2": "r2"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Los guacamayos barba azul son endémicos de los llanos de Moxos, en el departamento del Beni, al norte de Bolivia.",
+            "citations": [
+              "c2"
+            ]
+          },
+          {
+            "text": "Los numerosos reportes previos de su presencia en el sur de Bolivia, Paraguay y el norte de Argentina son generalmente cuestionados por los investigadores.",
+            "citations": [
+              "c2"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c2",
+            "source_type": "batch",
+            "source_id": "evaluation#r1",
+            "start_ms": 0,
+            "end_ms": 47320,
+            "start": "00:00",
+            "text": "Ara, glauco, ularis, o también conocido como el guacamayo, Arva azul, es una especie de obesitas y forme de la familia de los lores muy similar a lo guacamayo azul y amarillo. Ara, Ara, una. Es endémica de los llanos de moxos, en el departamento del vení, al norte de Bolivia, país donde es llamada Paraba, Barva azul. Los numerosos reportes del pasado para otras regiones, el sur de Bolivia, Paraguay y el norte de Argentina, hoy son generalmente cuestionados. Entendiendo los como resultado de aveses capadas del cautiverio, errores en el etiquetado del real sitio de captura o confusiones con la muy similar Ara Ara una. Hoy extinguida en",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 2292,
+        "output_tokens": 162,
+        "seconds": 1.8
+      }
+    },
+    {
+      "question_id": "q02",
+      "kind": "old",
+      "question": "¿Cuántos guacamayos barba azules hay en libertad?",
+      "expected_answer": "La población en libertad ronda entre los 450 y 500 individuos.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Según una grabación transcrita, la población de guacamayo barba azul en libertad ronda solo entre 450 y 500 individuos.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "La transcripción es automática y tiene errores, así que la cifra debe confirmarse con la fuente original.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "La misma grabación dice que la especie está en peligro crítico de extinción.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r1",
+            "start_ms": 40280,
+            "end_ms": 90920,
+            "start": "00:40",
+            "text": "del real sitio de captura o confusiones con la muy similar Ara Ara una. Hoy extinguida en todo su distribución austral. Debido las similitudes morphológicas entre ambas y a la confusa de historia taxónómica que relacionó a estos taxones. Se encuentran peligros crítico de extinción y su población el libertad ronda solo los 450 hasta 500 y individuos. La demanda de estos guacamayos como aves de compañía ha hermado hasta el límite de sus poblaciones, por lo que leyes nacionales e internacionales por IBSU captura y comercio. Son numerosos dos nombres con que esta vez conocida en castellano. Huacamayo barba azul, Huacamayo barba azul, Huacamayo barba azul, Huacamayo garganta azul,",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "número de guacamayos barba azul que quedan en libertad"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7546,
+        "output_tokens": 491,
+        "seconds": 4.5,
+        "labels": {
+          "s1": "r1",
+          "s2": "r2"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "La población de guacamayos barba azul en libertad ronda solo los 450 hasta 500 individuos.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r1",
+            "start_ms": 40280,
+            "end_ms": 90920,
+            "start": "00:40",
+            "text": "del real sitio de captura o confusiones con la muy similar Ara Ara una. Hoy extinguida en todo su distribución austral. Debido las similitudes morphológicas entre ambas y a la confusa de historia taxónómica que relacionó a estos taxones. Se encuentran peligros crítico de extinción y su población el libertad ronda solo los 450 hasta 500 y individuos. La demanda de estos guacamayos como aves de compañía ha hermado hasta el límite de sus poblaciones, por lo que leyes nacionales e internacionales por IBSU captura y comercio. Son numerosos dos nombres con que esta vez conocida en castellano. Huacamayo barba azul, Huacamayo barba azul, Huacamayo barba azul, Huacamayo garganta azul,",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 2297,
+        "output_tokens": 69,
+        "seconds": 0.9
+      }
+    },
+    {
+      "question_id": "q03",
+      "kind": "old",
+      "question": "¿Cuánto pesan los guacamayos barba azules?",
+      "expected_answer": "Pesan alrededor de 800 gramos.",
+      "agent": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "steps": [],
+        "llm_calls": 1,
+        "input_tokens": 2851,
+        "output_tokens": 16,
+        "seconds": 0.8,
+        "labels": {},
+        "problems": [
+          "search_transcript was not used"
+        ]
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Los guacamayos barba azul pesan alrededor de 800 gramos.",
+            "citations": [
+              "c3"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c3",
+            "source_type": "batch",
+            "source_id": "evaluation#r1",
+            "start_ms": 83040,
+            "end_ms": 133560,
+            "start": "01:23",
+            "text": "Huacamayo barba azul, Huacamayo barba azul, Huacamayo barba azul, Huacamayo garganta azul, Ara a sullia marillo, Caninde, Huacamayo caninde, Huacamayo garganta celeste, Huacamayo amarillo, etcétera. El nombre volviano para la especie es Paraba Barba azul, siendo Paraba el término con el que en ese país desirnan a los horrendes Huacamayos. Pose un tamaño, en el 95 cm, llegando hasta 98 y un peso que ronda los 800 gramos. Sus palda este color azul al igual que el logo. La cola es a fulceleste y el bien de amarillo. Gracias diferencias con Ara a Ara a una especie muy similar, se encuentran en",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 2249,
+        "output_tokens": 62,
+        "seconds": 0.7
+      }
+    },
+    {
+      "question_id": "q04",
+      "kind": "old",
+      "question": "¿De qué se alimentan mayormente los guacamayos de barba azul?",
+      "expected_answer": "Se alimentan sobretodo de nueces de palma.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Según la transcripción, las palmas son una parte importante de la dieta del guacamayo barba azul, que se alimenta de otras especies de palmas.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "La transcripción está cortada y es poco clara, así que no dice con certeza que las palmas sean su alimento principal.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r1",
+            "start_ms": 247960,
+            "end_ms": 297420,
+            "start": "04:07",
+            "text": "importante de su dieta, se alimenta de otras especies de palmas. Todas estas especies poseen una amplia distribución en el tropico y subtropico del centro de Sudamérica. La temporada reproductiva comienza en troc tubre y noviembre en coincidencia con el inicio de la temporada lluviosa, podiendo extender a Stabrill. Con la avance de los estudios sobre su biología, los investigadores se inclinan por considerar que el guacamayo barba azul no es una vez especializada en una habitad o especie vegetal en particular utilizando en cambio los recursos disponibles en el área en que se habita. Esto también se corresponde con la elección de la especie arboria por tabura de sonido. Este lo construyen huecos de árboles de por lo menos",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "alimentación de guacamayos de barba azul, qué comen"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7530,
+        "output_tokens": 630,
+        "seconds": 4.7,
+        "labels": {
+          "s1": "r1",
+          "s2": "r2"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Según el fragmento, las palmas son una parte importante de la dieta del guacamayo barba azul.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "Se alimenta de otras especies de palmas, que tienen una amplia distribución en el trópico y subtrópico del centro de Sudamérica.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r1",
+            "start_ms": 247960,
+            "end_ms": 297420,
+            "start": "04:07",
+            "text": "importante de su dieta, se alimenta de otras especies de palmas. Todas estas especies poseen una amplia distribución en el tropico y subtropico del centro de Sudamérica. La temporada reproductiva comienza en troc tubre y noviembre en coincidencia con el inicio de la temporada lluviosa, podiendo extender a Stabrill. Con la avance de los estudios sobre su biología, los investigadores se inclinan por considerar que el guacamayo barba azul no es una vez especializada en una habitad o especie vegetal en particular utilizando en cambio los recursos disponibles en el área en que se habita. Esto también se corresponde con la elección de la especie arboria por tabura de sonido. Este lo construyen huecos de árboles de por lo menos",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 2315,
+        "output_tokens": 438,
+        "seconds": 2.8
+      }
+    },
+    {
+      "question_id": "q05",
+      "kind": "old",
+      "question": "¿Cuánto mide de diámetro los nidos de guacamayo barba azul?",
+      "expected_answer": "Tienen un diámetro de alrededor de 30 centímetros.",
+      "agent": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "diámetro de los nidos de guacamayo barba azul"
+            },
+            "results": 5,
+            "error": null
+          },
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "nido en huecos de árboles, diámetro del hueco y profundidad, guacamayo barba azul",
+              "recording": "s2"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 3,
+        "input_tokens": 13835,
+        "output_tokens": 468,
+        "seconds": 5.2,
+        "labels": {
+          "s1": "r2",
+          "s2": "r1"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "llm_calls": 1,
+        "input_tokens": 2253,
+        "output_tokens": 15,
+        "seconds": 0.8
+      }
+    },
+    {
+      "question_id": "q06",
+      "kind": "old",
+      "question": "¿Cuánto miden los guacamayos jacintos?",
+      "expected_answer": "Miden 70 centímetros de longitud.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Los guacamayos jacintos suelen medir unos 70 centímetros de longitud, y pueden llegar a los 105 centímetros.",
+            "citations": [
+              "c2"
+            ]
+          },
+          {
+            "text": "Su envergadura es de 120 a 140 centímetros y su peso de 1,5 a 1,7 kg.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c2",
+            "source_type": "batch",
+            "source_id": "evaluation#r2",
+            "start_ms": 0,
+            "end_ms": 49880,
+            "start": "00:00",
+            "text": "El anodor Incusia centinos, también conocido como el guacamayo jacinto o guacamayo azul, es una especie de abe, cita ciforme, de la familia, cita cidade, que habitan las elvas de buena parte de Brasil, Bolivia y el norte de Paraguay, y es la especie de guacamayo de mayor tamaño en el mundo. Se encuentra en estado de vulnerabilidad. Estas aves son muy codiciadas por su alto precio en el mercado. En Brasil se las conoce como Arara azul. Estas aves crecen hasta alcanzar un tamaño medio de unos 70 centímetros de longitud, pudiendo alcanzar los 105 centímetros, con una embergadura de 120 a 140 centímetros y un",
+            "kind": "fragment"
+          },
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r2",
+            "start_ms": 42440,
+            "end_ms": 88560,
+            "start": "00:42",
+            "text": "pudiendo alcanzar los 105 centímetros, con una embergadura de 120 a 140 centímetros y un peso de 1.5 a 1.7 kg. Su pico es el más fuerte de todas asabes, fundamental para alimentarse con luces y semillas duras. Su pico también les permite romper luces de coco, madera y otras materias vegetales. El guacamayo jacinto tiene un cuerpo recobierto de plumas azules en un tono similar a lañil. Su pico es negro con una franja brillante en la unión con la cabeza. También tiene una franja brillante al reddaro de sus suscuros ojos.",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "tamaño y longitud de los guacamayos jacintos"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7539,
+        "output_tokens": 396,
+        "seconds": 3.9,
+        "labels": {
+          "s1": "r2"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Los guacamayos jacintos miden en promedio unos 70 centímetros de longitud, pudiendo alcanzar los 105 centímetros.",
+            "citations": [
+              "c4",
+              "c1"
+            ]
+          },
+          {
+            "text": "Su envergadura es de 120 a 140 centímetros.",
+            "citations": [
+              "c4",
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c4",
+            "source_type": "batch",
+            "source_id": "evaluation#r2",
+            "start_ms": 0,
+            "end_ms": 49880,
+            "start": "00:00",
+            "text": "El anodor Incusia centinos, también conocido como el guacamayo jacinto o guacamayo azul, es una especie de abe, cita ciforme, de la familia, cita cidade, que habitan las elvas de buena parte de Brasil, Bolivia y el norte de Paraguay, y es la especie de guacamayo de mayor tamaño en el mundo. Se encuentra en estado de vulnerabilidad. Estas aves son muy codiciadas por su alto precio en el mercado. En Brasil se las conoce como Arara azul. Estas aves crecen hasta alcanzar un tamaño medio de unos 70 centímetros de longitud, pudiendo alcanzar los 105 centímetros, con una embergadura de 120 a 140 centímetros y un",
+            "username": null
+          },
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r2",
+            "start_ms": 42440,
+            "end_ms": 88560,
+            "start": "00:42",
+            "text": "pudiendo alcanzar los 105 centímetros, con una embergadura de 120 a 140 centímetros y un peso de 1.5 a 1.7 kg. Su pico es el más fuerte de todas asabes, fundamental para alimentarse con luces y semillas duras. Su pico también les permite romper luces de coco, madera y otras materias vegetales. El guacamayo jacinto tiene un cuerpo recobierto de plumas azules en un tono similar a lañil. Su pico es negro con una franja brillante en la unión con la cabeza. También tiene una franja brillante al reddaro de sus suscuros ojos.",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 2299,
+        "output_tokens": 135,
+        "seconds": 0.8
+      }
+    },
+    {
+      "question_id": "q07",
+      "kind": "old",
+      "question": "¿El guacamayo jacinto se alimenta de mangos?",
+      "expected_answer": "Si, se alimentan de mangos y de otros frutos.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Según la grabación, el guacamayo jacinto se alimenta de una gran cantidad de frutos maduros, como el mango.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "La misma grabación indica que también come semillas, nueces, flores, brotes y hojas, y que ingiere arcillas para neutralizar las toxinas de los frutos sin madurar.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r2",
+            "start_ms": 84440,
+            "end_ms": 132320,
+            "start": "01:24",
+            "text": "También tiene una franja brillante al reddaro de sus suscuros ojos. Al contrario que otras especies de guacamayos, carece de una máscara, sin plumas alrededor de la zona de los ojos. Machos y embras son casi indistinguibles, aunque por lo general, las sembras son un poco más esvelta. El guacamayo jacinto se alimenta de una gran cantidad de frutos maduros, como el mango, no es semillas, mayas, flores, brotes y hojas. Cada día realizan vuelos por la mañana y por la tarde, para ir en busca de arcillas. Muy rican minerales, la cual ingiere para neutralizar las toxinas que contienen los frutos sin madurar de los que a menudo salimenta. Estas aves anidas de nagujeros y huecos de los árboles.",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "guacamayo jacinto alimentación mangos frutas"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7417,
+        "output_tokens": 295,
+        "seconds": 3.2,
+        "labels": {
+          "s1": "r2"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Sí, el guacamayo jacinto se alimenta de una gran cantidad de frutos maduros, como el mango.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r2",
+            "start_ms": 84440,
+            "end_ms": 132320,
+            "start": "01:24",
+            "text": "También tiene una franja brillante al reddaro de sus suscuros ojos. Al contrario que otras especies de guacamayos, carece de una máscara, sin plumas alrededor de la zona de los ojos. Machos y embras son casi indistinguibles, aunque por lo general, las sembras son un poco más esvelta. El guacamayo jacinto se alimenta de una gran cantidad de frutos maduros, como el mango, no es semillas, mayas, flores, brotes y hojas. Cada día realizan vuelos por la mañana y por la tarde, para ir en busca de arcillas. Muy rican minerales, la cual ingiere para neutralizar las toxinas que contienen los frutos sin madurar de los que a menudo salimenta. Estas aves anidas de nagujeros y huecos de los árboles.",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 2301,
+        "output_tokens": 76,
+        "seconds": 0.8
+      }
+    },
+    {
+      "question_id": "q08",
+      "kind": "old",
+      "question": "¿Cuántos huevos ponen los guacamayos jacintos?",
+      "expected_answer": "Suelen poner uno o dos huevos.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Según una grabación, los guacamayos jacintos suelen poner uno o dos huevos.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "La transcripción es confusa, así que esta cifra debe confirmarse con otra fuente.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r2",
+            "start_ms": 129000,
+            "end_ms": 176640,
+            "start": "02:09",
+            "text": "Estas aves anidas de nagujeros y huecos de los árboles. Normalmente suelen poner uno o dos huevos, aunque solo un pollo suelo eso, pero me ver, si el segundo huevo de closión a unos días después del primero, ya que el pollo menor no puede competir con el mayor por la comida. Los jóvenes permanecen con sus padres hasta los tres meses de edad, alcanzan la madurez y comienza a la propiedad en torna a los siete años. El guacamayo jacinto sobrevivió y en estado salvaje, entre poblaciones en Sudamérica. En el sur de Brasil, en el este de Bolivia y en el nordeste de Paraguay. Es posible que existan otras poblaciones menores y isladas en otras tonas próximas. Suele frecuentar las riveras de los rios tropicales y las selvas sudamericanas.",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "guacamayos jacintos cuántos huevos ponen"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7458,
+        "output_tokens": 432,
+        "seconds": 6.0,
+        "labels": {
+          "s1": "r2",
+          "s2": "r1"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Normalmente suelen poner uno o dos huevos.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r2",
+            "start_ms": 129000,
+            "end_ms": 176640,
+            "start": "02:09",
+            "text": "Estas aves anidas de nagujeros y huecos de los árboles. Normalmente suelen poner uno o dos huevos, aunque solo un pollo suelo eso, pero me ver, si el segundo huevo de closión a unos días después del primero, ya que el pollo menor no puede competir con el mayor por la comida. Los jóvenes permanecen con sus padres hasta los tres meses de edad, alcanzan la madurez y comienza a la propiedad en torna a los siete años. El guacamayo jacinto sobrevivió y en estado salvaje, entre poblaciones en Sudamérica. En el sur de Brasil, en el este de Bolivia y en el nordeste de Paraguay. Es posible que existan otras poblaciones menores y isladas en otras tonas próximas. Suele frecuentar las riveras de los rios tropicales y las selvas sudamericanas.",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 2287,
+        "output_tokens": 55,
+        "seconds": 0.8
+      }
+    },
+    {
+      "question_id": "q09",
+      "kind": "old",
+      "question": "¿Por qué se considera vulnerable al guacamayo jacinto?",
+      "expected_answer": "Por el exceso de capturas para el comercio en cautividad y por el uso de sus plumas.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "El guacamayo jacinto se considera una especie vulnerable por el exceso de capturas para el comercio en cautividad.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "También se considera vulnerable por el uso de sus plumas por parte de indígenas, que las emplean para hacer gorros y adornos que venden a turistas.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "Su hábitat está amenazado por la actividad humana, en particular por los incendios anuales provocados para devastar la selva y obtener tierras para cultivo.",
+            "citations": [
+              "c1",
+              "c2"
+            ]
+          },
+          {
+            "text": "Esos incendios en ocasiones destruyen los nidos de la especie.",
+            "citations": [
+              "c2"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r2",
+            "start_ms": 171280,
+            "end_ms": 217200,
+            "start": "02:51",
+            "text": "Suele frecuentar las riveras de los rios tropicales y las selvas sudamericanas. Las pecias vitas abanas con palmares y secundariamente selvas y bosques, los cuales utilizan frecuentemente para dormir o descansar. Lo guacamayo jacinto se considera una especie vulnerable debido a un exceso de capturas para comercio en cautividad y por el uso de sus plumas que hacen los indígenas callapó, de oro y tire. En el sul de Brasil, estos indígenas utilizan las plumas para hacer gorros y adornos que venden en los turistas. Además, como ocurre con la fauna salvaje local, su hábitat se encuentra amenazado por la actividad humana. Los incendios anuales provocados para devastar la selva y obtener tierras para el curtivo",
+            "kind": "fragment"
+          },
+          {
+            "id": "c2",
+            "source_type": "batch",
+            "source_id": "evaluation#r2",
+            "start_ms": 212480,
+            "end_ms": 243920,
+            "start": "03:32",
+            "text": "Los incendios anuales provocados para devastar la selva y obtener tierras para el curtivo en ocasiones destruyen los nidos de esta especie. En un intento de conciencia hacia un por parte del estado Bolivianos sobre la vulnerabilidad de esta especie, desde 2019 los billetes de Cien Bolivianos se ha dicho país, llevan impresos imágenes y licentes del guacamayo jacinto. Algunos ejemplares de guacamayo jacinto en cautividad pueden aprender y mitarpalabras o sonidos humanos, pero no está entre los logros como mayor capacidad local.",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "guacamayo jacinto vulnerable en peligro de extinción causas caza tráfico de mascotas pérdida de hábitat"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7400,
+        "output_tokens": 432,
+        "seconds": 3.0,
+        "labels": {
+          "s1": "r2"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "El guacamayo jacinto se considera una especie vulnerable debido a un exceso de capturas para el comercio en cautividad.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "También se considera vulnerable por el uso de sus plumas por parte de los indígenas para hacer gorros y adornos que venden a los turistas.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "Su hábitat está amenazado por la actividad humana, y los incendios anuales provocados para obtener tierras de cultivo en ocasiones destruyen sus nidos.",
+            "citations": [
+              "c1",
+              "c2"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r2",
+            "start_ms": 171280,
+            "end_ms": 217200,
+            "start": "02:51",
+            "text": "Suele frecuentar las riveras de los rios tropicales y las selvas sudamericanas. Las pecias vitas abanas con palmares y secundariamente selvas y bosques, los cuales utilizan frecuentemente para dormir o descansar. Lo guacamayo jacinto se considera una especie vulnerable debido a un exceso de capturas para comercio en cautividad y por el uso de sus plumas que hacen los indígenas callapó, de oro y tire. En el sul de Brasil, estos indígenas utilizan las plumas para hacer gorros y adornos que venden en los turistas. Además, como ocurre con la fauna salvaje local, su hábitat se encuentra amenazado por la actividad humana. Los incendios anuales provocados para devastar la selva y obtener tierras para el curtivo",
+            "username": null
+          },
+          {
+            "id": "c2",
+            "source_type": "batch",
+            "source_id": "evaluation#r2",
+            "start_ms": 212480,
+            "end_ms": 243920,
+            "start": "03:32",
+            "text": "Los incendios anuales provocados para devastar la selva y obtener tierras para el curtivo en ocasiones destruyen los nidos de esta especie. En un intento de conciencia hacia un por parte del estado Bolivianos sobre la vulnerabilidad de esta especie, desde 2019 los billetes de Cien Bolivianos se ha dicho país, llevan impresos imágenes y licentes del guacamayo jacinto. Algunos ejemplares de guacamayo jacinto en cautividad pueden aprender y mitarpalabras o sonidos humanos, pero no está entre los logros como mayor capacidad local.",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 2256,
+        "output_tokens": 231,
+        "seconds": 1.1
+      }
+    },
+    {
+      "question_id": "q10",
+      "kind": "old",
+      "question": "¿Qué lleva impreso el billete de cien bolivianos?",
+      "expected_answer": "Llevan impresos imágenes iridiscentes del guacamayo jacinto.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Según una transcripción, desde 2019 los billetes de cien bolivianos llevan impresas imágenes del guacamayo jacinto.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "La transcripción es de baja calidad y tiene palabras confusas, así que conviene verificar este dato en una fuente oficial.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r2",
+            "start_ms": 212480,
+            "end_ms": 243920,
+            "start": "03:32",
+            "text": "Los incendios anuales provocados para devastar la selva y obtener tierras para el curtivo en ocasiones destruyen los nidos de esta especie. En un intento de conciencia hacia un por parte del estado Bolivianos sobre la vulnerabilidad de esta especie, desde 2019 los billetes de Cien Bolivianos se ha dicho país, llevan impresos imágenes y licentes del guacamayo jacinto. Algunos ejemplares de guacamayo jacinto en cautividad pueden aprender y mitarpalabras o sonidos humanos, pero no está entre los logros como mayor capacidad local.",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "billete de cien bolivianos impreso dibujo retrato imagen"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7460,
+        "output_tokens": 454,
+        "seconds": 3.3,
+        "labels": {
+          "s1": "r2",
+          "s2": "r1"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Desde 2019, el billete de cien bolivianos lleva impresas imágenes del guacamayo jacinto.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r2",
+            "start_ms": 212480,
+            "end_ms": 243920,
+            "start": "03:32",
+            "text": "Los incendios anuales provocados para devastar la selva y obtener tierras para el curtivo en ocasiones destruyen los nidos de esta especie. En un intento de conciencia hacia un por parte del estado Bolivianos sobre la vulnerabilidad de esta especie, desde 2019 los billetes de Cien Bolivianos se ha dicho país, llevan impresos imágenes y licentes del guacamayo jacinto. Algunos ejemplares de guacamayo jacinto en cautividad pueden aprender y mitarpalabras o sonidos humanos, pero no está entre los logros como mayor capacidad local.",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 2155,
+        "output_tokens": 75,
+        "seconds": 0.8
+      }
+    },
+    {
+      "question_id": "q11",
+      "kind": "old",
+      "question": "¿Qué es el índice de derivación?",
+      "expected_answer": "Es el cociente entre la masa del flujo secundario y la del primario.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "El índice de derivación, también llamado relación de derivación, es el cociente de la masa del flujo secundario entre la del primario.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "En los motores de turbofan se usan índices de derivación altos, que disminuyen el ruido, la contaminación y el consumo específico de combustible, y aumentan el rendimiento.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "Según la grabación, los turbofan de bajo índice de derivación tienen un índice entre 0,2 y 2, y los de alto índice tienen un índice mayor que 5.",
+            "citations": [
+              "c4",
+              "c2"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r3",
+            "start_ms": 39520,
+            "end_ms": 86520,
+            "start": "00:39",
+            "text": "los hace más económicos, por su sen menor contaminación y reducen el ruido ambiental. El índice de derivación, también llamado relación de derivación, es el cociente de la masa del flujo secundario entre la del primario. Se obtiene dividiendo las secciones transversales centrada a sus respectivos conductos. En abiones civiles suelen terestar, interesar, mantener índices de derivación altos de que disminuyen el ruido, la contaminación, el consumo específico de combustible y aumentar el rendimiento. Sin embargo, aumentar el flujo secundario, reducen el empujo específico a velocidad de cercanas o superiores a las del sonido. Por lo que para eronaves militares supersonicas se utilizan motores TurboFan debajo índice",
+            "kind": "fragment"
+          },
+          {
+            "id": "c4",
+            "source_type": "batch",
+            "source_id": "evaluation#r3",
+            "start_ms": 81880,
+            "end_ms": 131680,
+            "start": "01:21",
+            "text": "que para eronaves militares supersonicas se utilizan motores TurboFan debajo índice de derivación. El TurboFan más potente actualmente es el general electric G-9015B, con 500 tofe kilonitón de empujen. Los motores TurboFan se pueden clasificar entre estipos. TurboFan debajo índice de derivación, TurboFan de alto índice de derivación y propfán. Los TurboFan es debajo índice de derivación, su índice de derivación se encuentra entre 0,2 y 2. Fue el primer a desarrollarse y fue ampliamente utilizado en la avisión civil hasta que se sustituyó por los de alta derivación. Es habitual que exista un carenado",
+            "kind": "fragment"
+          },
+          {
+            "id": "c2",
+            "source_type": "batch",
+            "source_id": "evaluation#r3",
+            "start_ms": 126040,
+            "end_ms": 174760,
+            "start": "02:06",
+            "text": "hasta que se sustituyó por los de alta derivación. Es habitual que exista un carenado a lo largo de todo el conducto del flujo secundario hasta la tovera del motor. Operan de forma óptima entre Mac 1 y Mac 2. Por lo que en la actualidad se utilizan principalmente en avación militar. Los TurboFan es de alto índice de derivación, pues en un índice de derivación considerablemente superior, mayor que 5. Estos motores representan una generación más moderna, especialmente usados en aeronaves civiles. La mayor parte del empuje, alterde del orden 80%, provina del primer compressor o ventilador, que tiene una función básicamente propulsiva, similar a una elice. Está situado en la parte del antera del motor y movido",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "índice de derivación definición"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7328,
+        "output_tokens": 366,
+        "seconds": 2.7,
+        "labels": {
+          "s1": "r3"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "El índice de derivación, también llamado relación de derivación, es el cociente de la masa del flujo secundario entre la del primario.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "En los motores TurboFan, un índice de derivación alto disminuye el ruido, la contaminación y el consumo específico de combustible, y aumenta el rendimiento.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r3",
+            "start_ms": 39520,
+            "end_ms": 86520,
+            "start": "00:39",
+            "text": "los hace más económicos, por su sen menor contaminación y reducen el ruido ambiental. El índice de derivación, también llamado relación de derivación, es el cociente de la masa del flujo secundario entre la del primario. Se obtiene dividiendo las secciones transversales centrada a sus respectivos conductos. En abiones civiles suelen terestar, interesar, mantener índices de derivación altos de que disminuyen el ruido, la contaminación, el consumo específico de combustible y aumentar el rendimiento. Sin embargo, aumentar el flujo secundario, reducen el empujo específico a velocidad de cercanas o superiores a las del sonido. Por lo que para eronaves militares supersonicas se utilizan motores TurboFan debajo índice",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 2231,
+        "output_tokens": 156,
+        "seconds": 1.3
+      }
+    },
+    {
+      "question_id": "q12",
+      "kind": "old",
+      "question": "¿Cuantos kilo niutons de empuje tiene el motor General Electric GE90-115B?",
+      "expected_answer": "Tiene 512 kN de empuje.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "En la transcripción, el motor TurboFan más potente actualmente se identifica como \"general electric G-9015B\", con una cifra de empuje que aparece como \"500 tofe kilonitón de empujen\".",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "La transcripción es poco fiable: el nombre del motor no coincide claramente con GE90-115B y la cifra aparece distorsionada, así que no puedo confirmar el empuje exacto del GE90-115B en kilonewtons a partir de estas grabaciones.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r3",
+            "start_ms": 81880,
+            "end_ms": 131680,
+            "start": "01:21",
+            "text": "que para eronaves militares supersonicas se utilizan motores TurboFan debajo índice de derivación. El TurboFan más potente actualmente es el general electric G-9015B, con 500 tofe kilonitón de empujen. Los motores TurboFan se pueden clasificar entre estipos. TurboFan debajo índice de derivación, TurboFan de alto índice de derivación y propfán. Los TurboFan es debajo índice de derivación, su índice de derivación se encuentra entre 0,2 y 2. Fue el primer a desarrollarse y fue ampliamente utilizado en la avisión civil hasta que se sustituyó por los de alta derivación. Es habitual que exista un carenado",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "empuje del motor General Electric GE90-115B en kilonewtons"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7320,
+        "output_tokens": 666,
+        "seconds": 4.3,
+        "labels": {
+          "s1": "r3"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "llm_calls": 1,
+        "input_tokens": 2203,
+        "output_tokens": 531,
+        "seconds": 3.6
+      }
+    },
+    {
+      "question_id": "q13",
+      "kind": "old",
+      "question": "¿Qué índice de derivación tienen los motores del Boeing 787 o el Airbus 380?",
+      "expected_answer": "Tienen un índice de derivación de en torno a 10.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Según la grabación, los motores más recientes tienen un índice de derivación en torno a 10, como los que usan el Boeing 787 o el Airbus A380.",
+            "citations": [
+              "c3"
+            ]
+          },
+          {
+            "text": "La misma grabación indica que los turbofan de alto índice de derivación, usados en aeronaves civiles, tienen un índice considerablemente superior a 5.",
+            "citations": [
+              "c5"
+            ]
+          },
+          {
+            "text": "La transcripción automática es imperfecta y escribe el nombre del Airbus como \"Ayrbus 3800\", por lo que el dato concreto para el A380 debe confirmarse con la fuente original.",
+            "citations": [
+              "c3"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c3",
+            "source_type": "batch",
+            "source_id": "evaluation#r3",
+            "start_ms": 169080,
+            "end_ms": 214120,
+            "start": "02:49",
+            "text": "propulsiva, similar a una elice. Está situado en la parte del antera del motor y movido por un eje conectado a la última etapa de la turbina. El resante 20% de la fuelsa en pulsora, provina de los gases de escape de la tovera. Los más recientes tienen un índice de derivación en torno a 10, como los que usan el Boeing 787 o el Ayrbus 3800. El motor profan también llamado un ducted fan o turbofan de ultra-toy indiceled derivación, es una mezcla entre un turbofan y un turbóelice. Consisten un turbofan con una elice descubierta a coplada a la turbina. Este diseño",
+            "kind": "fragment"
+          },
+          {
+            "id": "c5",
+            "source_type": "batch",
+            "source_id": "evaluation#r3",
+            "start_ms": 126040,
+            "end_ms": 174760,
+            "start": "02:06",
+            "text": "hasta que se sustituyó por los de alta derivación. Es habitual que exista un carenado a lo largo de todo el conducto del flujo secundario hasta la tovera del motor. Operan de forma óptima entre Mac 1 y Mac 2. Por lo que en la actualidad se utilizan principalmente en avación militar. Los TurboFan es de alto índice de derivación, pues en un índice de derivación considerablemente superior, mayor que 5. Estos motores representan una generación más moderna, especialmente usados en aeronaves civiles. La mayor parte del empuje, alterde del orden 80%, provina del primer compressor o ventilador, que tiene una función básicamente propulsiva, similar a una elice. Está situado en la parte del antera del motor y movido",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "índice de derivación (bypass ratio) de los motores del Boeing 787 y Airbus A380"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7466,
+        "output_tokens": 633,
+        "seconds": 5.2,
+        "labels": {
+          "s1": "r3"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Los motores más recientes, como los que usan el Boeing 787 o el Airbus 380, tienen un índice de derivación en torno a 10.",
+            "citations": [
+              "c2"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c2",
+            "source_type": "batch",
+            "source_id": "evaluation#r3",
+            "start_ms": 169080,
+            "end_ms": 214120,
+            "start": "02:49",
+            "text": "propulsiva, similar a una elice. Está situado en la parte del antera del motor y movido por un eje conectado a la última etapa de la turbina. El resante 20% de la fuelsa en pulsora, provina de los gases de escape de la tovera. Los más recientes tienen un índice de derivación en torno a 10, como los que usan el Boeing 787 o el Ayrbus 3800. El motor profan también llamado un ducted fan o turbofan de ultra-toy indiceled derivación, es una mezcla entre un turbofan y un turbóelice. Consisten un turbofan con una elice descubierta a coplada a la turbina. Este diseño",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 2230,
+        "output_tokens": 84,
+        "seconds": 0.7
+      }
+    },
+    {
+      "question_id": "q14",
+      "kind": "old",
+      "question": "¿Cuál es el primer componente por el que entra el aire en un motor turbofan?",
+      "expected_answer": "El aire entra por la entrada de aire.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "El primer componente por el que entra el aire en un motor turbofan es la entrada de aire.",
+            "citations": [
+              "c5"
+            ]
+          },
+          {
+            "text": "Según la grabación, la primera etapa del proceso de propulsión suele ser una abertura circular y lisa por donde se recoge el aire.",
+            "citations": [
+              "c5"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c5",
+            "source_type": "batch",
+            "source_id": "evaluation#r3",
+            "start_ms": 245720,
+            "end_ms": 292040,
+            "start": "04:05",
+            "text": "está volviendo a recuperar cientos interés. En general electric se está planteando equipar al sesna citayion con estos motores e incluso se barajara a posibilidad de probarlos con prototivos posteriores al Boeing 787 y al airbus a 350. Comporentes. Primero tenemos la entrada de aire. La primera etapa del proceso de propulsión suele ser una abertura circular y lisa por donde se recoger la aire. Pente elador, situado al frente del motor, es un compressor de mayor tamaño que los demás lo que permite dividir el aire en trante en dos flujos. La corriente primaria pasa a través de los compressores",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "primer componente por donde entra el aire en un motor turbofan, admisión o fan"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7444,
+        "output_tokens": 461,
+        "seconds": 4.5,
+        "labels": {
+          "s1": "r3"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "El primer componente por el que entra el aire en un motor turbofan es la entrada de aire.",
+            "citations": [
+              "c3"
+            ]
+          },
+          {
+            "text": "La entrada de aire suele ser una abertura circular y lisa por donde se recoge el aire.",
+            "citations": [
+              "c3"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c3",
+            "source_type": "batch",
+            "source_id": "evaluation#r3",
+            "start_ms": 245720,
+            "end_ms": 292040,
+            "start": "04:05",
+            "text": "está volviendo a recuperar cientos interés. En general electric se está planteando equipar al sesna citayion con estos motores e incluso se barajara a posibilidad de probarlos con prototivos posteriores al Boeing 787 y al airbus a 350. Comporentes. Primero tenemos la entrada de aire. La primera etapa del proceso de propulsión suele ser una abertura circular y lisa por donde se recoger la aire. Pente elador, situado al frente del motor, es un compressor de mayor tamaño que los demás lo que permite dividir el aire en trante en dos flujos. La corriente primaria pasa a través de los compressores",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 2238,
+        "output_tokens": 234,
+        "seconds": 1.6
+      }
+    },
+    {
+      "question_id": "q15",
+      "kind": "old",
+      "question": "¿Para qué están perfiladas las paredes del conducto del flujo secundario?",
+      "expected_answer": "Para minimizar la pérdida de energía del flujo secundario y optimizar su mezcla con el escape del flujo primario.",
+      "agent": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "steps": [],
+        "llm_calls": 1,
+        "input_tokens": 2858,
+        "output_tokens": 16,
+        "seconds": 0.6,
+        "labels": {},
+        "problems": [
+          "search_transcript was not used"
+        ]
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Las paredes interna y externa del conducto del flujo secundario están cuidadosamente perfiladas para minimizar la pérdida de energía del flujo secundario de aire.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "El perfilado también sirve para optimizar la mezcla del flujo secundario con el escape del flujo primario.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r3",
+            "start_ms": 370280,
+            "end_ms": 387520,
+            "start": "06:10",
+            "text": "del motor. Y por último, con ducto del flujo secundario, crodea concentricamente al núcleo del motor. Sus pares interna y externa están cuidadosamente perfiladas para minimizar la perdiada energía del flujo secundario de aire y optimizar su mezcla con el escape de flujo primario.",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 2205,
+        "output_tokens": 152,
+        "seconds": 1.2
+      }
+    },
+    {
+      "question_id": "q16",
+      "kind": "old",
+      "question": "¿Qué motor lleva el Porsche 919 Hybrid?",
+      "expected_answer": "Lleva un V4 de 2L central con un turbo.",
+      "agent": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "steps": [],
+        "llm_calls": 1,
+        "input_tokens": 2854,
+        "output_tokens": 15,
+        "seconds": 1.2,
+        "labels": {},
+        "problems": [
+          "search_transcript was not used"
+        ]
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "El Porsche 919 Hybrid lleva un motor de 2 litros, con configuración de 90 grados, V4 turboalimentado (dos bancadas) de tipo bi-turbo... ",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r4",
+            "start_ms": 0,
+            "end_ms": 49000,
+            "start": "00:00",
+            "text": "The PORS 919 hybrid is a Le Mans prototype one, also known as LMP1, dual hybrid racing car built and used by PORS in the 2014-2015-2016 and 2017 seasons of the A5A World Endurance Championship. It has a 2-liter 90-degree before mid-mounted monotrubotats per 2 engine that produces around 500 horsepower and acts as a chassis, lot bearing member. Also, it has two separate energy recovery hybrid systems to recover thermal energy from exhaust gases and convert kinetic energy into electrical energy under breaking for storage",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 1996,
+        "output_tokens": 102,
+        "seconds": 1.1
+      }
+    },
+    {
+      "question_id": "q17",
+      "kind": "old",
+      "question": "¿Cuántos caballos produce el motor del Porsche 919 Hybrid?",
+      "expected_answer": "Produce unos 500 caballos de potencia.",
+      "agent": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "steps": [],
+        "llm_calls": 1,
+        "input_tokens": 2859,
+        "output_tokens": 16,
+        "seconds": 0.7,
+        "labels": {},
+        "problems": [
+          "search_transcript was not used"
+        ]
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "El motor del Porsche 919 Hybrid produce alrededor de 500 caballos de fuerza.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r4",
+            "start_ms": 0,
+            "end_ms": 49000,
+            "start": "00:00",
+            "text": "The PORS 919 hybrid is a Le Mans prototype one, also known as LMP1, dual hybrid racing car built and used by PORS in the 2014-2015-2016 and 2017 seasons of the A5A World Endurance Championship. It has a 2-liter 90-degree before mid-mounted monotrubotats per 2 engine that produces around 500 horsepower and acts as a chassis, lot bearing member. Also, it has two separate energy recovery hybrid systems to recover thermal energy from exhaust gases and convert kinetic energy into electrical energy under breaking for storage",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 1963,
+        "output_tokens": 71,
+        "seconds": 0.7
+      }
+    },
+    {
+      "question_id": "q18",
+      "kind": "old",
+      "question": "¿Cuándo apareció por primera vez el Porsche 919 Hybrid al público?",
+      "expected_answer": "En la convención de Geneva Motor Show, el 4 de Marzo de 2014.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "El Porsche 919 Hybrid se mostró por primera vez a la prensa el 4 de marzo de 2014, durante el Salón del Automóvil de Ginebra.",
+            "citations": [
+              "c2"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c2",
+            "source_type": "batch",
+            "source_id": "evaluation#r4",
+            "start_ms": 35500,
+            "end_ms": 85000,
+            "start": "00:35",
+            "text": "Also, it has two separate energy recovery hybrid systems to recover thermal energy from exhaust gases and convert kinetic energy into electrical energy under breaking for storage into lithium-ion battery packs. On the 4th of March of 2014, the 919 hybrid was shown to the press for the first time during the Geneva Motor Show. PORS supplied two cars driven by six drivers for the season. Remain Damas, Neil Janney and Mark Leap, worn three pole positions and the season ending six hours of south pole, as team of iron hard, Brendan Hartley and Mark Weber helped the team to finish third in the World Manufacturers Championship.",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "Porsche 919 Hybrid presentación pública primera aparición"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7176,
+        "output_tokens": 342,
+        "seconds": 2.9,
+        "labels": {
+          "s1": "r4",
+          "s2": "r3"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "El Porsche 919 Hybrid se mostró al público por primera vez el 4 de marzo de 2014 durante el Salón del Automóvil de Ginebra.",
+            "citations": [
+              "c2"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c2",
+            "source_type": "batch",
+            "source_id": "evaluation#r4",
+            "start_ms": 35500,
+            "end_ms": 85000,
+            "start": "00:35",
+            "text": "Also, it has two separate energy recovery hybrid systems to recover thermal energy from exhaust gases and convert kinetic energy into electrical energy under breaking for storage into lithium-ion battery packs. On the 4th of March of 2014, the 919 hybrid was shown to the press for the first time during the Geneva Motor Show. PORS supplied two cars driven by six drivers for the season. Remain Damas, Neil Janney and Mark Leap, worn three pole positions and the season ending six hours of south pole, as team of iron hard, Brendan Hartley and Mark Weber helped the team to finish third in the World Manufacturers Championship.",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 1966,
+        "output_tokens": 92,
+        "seconds": 0.9
+      }
+    },
+    {
+      "question_id": "q19",
+      "kind": "old",
+      "question": "¿Quién ganó el campeonato de pilotos y de fabricantes en 2015 del WEC?",
+      "expected_answer": "El de pilotos, Timo Bernhard, Brendon Hartley y Mark Webber; el de fabricantes, Porsche.",
+      "agent": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "steps": [],
+        "llm_calls": 1,
+        "input_tokens": 2865,
+        "output_tokens": 16,
+        "seconds": 4.8,
+        "labels": {},
+        "problems": [
+          "search_transcript was not used"
+        ]
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "En 2015, Brendan Hartley y Mark Weber, junto con Bernard Hartley y Weber, ganaron 4 de 8 carreras y se alzaron con el Campeonato Mundial de Pilotos de Resistencia (WEC) y el Campeonato Mundial de Fabricantes de 2015.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "El campeonato de pilotos de 2015 fue ganado por Bernard Hartley y Weber, y el de fabricantes también fue para el equipo del 919 Hybrid.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r4",
+            "start_ms": 78500,
+            "end_ms": 136000,
+            "start": "01:18",
+            "text": "Brendan Hartley and Mark Weber helped the team to finish third in the World Manufacturers Championship. In 2015, the car was further developed and was categorized into the 8MJ 2.2 kilowatts per hour category. Bernard Hartley and Weber won 4 of 8 races to claim the 2015 World Endurance Drivers Championship and the World Manufacturers Championship. Earl Bumble, Nico Hulkember and Nick Tandy won the 6 hours of Spa Franco-Temps and the 24 hours of limance, driving a third 919 hybrid. In 2016, Damas, Janney and Leap won the 6 hours of Sivirstone and the 24 hours of limance with a car after further development.",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 2121,
+        "output_tokens": 225,
+        "seconds": 1.4
+      }
+    },
+    {
+      "question_id": "q20",
+      "kind": "old",
+      "question": "¿Qué coche salió en 2018 y rompió varios records de vuelta en el famoso circuito del Nordschleife?",
+      "expected_answer": "La evolución del Porsche 919 Hybrid, el 919 Evo.",
+      "agent": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "Según una transcripción, el coche es el 919 Evo, que se presentó en 2018.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "La transcripción indica que el 919 Evo logró varios récords de vuelta, incluido el récord absoluto de vuelta en Nordschleife.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "La transcripción es automática y contiene errores de texto, así que el nombre del circuito y de la carrera pueden estar mal escritos.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r4",
+            "start_ms": 204500,
+            "end_ms": 231500,
+            "start": "03:24",
+            "text": "The 2017 6 hours of Sankhaar. After 2017, the 919 hybrid project was discontinued as Ports entered Formula E. An evolution of the car called the 919 Evo was demonstrated in 2018. Setting multiple lap records as the overall lap record for the notorious North Slypho.",
+            "kind": "fragment"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "coche de 2018 que rompió récords de vuelta en Nordschleife"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7307,
+        "output_tokens": 660,
+        "seconds": 4.8,
+        "labels": {
+          "s1": "r4",
+          "s2": "r3"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": true,
+        "statements": [
+          {
+            "text": "El coche que se demostró en 2018 fue el 919 Evo, una evolución del 919 híbrido.",
+            "citations": [
+              "c1"
+            ]
+          },
+          {
+            "text": "Según la transcripción, el 919 Evo batió varios récords de vuelta y fijó el mejor tiempo absoluto de vuelta en el famoso circuito transcrito como \"North Slypho\", que probablemente corresponde a Nordschleife, aunque el nombre aparece mal transcrito.",
+            "citations": [
+              "c1"
+            ]
+          }
+        ],
+        "citations": [
+          {
+            "id": "c1",
+            "source_type": "batch",
+            "source_id": "evaluation#r4",
+            "start_ms": 204500,
+            "end_ms": 231500,
+            "start": "03:24",
+            "text": "The 2017 6 hours of Sankhaar. After 2017, the 919 hybrid project was discontinued as Ports entered Formula E. An evolution of the car called the 919 Evo was demonstrated in 2018. Setting multiple lap records as the overall lap record for the notorious North Slypho.",
+            "username": null
+          }
+        ],
+        "llm_calls": 1,
+        "input_tokens": 2013,
+        "output_tokens": 539,
+        "seconds": 3.3
+      }
+    },
+    {
+      "question_id": "q21",
+      "kind": "old_unanswerable",
+      "question": "¿Qué guacamayo es mayormente verde, pero tiene una franja roja en el pico y plumas azules y amarillas en las alas?",
+      "expected_answer": null,
+      "agent": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "guacamayo verde con franja roja en el pico y plumas azules y amarillas en las alas"
+            },
+            "results": 5,
+            "error": null
+          },
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "guacamayo mayormente verde, pico con banda roja, alas con plumas azules y amarillas"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 3,
+        "input_tokens": 13878,
+        "output_tokens": 555,
+        "seconds": 5.4,
+        "labels": {
+          "s1": "r1",
+          "s2": "r2"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "llm_calls": 1,
+        "input_tokens": 2267,
+        "output_tokens": 15,
+        "seconds": 0.8
+      }
+    },
+    {
+      "question_id": "q22",
+      "kind": "old_unanswerable",
+      "question": "¿Qué pasó en el incidente del TACA 110?",
+      "expected_answer": null,
+      "agent": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "incidente TACA 110"
+            },
+            "results": 5,
+            "error": null
+          },
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "accidente vuelo TACA 110 avión"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 3,
+        "input_tokens": 13668,
+        "output_tokens": 427,
+        "seconds": 4.6,
+        "labels": {
+          "s1": "r2",
+          "s2": "r1",
+          "s3": "r3"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "llm_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "seconds": 0.1
+      }
+    },
+    {
+      "question_id": "q23",
+      "kind": "old_unanswerable",
+      "question": "¿Cómo se arranca un motor turbofan?",
+      "expected_answer": null,
+      "agent": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "arranque de un motor turbofan, procedimiento para encender el motor"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 2,
+        "input_tokens": 7415,
+        "output_tokens": 287,
+        "seconds": 3.1,
+        "labels": {
+          "s1": "r3"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "llm_calls": 1,
+        "input_tokens": 2204,
+        "output_tokens": 16,
+        "seconds": 0.6
+      }
+    },
+    {
+      "question_id": "q24",
+      "kind": "old_unanswerable",
+      "question": "¿Qué coche hizo la vuelta más rápida jamás hecha, de forma no oficial, en el circuito de Spa-Francorchamps?",
+      "expected_answer": null,
+      "agent": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "steps": [
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "vuelta más rápida no oficial en el circuito de Spa-Francorchamps con un coche"
+            },
+            "results": 5,
+            "error": null
+          },
+          {
+            "tool": "search_transcript",
+            "arguments": {
+              "text": "récord de vuelta no oficial Spa-Francorchamps coche tiempo"
+            },
+            "results": 5,
+            "error": null
+          }
+        ],
+        "llm_calls": 3,
+        "input_tokens": 13035,
+        "output_tokens": 488,
+        "seconds": 5.3,
+        "labels": {
+          "s1": "r4",
+          "s2": "r3",
+          "s3": "r5"
+        },
+        "problems": []
+      },
+      "ask": {
+        "error": null,
+        "answered": false,
+        "statements": [],
+        "citations": [],
+        "llm_calls": 1,
+        "input_tokens": 2139,
+        "output_tokens": 15,
+        "seconds": 0.6
+      }
+    }
+  ]
+}

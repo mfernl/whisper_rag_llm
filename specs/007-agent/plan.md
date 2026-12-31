@@ -1,6 +1,6 @@
 # 007 — Plan: the agent
 
-- **Status:** Approved 2026-12-27 (P1-P4 in section 10 answered the same day, as recommended). Next: `tasks.md`
+- **Status:** Approved 2026-12-27 (P1-P4 in section 10 answered the same day, as recommended)
 - **Spec:** `specs/007-agent/spec.md` (approved 2026-12-27). This file is the **how**; it can change without changing the spec.
 - **Last updated:** 2026-12-31
 
@@ -99,7 +99,7 @@ class AgentLLM(Protocol):
 - **Why a new port:** `AnswerGenerator.generate(system, user)` has no history and no tools, and giving it both would break the "no tools" guarantee of `/ask` (spec 006 AC-5.4). Two small interfaces are better than one that does everything (section 8, I).
 - **One model with tools and JSON output together.** Every request carries both tools (`strict`) and `output_config.format` with the `AgentAnswer` schema, so a reply is either a tool call or the final JSON ([structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)). `bind_tools(...)` with `output_config=...` builds that request **[checked]**. A separate call for the answer would add about 1.3 s and one more LLM call to every question.
 - **The last call** uses `tool_choice={"type": "none"}`: the tools stay in the request, because the history mentions them, but can't be called **[checked, also with the real API]**.
-- **A forced call** (`force_tool=True`, the second try of section 2) is the same request with `tool_choice={"type": "any", "disable_parallel_tool_use": true}`: the reply has to be a call to one of the two tools, and the LLM chooses which. A test compares the two requests. Not tried yet with the real API: the next evaluation run does it.
+- **A forced call** (`force_tool=True`, the second try of section 2) is the same request with `tool_choice={"type": "any", "disable_parallel_tool_use": true}`: the reply has to be a call to one of the two tools, and the LLM chooses which. A test compares the two requests. Checked with the real API in the second evaluation run (2026-12-31): it was needed once, the reply was a search, and the answer was right.
 - **History:** messages are only added, never edited. The reply's thinking blocks go back as they came **[checked]**.
 - **Reading a reply:** a tool call runs only if the stop reason is `tool_use`, as Anthropic says ([strict tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use)). Otherwise the text is parsed with `AgentAnswer.model_validate_json()`. A cut answer, a refusal, unreadable JSON or a tool call in the last step is an `LLMProviderError` (502), whose message never quotes the text (as in spec 006).
 - **Timeout per call:** `invoke(messages, timeout=...)` works and raises a subclass of `anthropic.APITimeoutError` **[checked]**, which becomes `LLMTimeout`, like today.

@@ -10,7 +10,7 @@ By-hand evaluation of the search behind `/ask`: `questions.json` is the answer k
 python -m evaluation.agent_eval
 ```
 
-It needs Docker and `ANTHROPIC_API_KEY`, and costs a little (about 100 LLM calls). It checks the tools and the dates by itself; a person reads the answers in `results/<date>-agent.md`.
+It needs Docker and `ANTHROPIC_API_KEY`, and costs a little (about 100 LLM calls). It checks the tools and the dates by itself; a person reads the answers in `results/<date>-agent.md`. A second run on the same day is saved as `<date>-agent-2`. The results of the two runs of 2026-12-31, and what changed between them, are in `specs/007-agent/spec.md` section 5.
 
 The real-time session (`r5`, `segments/r5.auto.json`) was transcribed once with `export_recording()` in `auto` mode. It is only in `agent_questions.json`: in `questions.json` it would change the retrieval results of spec 006.
 

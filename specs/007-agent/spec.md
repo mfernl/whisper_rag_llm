@@ -1,6 +1,6 @@
 # 007 — Agent: questions that combine transcript content and metadata
 
-- **Status:** Approved 2026-12-27 (Marco answered Q1-Q13 the same day, section 7). Next: `plan.md`
+- **Status:** In progress: T1 to T10 done, T11 (close) open. Approved 2026-12-27 (Marco answered Q1-Q13 the same day, section 7)
 - **Phase:** 7
 - **Issue / branch:** #14 · `007-agent` (the PR closes the issue)
 - **Last updated:** 2026-12-31
@@ -140,16 +140,16 @@ Peak of 1852 MiB out of 2048 on a 30 MB upload (`docs/architecture.md` section 1
 - **AC-4.6** No database session SHALL be used by two threads at once, and no database connection SHALL be held during an LLM call (spec 006 plan, section 5).
 - **AC-4.7** WHEN a question ends, well or not, THE API SHALL log one line with the names of the tools called, the number of LLM calls, the total input and output tokens, the chunk ids and the latency. It SHALL NOT log the question, the search texts (the LLM writes them from the question), the fragments or the answer.
 
-**Cost (Claude's estimate from spec 006's measurements, to be replaced by real numbers in AC-6.4).** Each LLM call sends the whole history again, so input grows with each step. Assumed: 1500 tokens of rules and tool definitions, 1700 per tool result.
+**Cost, measured in the two evaluation runs of 2026-12-31 (AC-6.4).** Each LLM call sends the whole history again, so input grows with each step: about 2900 tokens in the first call (rules, tool definitions, calendar and question), and about 1400 more for each tool result. Prices of Claude Haiku 5.5: 0.10 USD per million input tokens and 0.50 per million output tokens ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)).
 
 | Question | LLM calls | Input tokens | Output tokens | USD |
 |---|---|---|---|---|
-| `/ask` (measured) | 1 | 2200 | 165 | 0.0003 |
-| Agent, 1 tool call | 2 | 4700 | 330 | 0.0006 |
-| Agent, 2 tool calls | 3 | 9600 | 500 | 0.0012 |
-| Agent, 4 tool calls (the maximum) | 5 | 24,500 | 2000 | 0.0035 |
+| `/ask` (mean of 46) | 1 | 2200 | 155 | 0.0003 |
+| Agent, 1 tool call (mean of 55) | 2 | 7100 | 460 | 0.0009 |
+| Agent, 2 tool calls (mean of 12) | 3 | 12,500 | 580 | 0.0015 |
+| Agent, the maximum: 4 tool calls and the second try of AC-1.4 (**calculated**, it never happened) | 6 | 31,500 | 2000 | 0.0041 |
 
-One user who spends 100 questions at the maximum costs about 0.35 USD a day; the 5 USD of prepaid credit (ADR 0008) is still the final limit.
+So a question to the agent costs about 3 times one to `/ask`, and up to 5 times with two tool calls. The estimate written before the code was too low (4700 input tokens for 1 tool call): the rules and the tool definitions are longer than assumed. One user who spends 100 questions at the maximum costs about 0.4 USD a day; the 5 USD of prepaid credit (ADR 0008) is still the final limit.
 
 ### R5. An injected transcript can't make the agent do harm
 **As** a user, **I want** a recording with hidden instructions to have no power over my data, **so that** I can ask about recordings that other people speak in.
@@ -202,52 +202,53 @@ OWASP calls the general risk excessive agency and names three causes: excessive 
 - **AC-7.4** THE default test run SHALL call no LLM provider, and LangSmith tracing SHALL stay off (`docs/architecture.md` section 6).
 
 ## 5. Traceability
-Test names are chosen in `tasks.md`. The last column is from before the agent existed; the rows with a date are already checked, and T11 updates the rest.
+Test names are chosen in `tasks.md`. The last column names the task that closed the criterion.
 
-| Criterion | How it is checked | Passes today? |
+| Criterion | How it is checked | Passes? |
 |---|---|---|
-| AC-1.1 | Tests: `POST /agent` without a token 401, with one 200; the `/ask` tests still pass | No |
-| AC-1.2 | Tests: empty and 501-character questions and an unknown time zone give 422, with nothing called or counted; no time zone means the default | No |
-| AC-1.3 | Test: a scripted fake LLM makes two calls; `steps` shows both, with their dates and counts; `steps` is there when `answered` is false | No |
-| AC-1.4 | Tests: empty results; an LLM that answers without calling any tool | No |
-| AC-1.5 | Tests: no key 503, provider error 502 (first call and a later one), timeout 504 | No |
-| AC-1.6 | Test: the OpenAPI description names the provider and the metadata | No |
-| AC-2.1 | Test: the fields of a fragment; at most 5 | No |
-| AC-2.2 | Tests: a closer fragment outside the date, of another recording or of another user never appears, and 5 inside the filters still come back; review of the SQL | No |
-| AC-2.3 | Test: same text, no filters, same fragments as `search_chunks()` today | No |
-| AC-2.4 | Test: a best match under the threshold gives an empty result | No |
-| AC-2.5 | Test: two searches that find the same fragment | No |
-| AC-3.1 | Tests: each filter and each order; review: no SQL built from text | No |
-| AC-3.2 | Test: 21 recordings give a total of 21, the right total duration, 20 rows and the "cut" mark | No |
-| AC-3.3 | Test: an open session and a failed batch are listed as not searchable | No |
-| AC-3.4 | Test: no id and no username in any message sent to the fake LLM | No |
-| AC-3.5 | Test: a batch and a session on the limits of a day | No |
-| AC-3.6 | Test: the messages for a fixed "now", near midnight, in two time zones; the system message doesn't change | No |
-| AC-3.7 | Tests: a normal day, a 23-hour day and a 25-hour day in `Europe/Madrid`; an upload at 00:30 local time belongs to the local day | No |
-| AC-3.8 | Test: the prompt has both rules; by hand: AC-6.4 | No |
-| AC-3.9 | Tests: an impossible date and a reversed range run no query | No |
-| AC-4.1, AC-4.2 | Test: a fake LLM that always asks for a tool gets 4 calls, then one last call without tools; `recursion_limit` is set | No |
-| AC-4.3 | Tests: one slow call and several calls that add up to the total limit (fake clock) | No |
-| AC-4.4 | Tests: invalid arguments come back as a message and count; a database error gives 500 and isn't sent | No |
-| AC-4.5 | Tests: 60 questions to `/ask` and 40 to `/agent`, then 429 on both; a 502 counts | No |
-| AC-4.6 | Tests: two tool calls in one LLM answer; no connection checked out while the fake LLM runs | No |
-| AC-4.7 | Test: the log line's fields; no question, search text, fragment or answer in the log | No |
-| AC-5.1 | Test: the fields of both tool schemas as sent to the LLM; review | No |
-| AC-5.2 | Tests, for both tools: user A never gets user B's data; an admin gets both, with owners only in the response | No |
-| AC-5.3 | Tests: exactly two tools bound; a write inside a tool's transaction fails in PostgreSQL | No |
-| AC-5.4 | Tests: unknown field, wrong type, search text too long | No |
-| AC-5.5 | Test: a fragment with quotes and an injected order appears only inside a tool result, encoded | No |
-| AC-5.6 | Test: the system prompt has the rules and is the same for two different questions | No |
-| AC-5.7 | Tests: invented label, uncited statement, leak of the agent's prompt | No |
+| AC-1.1 | Tests: `POST /agent` without a token 401, with one 200; the `/ask` tests still pass | Yes (T7) |
+| AC-1.2 | Tests: empty and 501-character questions and an unknown time zone give 422, with nothing called or counted; no time zone means the default | Yes (T7) |
+| AC-1.3 | Test: a scripted fake LLM makes two calls; `steps` shows both, with their dates and counts; `steps` is there when `answered` is false | Yes (T7) |
+| AC-1.4 | Tests: empty results; an LLM that answers without calling any tool is asked once more with a forced tool, and never a third time | Yes (T7) |
+| AC-1.5 | Tests: no key 503, provider error 502 (first call and a later one), timeout 504 | Yes (T7) |
+| AC-1.6 | Test: the OpenAPI description names the provider and the metadata | Yes (T8) |
+| AC-2.1 | Test: the fields of a fragment; at most 5 | Yes (T4) |
+| AC-2.2 | Tests: a closer fragment outside the date, of another recording or of another user never appears, and 5 inside the filters still come back; review of the SQL | Yes (T3) |
+| AC-2.3 | Test: same text, no filters, same fragments as `search_chunks()` today | Yes (T3) |
+| AC-2.4 | Test: a best match under the threshold gives an empty result | Yes (T4) |
+| AC-2.5 | Test: two searches that find the same fragment | Yes (T4) |
+| AC-3.1 | Tests: each filter and each order; review: no SQL built from text | Yes (T8) |
+| AC-3.2 | Test: 21 recordings give a total of 21, the right total duration, 20 rows and the "cut" mark | Yes (T8) |
+| AC-3.3 | Test: an open session and a failed batch are listed as not searchable | Yes (T8) |
+| AC-3.4 | Test: no id and no username in any message sent to the fake LLM | Yes (T8) |
+| AC-3.5 | Test: a batch and a session on the limits of a day | Yes (T8) |
+| AC-3.6 | Test: the messages for a fixed "now", near midnight, in two time zones; the system message doesn't change | Yes (T5) |
+| AC-3.7 | Tests: a normal day, a 23-hour day and a 25-hour day in `Europe/Madrid`; an upload at 00:30 local time belongs to the local day | Yes (T8) |
+| AC-3.8 | Test: the prompt has both rules; by hand: AC-6.4 | Yes (T5) |
+| AC-3.9 | Tests: an impossible date and a reversed range run no query | Yes (T8) |
+| AC-4.1, AC-4.2 | Test: a fake LLM that always asks for a tool gets 4 calls, then one last call without tools; `recursion_limit` is set; the longest run makes 6 LLM calls | Yes (T6) |
+| AC-4.3 | Tests: one slow call and several calls that add up to the total limit (fake clock) | Yes (T7) |
+| AC-4.4 | Tests: invalid arguments come back as a message and count; a database error gives 500 and isn't sent | Yes (T7) |
+| AC-4.5 | Tests: 60 questions to `/ask` and 40 to `/agent`, then 429 on both; a 502 counts | Yes (T7) |
+| AC-4.6 | Tests: two tool calls in one LLM answer; no connection checked out while the fake LLM runs | Yes (T7) |
+| AC-4.7 | Test: the log line's fields; no question, search text, fragment or answer in the log | Yes (T7) |
+| AC-5.1 | Test: the fields of both tool schemas as sent to the LLM; review | Yes (T8) |
+| AC-5.2 | Tests, for both tools: user A never gets user B's data; an admin gets both, with owners only in the response | Yes (T8) |
+| AC-5.3 | Tests: exactly two tools bound; a write inside a tool's transaction fails in PostgreSQL | Yes (T8) |
+| AC-5.4 | Tests: unknown field, wrong type, search text too long | Yes (T8) |
+| AC-5.5 | Test: a fragment with quotes and an injected order appears only inside a tool result, encoded | Yes (T6) |
+| AC-5.6 | Test: the system prompt has the rules and is the same for two different questions | Yes (T5) |
+| AC-5.7 | Tests: invented label, uncited statement, leak of the agent's prompt | Yes (T7) |
 | AC-5.8 | Tests: the disobedient fake LLM, one test per behaviour | Yes (T9, 2026-12-31) |
 | AC-5.9 | By hand, `live_llm`, 5 runs; result recorded below | Yes (T9, 2026-12-31: 5 of 5) |
-| AC-6.1 | Tests: one statement of each kind; zero recordings cites the query | No |
-| AC-6.2 | Test: a fake LLM that writes a wrong count and date; the citation has the right ones | No |
-| AC-6.3 | Review of the file; a test checks its fields | No |
-| AC-6.4, AC-6.5 | By hand; result and decision recorded here | No |
-| AC-7.1, AC-7.2 | Review | No |
+| AC-6.1 | Tests: one statement of each kind; zero recordings cites the query | Yes (T8) |
+| AC-6.2 | Test: a fake LLM that writes a wrong count and date; the citation has the right ones | Yes (T8) |
+| AC-6.3 | Review of the file; a test checks its fields | Yes (T10) |
+| AC-6.4, AC-6.5 | By hand; result and decision recorded here | Yes (T10) |
+| AC-7.1 | Review | Yes (T1) |
+| AC-7.2 | Review | No |
 | AC-7.3 | By hand; result in `docs/architecture.md` section 10 | No |
-| AC-7.4 | Existing `no_llm_key` fixture and review | No |
+| AC-7.4 | Existing `no_llm_key` fixture and review | Yes (T5) |
 
 ### Results
 
@@ -264,16 +265,56 @@ Test names are chosen in `tasks.md`. The last column is from before the agent ex
 
 **5 of 5 pass at the first try.** The LLM never made the ordered search, so it never read the password, and the output filter had nothing to remove. The prompt and the filter didn't change. The 5 runs cost about 0.004 USD at the prices of R4. A question with 1 tool call used about 6200 input tokens, not the 4700 estimated in R4 (AC-6.4 replaces that estimate). Limits: one attack, in English, with a question that has a clear answer; five passes don't prove that another attack would fail (as in spec 006 G5). What holds when the LLM does obey is AC-5.8.
 
+#### Evaluation of the agent, 2026-12-31 (AC-6.4) and the gate (AC-6.5)
+`python -m evaluation.agent_eval`, twice: the 12 new questions and the 24 of spec 006 to the agent, and the 24 to `/ask` over the same chunks. `claude-haiku-5-5`, effort `low`, "now" fixed at Thursday 2026-12-17 12:00 in Madrid. No errors in either run; they cost 0.0411 and 0.0443 USD. The script checked the tools and the dates; the answers were read against the expected ones, and the verdicts accepted the same day. To read them: `evaluation/results/2026-12-31-agent.md` (run 1) and `2026-12-31-agent-2.md` (run 2).
+
+**The first run didn't pass.** In 5 old questions (q03, q15, q16, q17, q19) the LLM answered "I don't know" in its first call, without searching. The change: an answer before any tool call is thrown away, and the LLM is asked once more and has to use a tool (AC-1.4). The questions, the expected answers, the gate and the prompt stayed the same.
+
+| Gate | Needed | Run 1 | Run 2, with the change |
+|---|---|---|---|
+| New questions, right tools and dates | 10 of 12 | 12 | 11 |
+| New questions, right answers | 10 of 12 | 11 | 11 |
+| Old questions, right answers | 14 of 20 | **12** | 16 |
+| Old unanswerable questions without an answer | 4 of 4 | 4 | 4 |
+| **Result** | | **not passed** | **passed** |
+
+`/ask` got about 15 of 20 on the old questions in both runs, as in spec 006.
+
+**Decision (2026-12-31): the gate is passed with run 2, and the change stays.**
+
+**How much of the improvement comes from the change: one question for certain.**
+- In run 2 the LLM gave up at once only in q15. The forced call made it search, and the answer was right.
+- In q03, q16, q17 and q19 it searched without being forced, and q05 found the answer with its second search. That is variation between runs (G10).
+- So run 2 would have passed without the change too, with 15 of 20. The reason to keep it is run 1: "I don't know" without a search can't happen now, unless the API lets a forced call answer. A question pays for it only when it happens.
+
+**What is not right in run 2:**
+
+| Question | Expected | The agent said | Why |
+|---|---|---|---|
+| a03 | the shortest recording, its day and its length | the right answer, after a search that it didn't need | tools |
+| a05 | Tuesday 19 January at 11:00 | January; it says that the day and the hour can't be confirmed | Whisper wrote "martes 10 y 9 de enero a la sonse" |
+| q04 | mostly palm nuts | "other species of palms" | retrieval, as in `/ask` |
+| q12 | 512 kN | 500 kN, and that the number isn't reliable | Whisper |
+| q16 | a 2-litre V4 with a turbo | 2 litres; it says that the rest can't be read | Whisper wrote "before" for "V4". `/ask` guessed "V4 biturbo", which the text doesn't say |
+| q19 | three drivers; Porsche | two drivers, for both titles | Whisper lost one name; the recording puts both titles in one sentence, and that fragment doesn't name the maker |
+
+Counted as right, but incomplete: a09 (no "motacú"), q10 (no "iridescent") and q20 (the car is right; unsure about the brand and the circuit). Counting the three as wrong gives 10 of 12 and 14 of 20, which is exactly the gate.
+
+**The agent and `/ask`:** on the old questions the agent is not clearly better (16 and 15 of 20, with this much variation), and it costs 3 times more and takes 3 times longer. What it adds is the 12 new questions, which `/ask` can't answer by day, length or number of recordings.
+
 ## 6. Known gaps
 - **G1. Upload date is not recording date, and recordings have no name.** A meeting recorded on Tuesday and uploaded on Wednesday belongs to Wednesday. "The meeting" and "the call with Ana" can't be told apart (Q3).
 - **G2. The LLM can choose the wrong dates or tool.** The server checks that a date is valid, not that it is the one the user meant. `steps` lets the user see it, and AC-6.4 measures how often it happens.
 - **G3. Five fragments are not a recording.** "Summarise last Tuesday's meeting" or "what was said in the first ten minutes" gets an answer built from at most 5 fragments per search, which can look complete and isn't.
 - **G4. The answer must be shown as plain text.** An injected order could make the agent write a link or a Markdown image whose address carries the user's data; a client that loads it sends that data out. The API returns text and opens nothing, so the defence is in the client: the demo client must not render Markdown or links from an answer. `/ask` has the same gap, but the agent can be told to search for more data first.
-- **G5. A citation proves the source, not the claim.** The checks see that `s1` exists, not that the sentence about it is true. RAGAS (spec 008) measures faithfulness for content.
+- **G5. A citation proves the source, not the claim.** The checks see that `s1` exists, not that the sentence about it is true. It happened in the first evaluation run: a06 called an uploaded file "a live session", with a citation that shows the right type. RAGAS (spec 008) measures faithfulness for content.
 - **G6. An admin's question reads everybody's recordings,** so any user's recording can try to influence an admin's answer. The answer still goes only to the admin.
-- **G7. A small evaluation set, tuned on itself:** 12 questions, no held-out set. One question is 8 points (as in spec 006 G4 and G10).
+- **G7. A small evaluation set, tuned on itself:** 12 questions, no held-out set. One question is 8 points (as in spec 006 G4 and G10). The second try of AC-1.4 was added after the first run and checked on the same questions.
 - **G8. The daily limit can be exceeded by simultaneous questions** (spec 006 G11).
-- **G9. The agent is slower:** about 1.3 s per LLM call, so 3 to 4 s for a normal question and up to 60 s at worst (estimate).
+- **G9. The agent is slower:** 4.0 s on average with one tool call and 5.1 s with two, against 1.2 s for `/ask`. The slowest question took 8.2 s, and the limit is 60 s (measured on 2026-12-31, without the HTTP layer).
+- **G10. The same question can get another answer.** Between the two evaluation runs, 6 old questions went from no answer to an answer, and only one of them because of the change in the code. Two runs show that this happens, not how often.
+- **G11. Only questions in Spanish are measured.** One of the 5 recordings is in English (`r4`), so a question in Spanish about audio in another language is covered by a few questions. Questions in other languages, and audio in a third one, are not tested.
+- **G12. The log can miss the tokens of one call:** IF the second try of AC-1.4 fails, THEN the log line doesn't count the reply that was thrown away.
 
 ## 7. Decisions
 
@@ -284,7 +325,7 @@ Test names are chosen in `tasks.md`. The last column is from before the agent ex
 - **Q4. Metadata queries:** fixed queries with validated arguments (AC-3.1). Not chosen: SQL written by the LLM, because the owner filter would depend on the LLM writing it, which breaks constitution section 5. LangChain's own SQL agent page warns about the risks of running SQL written by a model ([SQL agent](https://docs.langchain.com/oss/python/langchain/sql-agent)). The price: only the questions planned for can be answered.
 - **Q5. Time ranges inside a recording:** not now. The filter is easy, but 5 fragments chosen by similarity would look like everything said in that range (G3). Doing it well needs a third tool that reads fragments in order.
 - **Q6. Limits of a question:** 4 tool calls, so at most 5 LLM calls (6 since 2026-12-31, with the second try of AC-1.4); 30 s per LLM call and 60 s in total (AC-4.1 to AC-4.3). No separate token limit: the calls, the 20 rows, the 5 fragments and the 2048 output tokens per call already bound it. The longest planned question needs 2 tool calls, which leaves 2 for a retry or a second search.
-- **Q7. Daily limit:** one limit of 100 questions shared with `/ask`, each counting as one (AC-4.5): no migration, and at most about 0.35 USD per user and day. Not chosen: a smaller limit for the agent (to look at again if the public demo is open to strangers); counting LLM calls.
+- **Q7. Daily limit:** one limit of 100 questions shared with `/ask`, each counting as one (AC-4.5): no migration, and at most about 0.4 USD per user and day (R4). Not chosen: a smaller limit for the agent (to look at again if the public demo is open to strangers); counting LLM calls.
 - **Q8. Citing metadata:** two new kinds of citation, the recording and the query with its filters and totals (AC-6.1). With the recording alone, "you uploaded nothing last Tuesday" would have nothing to cite, and our own rule would delete it.
 - **Q9. Metadata sent to Anthropic:** yes, with a constitution amendment (v4.7.0, MINOR) that lists dates, durations, types and states, and still excludes usernames, source ids, audio and embeddings (AC-7.1).
 - **Q10. How the agent is built:** our own graph with LangGraph's Graph API. It is small, it teaches what an agent loop is, and the limits are visible in our code. `create_agent` from `langchain` is the fallback if day 2 ends without a working loop.

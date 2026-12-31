@@ -1,6 +1,6 @@
 # 007 — Tasks
 
-- **Status:** Approved 2026-12-27
+- **Status:** Approved 2026-12-27. T1 to T10 done, T11 open
 - **Spec:** `specs/007-agent/spec.md` · **Plan:** `specs/007-agent/plan.md`
 - **Issue:** #14 · **Branch:** `007-agent` (the pull request says `Closes #14`)
 - **Last updated:** 2026-12-31
@@ -186,6 +186,7 @@
   - Replace the cost estimate of spec R4 with the real numbers.
 - **Done when:** spec section 5 has the results and the decision of AC-6.5: at least 10 of 12 right tools and dates, at least 10 of 12 right answers, at least 14 right on the old ones and the 4 unanswerable ones without an answer. IF it doesn't pass, THEN Marco decides: improve and run again, or accept and say why.
 - **Commits:** `feat(evaluation): 12 questions and the agent evaluation`, then `docs(spec): results of the agent evaluation and the gate`.
+- **Done 2026-12-31:** 12 questions approved, a meeting of 75 s recorded (`r5`), the script and its tests. Before paying, the whole script ran with a fake LLM and the real embedder, and it caught planted mistakes. Two real runs, 0.0854 USD together. Run 1 didn't pass (12 of 20 on the old questions): in 5 of them the LLM answered "I don't know" without searching. Decided: ask once more and force a tool (`fix(agent): force a tool when the LLM answers without using one`; AC-1.4 and AC-4.2 changed). Run 2 passed: 11, 11, 16 and 4 of 4. Only one of the new right answers is certainly due to the change; the rest is variation between runs (spec section 5, G10). The real costs replaced the estimate of R4.
 
 ### T11. Close the spec
 - **Closes:** AC-7.2, AC-7.3, all · **Depends on:** T1-T10.
