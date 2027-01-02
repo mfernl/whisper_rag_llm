@@ -1,0 +1,11 @@
+# By-hand evaluation of the answers with RAGAS (spec 008), pinned on 2027-01-02. Neither the
+# Dockerfile nor CI installs it (AC-7.5); the tests that need it are skipped without it.
+# Keep in sync with specs/constitution.md section 1.
+# Install with: python -m pip install -r requirements-eval.txt
+# It moves jiter (used by anthropic) below the version that CI and the image have: see
+# specs/008-evaluation/plan.md section 9, P4.
+-r requirements-dev.txt
+
+ragas==0.4.4
+# The client of the judge: our adapter imports it (plan section 5.2). ragas only asks for a minimum.
+openai==3.77.0

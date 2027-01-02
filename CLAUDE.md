@@ -30,7 +30,7 @@
 - Windows, **cmd.exe**, venv `.venv`, **Python 3.11.9** (torch CPU build). Dockerfile uses `python:3.11-slim-bookworm` (patch differs on purpose).
 - Commands: `chuleta_comandos_rag_llm.md` (Spanish, git-ignored; update it with every new command). Tests: `python -m pytest -v tests\test_db.py` **from the repo root** (`conftest.py` lives there). `pytest.ini` adds `-rs -m "not benchmark" --strict-markers`.
 - Tests that transcribe need **ffmpeg** on the PATH (pydub). `WHISPER_CACHE_DIR` is optional locally (default `/user_home/.cache/whisper`, on Windows `C:\user_home\.cache\whisper`). Shared plain test helpers: `tests/helpers.py`; fixtures: `conftest.py`.
-- Not in git, copy by hand to a new computer: `.env` (secrets), the cheat sheet, `docs/theory/` (interview and theory notes; out of git since 2026-12-23), `docs/ask.md` (guide to `/ask`), Claude's memory folder (`%USERPROFILE%\.claude\projects\<project path>\memory`). Rebuild `.venv` as CI does: `py -3.11 -m venv .venv`, then torch CPU (`--index-url https://download.pytorch.org/whl/cpu`), then `requirements-dev.txt` (don't uninstall `httpx`: `langchain-core` needs it since spec 006) (the default `python` may not be 3.11). `.env` is not needed for the tests; its variables are listed in `.env.example`.
+- Not in git, copy by hand to a new computer: `.env` (secrets), the cheat sheet, `docs/theory/` (interview and theory notes; out of git since 2026-12-23), `docs/ask.md` (guide to `/ask`), Claude's memory folder (`%USERPROFILE%\.claude\projects\<project path>\memory`). Rebuild `.venv` as CI does: `py -3.11 -m venv .venv`, then torch CPU (`--index-url https://download.pytorch.org/whl/cpu`), then `requirements-dev.txt` (don't uninstall `httpx`: `langchain-core` needs it since spec 006); for the evaluation of spec 008, `requirements-eval.txt` instead (RAGAS; it moves `jiter` to 0.18.0, on purpose) (the default `python` may not be 3.11). `.env` is not needed for the tests; its variables are listed in `.env.example`.
 - Outside compose use `POSTGRES_HOST=127.0.0.1`, not `localhost` (`::1` hangs).
 - **Never run `docker compose down -v` on the real project** (deletes the dev volume). Use a throwaway project (`-p name`) for such checks.
 - Tests need Docker running (testcontainers fixture fails, doesn't skip).
@@ -95,7 +95,7 @@ Shared rules: `specs/constitution.md` (v4.9.0: the RAGAS judge; v4.8.0: 3 GiB of
 - [x] **Spec 005**: merged 2026-12-20 (PR #10).
 - [x] **Spec 006**: merged 2026-12-27 (PR #13).
 - [x] **Spec 007**: merged 2027-01-02 (PR #15).
-- [ ] **Spec 008**: started 2027-01-02. Spec, plan and tasks approved. Next: see `tasks.md`; before T5, the free limits of `gemini-3.5-flash-lite` from AI Studio and `GEMINI_API_KEY` in `.env`.
+- [ ] **Spec 008**: started 2027-01-02. Spec, plan and tasks approved. T1 to T5 done. Next: T6, the real judge (plan section 5.2, "What T5 found").
 - [ ] When the project is finished: write Marco's private interview guide in `docs/theory/` (git-ignored; asked 2026-12-30): critical decisions, changes of plan, drawbacks, good practices and design patterns, each with its reason.
 
 ## 6. Decisions already made for future specs

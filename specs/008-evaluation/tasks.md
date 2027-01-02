@@ -88,6 +88,7 @@
   - Answer the **[check in T5]** points of plan section 5.2. First against a server on this machine; then about **10 calls to Gemini** with invented texts.
 - **Done when:** the full suite passes with the new packages, and the plan has no open fact left.
 - **Commits:** `docs(constitution): v4.9.0, the RAGAS judge`, then `build(deps): requirements-eval.txt with ragas`.
+- **Done 2027-01-02:** limits of 15 requests a minute, 250,000 tokens a minute and 500 requests a day, the same as the code had since T4. 29 new packages, only `jiter` moved (0.21.0 to 0.18.0), `pip check` clean, torch still 2.15.0 for the CPU. `openai` 3.77.0 is pinned too, because the adapter of T6 imports it and RAGAS only asks for a minimum. Full suite with the new packages: 851 passed, 15 deselected. The five real metrics ran against a server on this machine and then with 10 calls to Gemini (0 USD): plan section 5.2, "What T5 found". All the schemas are accepted, the temperature is ignored (spec G4 corrected), and RAGAS does give 1.0 when one of the two ratings is missing. In the invented answer with one wrong number, faithfulness was 0.50 and answer accuracy 0.50, as it should be. Not measured: a real 429, and thinking tokens above the `minimal` level.
 
 ### T6. The real judge
 - **Teaches:** the Adapter pattern, and what each metric really asks the LLM.

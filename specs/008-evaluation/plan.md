@@ -4,7 +4,7 @@
 - **Spec:** `specs/008-evaluation/spec.md` (approved 2027-01-02). This file is the **how**; it can change without changing the spec.
 - **Last updated:** 2027-01-02
 
-> RAGAS is not installed yet. Facts about it marked **[source]** were read in the code of the `ragas` 0.4.4 package. Facts marked **[check in T5]** depend on the installed library or on Gemini, and T5 answers them here.
+> Facts about RAGAS marked **[source]** were read in the code of the `ragas` 0.4.4 package, installed in T5. What depended on the installed library or on Gemini is answered in section 5.2, "What T5 found".
 
 ---
 
@@ -131,7 +131,25 @@ Two small classes give RAGAS what it needs:
 
 **Settings:** `AnswerAccuracy(max_retries=1)` and `AnswerRelevancy(strictness=1)`; the output limit goes up from RAGAS's 1024 tokens to 4096, because a thinking model needs room. `RAGAS_DO_NOT_TRACK=true` is set before the import. The prompts stay in English (Q7).
 
-**To answer in T5, here:** does Google's address accept each metric's schema; how are thinking tokens counted, and can they be limited; which temperature does Google advise for this model; what does a 429 look like for the minute and for the day.
+**What T5 found (2027-01-02).** The five real metrics ran through a small version of `GeminiLLM`, first against a server on this machine and then with 10 calls to Gemini, all with invented texts.
+
+| Question | Answer | How |
+|---|---|---|
+| Does Google's address accept each metric's schema? | **Yes, all six** (two for faithfulness, one for each other metric), with `client.chat.completions.parse(response_format=Model)`. The address is `https://generativelanguage.googleapis.com/v1beta/openai/` | Real calls |
+| How long is a reply? | 6 to 119 output tokens and 378 to 1365 input tokens; 1 to 7 seconds. 4096 is far more than enough | Real calls, short texts |
+| Thinking | It can't be switched off in this model. The default level is the lowest, `minimal`, and we keep it. At that level `total_tokens` was always input + output, so no thinking tokens appeared | [Thinking](https://aistudio.google.com/docs/thinking), real calls |
+| Do thinking tokens count inside `max_tokens`? | Google says so for its own API and says nothing about this address. Not measured: the call for it got a 503. It doesn't matter at `minimal` | [Thinking](https://aistudio.google.com/docs/thinking) |
+| Temperature | **The model ignores it, without a warning.** We send none | [Troubleshooting](https://aistudio.google.com/docs/troubleshooting) |
+| What does a 429 look like for the minute and for the day? | Google doesn't document a difference, and we didn't provoke one. The rule of section 5.3 doesn't need to tell them apart: after 60 seconds, a second 429 can only be the day | [Rate limits](https://aistudio.google.com/docs/rate-limits) |
+| Usage statistics | With `RAGAS_DO_NOT_TRACK=true` set before the import, RAGAS didn't even create its user file | Checked on disk |
+
+**What T6 has to handle, seen in those runs:**
+- **One rating of 4 and the other cut, or a 3: RAGAS says 1.0.** The trap is real. A missing or invalid rating must become a `JudgeError`.
+- **`AnswerAccuracy` also hides `QuotaExhausted`** and goes on with its second rating: 4 requests and two waits of a minute, and "not a number" at the end. After a first error, `GeminiLLM` must send nothing more for that score.
+- **A cut reply** is `LengthFinishReasonError`, and one that can't be parsed is pydantic's `ValidationError`. Google also answers **503** sometimes (1 of 10 calls). All of them are `JudgeError`.
+- **A verdict can be any whole number** in the schemas: a 3 was accepted as "yes". Only 0 and 1 are valid (and 0, 2, 4 in a rating).
+- **Answer relevancy is a cosine,** so rounding can give a little more than 1, and `quality_eval.py` refuses that. The adapter has to limit it to 1.
+- **The import of RAGAS takes 12 to 20 seconds.** It stays inside `load_judge()`, so `report` doesn't pay for it.
 
 ### 5.3 The call budget (`judge.py`)
 

@@ -26,8 +26,8 @@ from evaluation.judge import CallBudget, Judge, JudgeError, QuotaExhausted, Scor
 from evaluation.quality import Job, calls_for, jobs_for, report, summarise
 
 RESULTS_DIR = Path(__file__).parent / "results"
-# The free limits of gemini-3.5-flash-lite that a third party published (spec section 3.4). T5
-# confirms them in the AI Studio dashboard.
+# The free limits of gemini-3.5-flash-lite, read in the AI Studio dashboard on 2027-01-02 (spec
+# section 5).
 PER_MINUTE, PER_DAY = 15, 500
 
 
