@@ -22,10 +22,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from time import sleep
 
+from dotenv import get_key
+
 from evaluation.judge import CallBudget, Judge, JudgeError, QuotaExhausted, Score, quota_day
 from evaluation.quality import Job, calls_for, jobs_for, report, summarise
 
 RESULTS_DIR = Path(__file__).parent / "results"
+ENV_FILE = Path(__file__).parent.parent / ".env"
 # The free limits of gemini-3.5-flash-lite, read in the AI Studio dashboard on 2027-01-02 (spec
 # section 5).
 PER_MINUTE, PER_DAY = 15, 500
@@ -35,10 +38,24 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def gemini_key() -> str:
+    """The key of the judge, from .env (AC-7.3). Only that variable: the others describe the
+    development database, and nothing here may touch it."""
+    key = (get_key(ENV_FILE, "GEMINI_API_KEY") or "").strip()
+    if not key:
+        raise SystemExit("There is no GEMINI_API_KEY in .env, so there is no judge. It is a free "
+                         "key of Google AI Studio: see .env.example.")
+    return key
+
+
 def load_judge(budget: CallBudget) -> Judge:
-    """The real judge, which sends every request through `budget`. T6 writes it, and imports it
-    here inside the function: then `report` and the tests need neither RAGAS nor a key."""
-    raise SystemExit("There is no real judge yet: it arrives in T6 of spec 008.")
+    """The real judge, which sends every request through `budget`. The imports are here and not at
+    the top: they take 12 to 20 seconds, and `report` and the tests need no judge."""
+    key = gemini_key()
+    print("Loading the judge (about 20 seconds)...", flush=True)
+    from app.embeddings import load_embedding_model
+    from evaluation.ragas_judge import RagasJudge
+    return RagasJudge(key, load_embedding_model(), budget)
 
 
 # --- The files ---

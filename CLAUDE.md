@@ -95,7 +95,7 @@ Shared rules: `specs/constitution.md` (v4.9.0: the RAGAS judge; v4.8.0: 3 GiB of
 - [x] **Spec 005**: merged 2026-12-20 (PR #10).
 - [x] **Spec 006**: merged 2026-12-27 (PR #13).
 - [x] **Spec 007**: merged 2027-01-02 (PR #15).
-- [ ] **Spec 008**: started 2027-01-02. Spec, plan and tasks approved. T1 to T5 done. Next: T6, the real judge (plan section 5.2, "What T5 found").
+- [ ] **Spec 008**: started 2027-01-02. Spec, plan and tasks approved. T1 to T6 done. Next: T7, ask three times and keep what the LLM read. Before T8, decide if a 503 of Gemini is sent again (plan section 5.2, "What T6 found").
 - [ ] When the project is finished: write Marco's private interview guide in `docs/theory/` (git-ignored; asked 2026-12-30): critical decisions, changes of plan, drawbacks, good practices and design patterns, each with its reason.
 
 ## 6. Decisions already made for future specs

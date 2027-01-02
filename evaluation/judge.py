@@ -62,7 +62,8 @@ class Judge(Protocol):
     about: dict
 
     def score(self, metric: Metric, sample: Sample) -> Score:
-        """Raises JudgeError (this score failed) or QuotaExhausted (stop for today)."""
+        """Raises JudgeError (this score failed) or QuotaExhausted (stop for today). The real judge
+        ends the script with SystemExit if its key doesn't work."""
         ...
 
 

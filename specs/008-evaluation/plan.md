@@ -127,7 +127,9 @@ Two small classes give RAGAS what it needs:
 | See errors (AC-6.3) | `AnswerAccuracy` turns any error into "not a number", or uses only one of its two ratings **[source]** | The class keeps the error, and the adapter raises it after the metric ends |
 | Usage statistics (AC-7.2) | Each call is reported, unless it is switched off **[source]** | Not reported. It is switched off anyway |
 
-**A reply is refused** (`JudgeError`) if it was cut by the token limit, can't be parsed, has a rating other than 0, 2 or 4, or has an empty question. Each of those would otherwise become a wrong score without a warning.
+**A reply is refused** (`JudgeError`) if it was cut by the token limit, can't be parsed, has a rating other than 0, 2 or 4, a verdict other than 0 or 1, or an empty question. Each of those would otherwise become a wrong score without a warning.
+
+**A wrong key stops the script** (`SystemExit` with a message, for a 400, 401 or 403). No other score can work, so nothing is marked as failed.
 
 **Settings:** `AnswerAccuracy(max_retries=1)` and `AnswerRelevancy(strictness=1)`; the output limit goes up from RAGAS's 1024 tokens to 4096, because a thinking model needs room. `RAGAS_DO_NOT_TRACK=true` is set before the import. The prompts stay in English (Q7).
 
@@ -148,8 +150,17 @@ Two small classes give RAGAS what it needs:
 - **`AnswerAccuracy` also hides `QuotaExhausted`** and goes on with its second rating: 4 requests and two waits of a minute, and "not a number" at the end. After a first error, `GeminiLLM` must send nothing more for that score.
 - **A cut reply** is `LengthFinishReasonError`, and one that can't be parsed is pydantic's `ValidationError`. Google also answers **503** sometimes (1 of 10 calls). All of them are `JudgeError`.
 - **A verdict can be any whole number** in the schemas: a 3 was accepted as "yes". Only 0 and 1 are valid (and 0, 2, 4 in a rating).
+- **A verdict can be missing** (found in T6, in the code of RAGAS). Faithfulness divides by the verdicts that came back and not by the statements that were sent. With 3 statements and 2 verdicts of 1, RAGAS says 1.0. Two replies with a different number of items are a `JudgeError` that says both numbers. Context recall can't have this problem: one reply has the statements and the verdicts together.
 - **Answer relevancy is a cosine,** so rounding can give a little more than 1, and `quality_eval.py` refuses that. The adapter has to limit it to 1.
 - **The import of RAGAS takes 12 to 20 seconds.** It stays inside `load_judge()`, so `report` doesn't pay for it.
+
+**What T6 found (2027-01-02).** 15 calls with a real answer and one with an invented key. The replies are in `evaluation/results/2027-01-02-judge-sample.md`.
+
+- **Google answers 400 to a key that doesn't exist,** with an empty body, and not 401. So a 400 also stops the script. The price: if Google ever refuses one single text with a 400, the script stops there too, and a person has to look.
+- **503 is common, at least today:** 3 of the 15 calls, after 1 of 10 in T5. They fail in about a second. A metric of 5 calls needs the 5 of them to work, so with many 503 it would fail often and waste the calls that did work. T6 keeps the rule (a 503 is a failed score, tried again on the next start). Whether the budget should send a 503 once more is open, to decide before the 156 calls of T8.
+- **`asyncio.run()` holds back Ctrl+C.** Python keeps the first one until the task gives up control, and our calls never do: the other requests of the metric would still be sent. RAGAS's own `score()` uses it, so the adapter runs `ascore()` in a plain event loop.
+- **The rule about missing verdicts can be too strict.** If Gemini joins two statements each time it is asked, that score would fail on every start, and no target could be met. Only two real pairs of replies have been seen (2 and 2, in T5 and in T6), so T8 has to look at how often it happens.
+- **The judge can be too kind.** For q04, which a person marked as wrong in spec 006, it gave a similar answer 0.75, which counts as "right". It also gave 1.0 to context recall and to context precision, but no fragment has the nuts of the expected answer. The check of T8 covers the first mistake; no check covers the two search metrics.
 
 ### 5.3 The call budget (`judge.py`)
 

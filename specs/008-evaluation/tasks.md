@@ -102,6 +102,7 @@
   - By hand: the five metrics on one real answer, about **11 calls**. Read the judge's reasons.
 - **Done when:** the tests pass with RAGAS and are skipped without it, and the five real numbers make sense to a reader.
 - **Commit:** `feat(evaluation): RAGAS judge with Gemini`
+- **Done 2027-01-02:** 68 tests in `tests/test_ragas_judge.py` and 6 more in `tests/test_quality_eval.py`; full suite 925 passed, 15 deselected. With RAGAS and `openai` blocked, the judge's file is skipped with its reason and the other tests of the evaluation pass. 76 wrong versions of the code each fail a test. Every reply is checked, and the first error stops the score. **Added to the plan:** a statement without a verdict is a failed score; a 400 stops the script, because that is Google's answer to a wrong key; Ctrl+C stops at once. By hand, the five metrics on the `/ask` answer to q04 (faithfulness 1.00, answer accuracy 0.75, answer relevancy 0.99, context recall 1.00, context precision 1.00), with 16 calls instead of 11: 3 got a 503, one reply was lost by a mistake in the script of the sample, and one tested a wrong key. The replies are in `evaluation/results/2027-01-02-judge-sample.md`. The judge was too kind there: a person marked the same mistake as wrong. **To decide before T8:** if the budget should send a request again after a 503.
 
 ### T7. Ask three times and keep what the LLM read
 - **Teaches:** why an evaluation has to save its inputs and not only its results.
@@ -162,10 +163,10 @@
 
 | Task | Gemini (free) | Claude |
 |---|---|---|
-| T5, T6 | about 21 | 0 |
+| T5, T6 | 26 | 0 |
 | T8 | 156 | 0 |
 | T9 | 834 | about 300, 0.14 USD |
-| **Total** | **about 1011** | **about 0.14 USD** |
+| **Total** | **about 1016** | **about 0.14 USD** |
 
 T5 to T8 fit in one day of quota and T9 needs two more, if the limit is 500 a day.
 

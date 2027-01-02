@@ -5,6 +5,7 @@ A fake judge and a fake clock, so no Docker, no key, no RAGAS and no real waitin
 command go through main(), as a person does, with a small invented answers file.
 """
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -635,3 +636,46 @@ def test_the_report_before_any_score(run):
     assert "Missing scores: 8" in (run.folder / "2027-01-02-quality.md").read_text(
         encoding="utf-8")
     assert not run.scores_path.exists()
+
+
+# --- The real judge, seen from here ---
+
+def test_the_script_starts_without_ragas():
+    """Spec 008 AC-7.4: only load_judge() needs RAGAS, its client and the embedding model. The other
+    steps and the tests work without them, and `report` doesn't wait for their slow import."""
+    script = """
+import sys
+sys.modules.update(dict.fromkeys(["ragas", "openai", "sentence_transformers"]))  # can't be imported
+import evaluation.quality_eval
+"""
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                          cwd=Path(quality_eval.__file__).parent.parent, timeout=60)
+    assert done.returncode == 0, done.stderr
+
+
+def test_the_key_comes_only_from_the_env_file(tmp_path, monkeypatch):
+    """Spec 008 AC-7.3: GEMINI_API_KEY of .env, and not one that the terminal may have. The other
+    variables of .env, which describe the development database, are not loaded."""
+    env = tmp_path / ".env"
+    env.write_text("POSTGRES_DB=development\nGEMINI_API_KEY=' invented '\n", encoding="utf-8")
+    monkeypatch.setattr(quality_eval, "ENV_FILE", env)
+    monkeypatch.setenv("GEMINI_API_KEY", "from the terminal")
+    monkeypatch.delenv("POSTGRES_DB", raising=False)
+
+    assert quality_eval.gemini_key() == "invented"
+    assert "POSTGRES_DB" not in os.environ
+
+
+@pytest.mark.parametrize("content", [None, "", "GEMINI_API_KEY=\n", "GEMINI_API_KEY=  \n"],
+                         ids=["no file", "no variable", "empty", "only spaces"])
+def test_without_a_key_it_says_so(tmp_path, monkeypatch, content):
+    """Spec 008 AC-7.3: the message names the variable, and comes before the slow import of RAGAS,
+    so it works without RAGAS too."""
+    env = tmp_path / ".env"
+    if content is not None:
+        env.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(quality_eval, "ENV_FILE", env)
+    monkeypatch.setitem(sys.modules, "evaluation.ragas_judge", None)   # importing it would fail
+
+    with pytest.raises(SystemExit, match="GEMINI_API_KEY"):
+        quality_eval.load_judge(budget=None)

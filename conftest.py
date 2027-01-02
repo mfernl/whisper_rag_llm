@@ -510,14 +510,15 @@ def fake_judge():
     return FakeJudge()
 
 
-class FakeAnthropic:
-    """Supports spec 007 T5: a server on this machine that answers like Anthropic's API, to test
-    the adapter with the real ChatAnthropic. `url` goes in its base_url. `requests` has the body
-    of each request, as a dict."""
+class FakeLLMServer:
+    """A server on this machine that answers like the API of an LLM, to test an adapter with its
+    real client. `url` goes in the client's base_url, and `requests` has the body of each request,
+    as a dict. Each subclass has a reply() that prepares the next reply in the format of its API.
+    """
 
     def __init__(self):
         self.requests = []
-        self._replies = []
+        self._replies = []   # (status, body, delay in seconds)
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -547,6 +548,14 @@ class FakeAnthropic:
         threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.02},
                          daemon=True).start()
 
+    def stop(self):
+        self._server.shutdown()
+        self._server.server_close()
+
+
+class FakeAnthropic(FakeLLMServer):
+    """Supports spec 007 T5: answers like Anthropic's API, for the real ChatAnthropic."""
+
     def reply(self, *content, stop_reason="end_turn", status=200, delay=0):
         """Prepare the next reply: its content blocks, or an error `status`. `delay` is in
         seconds."""
@@ -559,14 +568,37 @@ class FakeAnthropic:
             body = {"type": "error", "error": {"type": "api_error", "message": "boom"}}
         self._replies.append((status, body, delay))
 
-    def stop(self):
-        self._server.shutdown()
-        self._server.server_close()
-
 
 @pytest.fixture
 def fake_anthropic():
     """Supports spec 007 T5: a running FakeAnthropic, stopped after the test."""
     server = FakeAnthropic()
+    yield server
+    server.stop()
+
+
+class FakeGemini(FakeLLMServer):
+    """Supports spec 008 T6: answers like Google's OpenAI-compatible address, to test the judge with
+    the real RAGAS metrics and the real openai client."""
+
+    def reply(self, content, finish_reason="stop", status=200, delay=0):
+        """Prepare the next reply. `content` is what the model says, as a dict (it becomes JSON) or
+        as a text; with an error `status`, it is the message of the error."""
+        if status == 200:
+            text = content if isinstance(content, str) else json.dumps(content)
+            body = {"id": "1", "object": "chat.completion", "created": 1,
+                    "model": "gemini-3.5-flash-lite",
+                    "choices": [{"index": 0, "finish_reason": finish_reason,
+                                 "message": {"role": "assistant", "content": text}}],
+                    "usage": {"prompt_tokens": 700, "completion_tokens": 40, "total_tokens": 740}}
+        else:
+            body = {"error": {"code": status, "message": content}}
+        self._replies.append((status, body, delay))
+
+
+@pytest.fixture
+def fake_gemini():
+    """Supports spec 008 T6: a running FakeGemini, stopped after the test."""
+    server = FakeGemini()
     yield server
     server.stop()
