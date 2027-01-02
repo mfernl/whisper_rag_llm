@@ -69,6 +69,7 @@
   - `score` and `report`. The file is written to a temporary name and renamed.
 - **Done when:** the tests pass, and a run with the fake judge over a small answers file can be stopped with Ctrl+C and continued.
 - **Commit:** `feat(evaluation): resumable scoring inside a daily quota`
+- **Done 2027-01-02:** 51 tests in `tests/test_quality_eval.py`, without Docker, a key or RAGAS; full suite 851 passed, 15 deselected. 59 wrong versions of the code each fail a test. A run with a slow fake judge in a real console got a Ctrl+C after 12 of 38 scores; the second start made the other 26, and the 62 calls are exactly those of the 38 scores. The judge sends each request through `CallBudget.request()`, which waits, counts and does the second try after a 429 (`RateLimited`, a third error that only the budget sees). The port has a new field, `about`: the judge says who it is, and T6 adds there the RAGAS version and the settings (AC-6.4). `score` refuses to mix two judges in one file. A failed score is saved with its error. Until T6, `score` stops with a message, because `load_judge()` has no real judge to load. For T7: the answers file is `<date>-quality-answers.json` (then `-answers-2`), with the runs in `runs`. For T8: `check` and `score` share the daily quota, but each file counts only its own requests.
 
 ---
 

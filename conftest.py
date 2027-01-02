@@ -43,6 +43,7 @@ from app.llm import GeneratedAnswer, LLMAnswer, LLMProviderError
 from app.models import User, RealTimeSession, BatchTranscription
 from app.security import hash_password
 from evaluation.judge import Score
+from evaluation.quality import Job, calls_for
 from fastapi.testclient import TestClient
 import hashlib
 import json
@@ -480,15 +481,27 @@ def fake_agent_llm():
 
 class FakeJudge:
     """Supports spec 008 T1: stands in for the LLM that scores the answers (no key, no network, no
-    RAGAS). It gives `value` to everything, and `calls` has the (metric, sample) of each score()."""
+    RAGAS). It gives `value` to everything, and `calls` has the (metric, sample) of each score().
+
+    For spec 008 T4: with a `budget`, each score sends as many requests as the real judge would.
+    `errors` has what to raise instead of a score: {3: error} is the third score()."""
 
     def __init__(self):
+        self.about = {"model": "fake-judge"}
         self.calls = []
         self.value = 1.0
+        self.budget = None
+        self.errors = {}
 
     def score(self, metric, sample):
         self.calls.append((metric, sample))
-        return Score(value=self.value, calls=1, input_tokens=100, output_tokens=10)
+        requests = calls_for(Job("", metric, sample))
+        if self.budget is not None:
+            for _ in range(requests):
+                self.budget.request(lambda: None)
+        if len(self.calls) in self.errors:
+            raise self.errors[len(self.calls)]
+        return Score(value=self.value, calls=requests, input_tokens=100, output_tokens=10)
 
 
 @pytest.fixture

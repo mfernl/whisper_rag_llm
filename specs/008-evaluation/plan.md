@@ -102,9 +102,12 @@ class Score:
     output_tokens: int
 
 class Judge(Protocol):
+    about: dict                    # who judges: model id, RAGAS version, settings of each metric
     def score(self, metric: Metric, sample: Sample) -> Score: ...
         # raises JudgeError (this score failed) or QuotaExhausted (stop for today)
 ```
+
+`about` goes into the scores file as it is (AC-6.4), so the file always names the judge that really gave the scores.
 
 The rest of the code knows only this. `quality_eval.py` imports `ragas_judge.py` only when a step needs the real judge, and the tests use a `FakeJudge` with fixed values. So CI needs neither RAGAS nor a key (AC-7.4).
 
@@ -138,8 +141,14 @@ Two small classes give RAGAS what it needs:
 - **Per day:** the day starts at midnight in `America/Los_Angeles`. `scores.json` keeps the number of requests of each day, so a new start goes on counting. A job starts only if all its calls fit.
 - **A 429 from Google:** wait 60 seconds and try once more. A second one is `QuotaExhausted`: the script stops, says how many scores are left and when the quota starts again.
 - Failed requests count too.
+- The judge sends each request through `budget.request(send)`, so the waiting, the counting and the second try are in one place. `send()` raises `RateLimited` when the reply is a 429; nobody else sees that error.
+- The count comes from the scores file, so it doesn't include requests made by hand or by `check` on the same day (T8 has its own file). If the count is too low, the 429 rule stops the script all the same.
 
 **Saving:** after every score the file is written to a temporary name and then renamed, so a crash can't leave half a file. On a new start, a key with a value is skipped and a missing one is tried again (AC-6.2, AC-6.3).
+
+**One file, one judge:** `score` refuses to go on with a scores file whose `judge` is not the same as `about`. Half of the scores from one judge and half from another would give a mean that belongs to nobody.
+
+**The form of the files.** The answers file has the runs in `runs`, one list of results for each run, as `quality.py` needs them (T7 writes it). In the scores file a score is `{"value", "calls", "input_tokens", "output_tokens"}`, and one that failed is `{"error"}`, with the reason.
 
 ## 6. The check of the judge
 
