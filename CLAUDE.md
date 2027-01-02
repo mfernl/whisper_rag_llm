@@ -70,7 +70,7 @@ Shared rules: `specs/constitution.md` (v4.8.0: 3 GiB of memory; v4.7.0: LangGrap
   - About 4 s and 0.001 USD per question. Memory: the agent adds about 7 MiB, but 2 GiB was too tight for several 30 MB uploads in a row, also without it. The limit is now 3 GiB (constitution v4.8.0).
   - Not measured: questions in other languages, audio in a third language (G11).
   - Full suite: **702 passed, 0 skipped, 15 deselected** (5 benchmarks, 10 live LLM runs).
-- **Phase 8** (answer quality with RAGAS, `specs/008-evaluation`): **started 2027-01-02** on the branch `008-evaluation`; `spec.md` is being drafted, no plan and no code yet.
+- **Phase 8** (answer quality with RAGAS, `specs/008-evaluation`, issue #16): **started 2027-01-02** on the branch `008-evaluation`; `spec.md` approved the same day (Q1-Q11), no code yet.
 - Roadmap (`specs/000-vision.md` section 7): 3 security fixes · 4 CI · 5 storage + ingestion · 6 `/ask` with citations · 7 LangGraph agent · 8 RAGAS · ~~9 worker~~ (cut 2026-12-20) · 10 README + CD to Cloud Run.
 - Constitution section 1 has no TODO left (LLM rows added in v4.4.0).
 - **Memory (T13, 2026-12-14; Render spike, 2026-12-15): the API does NOT fit in 512 MiB without swap, nor on Render's free plan** (OOM kill while transcribing `vanilla.wav`; `docs/architecture.md` section 10). Decided by ADR 0007: Cloud Run with 2 GiB. **Spec 005 T12 (2026-12-20): with MiniLM it fits in 2 GiB** (peak 1379 MiB on a 30 MB upload). **Spec 006 T3b (2026-12-26): with e5 it fits with about 200 MiB to spare** (1033 MiB idle, peak 1852 MiB). **Spec 007 T11 (2026-12-31): 2 GiB is too tight** (several 30 MB uploads in a row: 1922 MiB, and one server died; the same without the agent), **so the limit is now 3 GiB**, in `compose.yaml` and for Cloud Run (peak 2006 MiB). One upload is not enough to measure it: do at least four in a row. For spec 010, add about 60 MB of in-memory files on Cloud Run, set a low request concurrency, check the request timeout with 1 vCPU. Measure with swap off (`memswap_limit`), never trust `memory.peak` or `anon` alone. Theory notes (git-ignored): `docs/theory/`.
@@ -95,7 +95,7 @@ Shared rules: `specs/constitution.md` (v4.8.0: 3 GiB of memory; v4.7.0: LangGrap
 - [x] **Spec 005**: merged 2026-12-20 (PR #10).
 - [x] **Spec 006**: merged 2026-12-27 (PR #13).
 - [x] **Spec 007**: merged 2027-01-02 (PR #15).
-- [ ] **Spec 008**: started 2027-01-02. Next: approve `spec.md`, then `plan.md` and `tasks.md`.
+- [ ] **Spec 008**: started 2027-01-02. Spec approved. Next: approve `plan.md` and `tasks.md`.
 - [ ] When the project is finished: write Marco's private interview guide in `docs/theory/` (git-ignored; asked 2026-12-30): critical decisions, changes of plan, drawbacks, good practices and design patterns, each with its reason.
 
 ## 6. Decisions already made for future specs
