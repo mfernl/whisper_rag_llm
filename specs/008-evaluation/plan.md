@@ -50,7 +50,7 @@ The three steps only share files (AC-2.4). `check` is `score` over the answers o
 
 ```python
 @dataclass(frozen=True)
-class Sample:                      # one answer, ready for a judge
+class Sample:                      # one answer, ready for a judge (in judge.py, with Metric)
     question: str
     answer: str                    # the statements joined with a space; "" if it didn't answer
     read: tuple[str, ...]          # what the LLM read, in order
@@ -181,6 +181,6 @@ Two small classes give RAGAS what it needs:
 ### Answered by Marco on 2027-01-02 (all as recommended)
 
 - **P1. Our own LLM class or `llm_factory`?** **Our own**, about 40 lines. The reasons are in section 5.2. The price: if RAGAS changes its base class, we fix it ourselves. The version is pinned, and the base class has only two methods.
-- **P2. Context recall and precision when the LLM read no fragment?** The spec doesn't say it, and RAGAS raises an error. **0, without a call**: the search found nothing of what the answer needs. Leaving those questions out would reward a search that finds nothing. It is AC-4.6 in the spec.
+- **P2. Context recall and precision when the LLM read no fragment?** The spec didn't say it, and RAGAS raises an error. **0, without a call**: the search found nothing of what the answer needs. Leaving those questions out would reward a search that finds nothing. It is AC-4.6 in the spec.
 - **P3. Tests of the adapter?** **Write them and let CI skip them**, with a reason. They run on your computer, where RAGAS is installed. The spec only asked for a check by hand, and this finds more: for example, what happens when one of the two ratings fails.
 - **P4. One `.venv` or two?** **One.** Installing RAGAS moves `jiter` from 0.21.0 to 0.18.0 in your `.venv`, inside the range `anthropic` accepts. CI and the image keep 0.21.0, so the suite runs with both. A second environment would need another copy of torch.

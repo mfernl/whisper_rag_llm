@@ -42,6 +42,7 @@ import warnings
 from app.llm import GeneratedAnswer, LLMAnswer, LLMProviderError
 from app.models import User, RealTimeSession, BatchTranscription
 from app.security import hash_password
+from evaluation.judge import Score
 from fastapi.testclient import TestClient
 import hashlib
 import json
@@ -475,6 +476,25 @@ class FakeAgentLLM:
 def fake_agent_llm():
     """Supports spec 007 T5: a FakeAgentLLM with an empty script."""
     return FakeAgentLLM()
+
+
+class FakeJudge:
+    """Supports spec 008 T1: stands in for the LLM that scores the answers (no key, no network, no
+    RAGAS). It gives `value` to everything, and `calls` has the (metric, sample) of each score()."""
+
+    def __init__(self):
+        self.calls = []
+        self.value = 1.0
+
+    def score(self, metric, sample):
+        self.calls.append((metric, sample))
+        return Score(value=self.value, calls=1, input_tokens=100, output_tokens=10)
+
+
+@pytest.fixture
+def fake_judge():
+    """Supports spec 008 T1: a FakeJudge that says that everything is right."""
+    return FakeJudge()
 
 
 class FakeAnthropic:

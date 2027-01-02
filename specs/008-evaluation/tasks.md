@@ -31,6 +31,7 @@
   - The simplest `jobs_for()` and `summarise()` that pass: one metric, no special cases.
 - **Done when:** the test passes without Docker, without a key and without RAGAS.
 - **Commit:** `feat(evaluation): judge port and the smallest quality report`
+- **Done 2027-01-02:** 3 tests in `tests/test_quality.py`, without Docker, a key or RAGAS; full suite 705 passed, 15 deselected. Three wrong versions (the last score instead of the mean, a fragment lost, only the first statement) each fail a test. `Metric` has only faithfulness for now: T2 adds the other four. `Sample` is in `judge.py`, not in `quality.py`, because the port uses it and a file can't import the one that imports it.
 
 ### T2. Which answer gets which score
 - **Teaches:** why the special cases decide if a mean is honest. A system that says "I don't know" more often must not get a better number.
