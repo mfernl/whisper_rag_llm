@@ -1,7 +1,7 @@
 # CLAUDE.md — whisper_rag_llm
 
 > Loaded at the start of every session: **how we work** and **where to pick up**. Keep it short; history lives in `specs/*/tasks.md` and git.
-> Last updated: 2026-12-31.
+> Last updated: 2027-01-02.
 
 ## 1. How Claude works in this project
 
@@ -30,7 +30,7 @@
 - Windows, **cmd.exe**, venv `.venv`, **Python 3.11.9** (torch CPU build). Dockerfile uses `python:3.11-slim-bookworm` (patch differs on purpose).
 - Commands: `chuleta_comandos_rag_llm.md` (Spanish, git-ignored; update it with every new command). Tests: `python -m pytest -v tests\test_db.py` **from the repo root** (`conftest.py` lives there). `pytest.ini` adds `-rs -m "not benchmark" --strict-markers`.
 - Tests that transcribe need **ffmpeg** on the PATH (pydub). `WHISPER_CACHE_DIR` is optional locally (default `/user_home/.cache/whisper`, on Windows `C:\user_home\.cache\whisper`). Shared plain test helpers: `tests/helpers.py`; fixtures: `conftest.py`.
-- Not in git, copy by hand to a new computer: `.env` (secrets), the cheat sheet, `docs/theory/` (interview and theory notes; out of git since 2026-12-23), `docs/ask.md` (guide to `/ask`), Claude's memory folder (`%USERPROFILE%\.claude\projects\<project path>\memory`). Rebuild `.venv` as CI does: `py -3.11 -m venv .venv`, then torch CPU (`--index-url https://download.pytorch.org/whl/cpu`), then `requirements-dev.txt` (don't uninstall `httpx`: `langchain-core` needs it since spec 006) (the default `python` may not be 3.11). `.env` is not needed for the tests; its variables are listed in `.env.example`.
+- Not in git, copy by hand to a new computer: `.env` (secrets), the cheat sheet, `docs/theory/` (interview and theory notes; out of git since 2026-12-23), `docs/ask.md` (guide to `/ask`), Claude's memory folder (`%USERPROFILE%\.claude\projects\<project path>\memory`). Rebuild `.venv` as CI does: `py -3.11 -m venv .venv`, then torch CPU (`--index-url https://download.pytorch.org/whl/cpu`), then `requirements-dev.txt` (don't uninstall `httpx`: `langchain-core` needs it since spec 006); for the evaluation of spec 008, `requirements-eval.txt` instead (RAGAS; it moves `jiter` to 0.18.0, on purpose) (the default `python` may not be 3.11). `.env` is not needed for the tests; its variables are listed in `.env.example`.
 - Outside compose use `POSTGRES_HOST=127.0.0.1`, not `localhost` (`::1` hangs).
 - **Never run `docker compose down -v` on the real project** (deletes the dev volume). Use a throwaway project (`-p name`) for such checks.
 - Tests need Docker running (testcontainers fixture fails, doesn't skip).
@@ -42,7 +42,7 @@
 ## 3. Workflow (SDD, spec-anchored)
 
 Per spec: issue + branch `NNN-name` → `spec.md` (EARS criteria) → `plan.md` (new work only) → `tasks.md` → implement (test first, one commit per task) → update the spec → PR (+ green CI from spec 004 on) → merge with a merge commit.
-Shared rules: `specs/constitution.md` (v4.8.0: 3 GiB of memory; v4.7.0: LangGraph and recording metadata from ADR 0010; v4.6.0: e5 embeddings and language detection from ADR 0009; v4.5.0: LangChain and Anthropic pins; v4.4.0: LLM rows from ADR 0008; v4.3.0: no permanent tests for removed code). Decisions: `docs/decisions/` (next: 0011). Architecture: `docs/architecture.md`. Marco's private guide to `/ask` (git-ignored; update it when `/ask` changes, and its [decided] labels in T8, T9 and T12): `docs/ask.md`.
+Shared rules: `specs/constitution.md` (v4.9.0: the RAGAS judge; v4.8.0: 3 GiB of memory; v4.7.0: LangGraph and recording metadata from ADR 0010; v4.6.0: e5 embeddings and language detection from ADR 0009; v4.5.0: LangChain and Anthropic pins; v4.4.0: LLM rows from ADR 0008; v4.3.0: no permanent tests for removed code). Decisions: `docs/decisions/` (next: 0011). Architecture: `docs/architecture.md`. Marco's private guide to `/ask` (git-ignored; update it when `/ask` changes, and its [decided] labels in T8, T9 and T12): `docs/ask.md`.
 
 ## 4. Current state
 
@@ -63,13 +63,14 @@ Shared rules: `specs/constitution.md` (v4.8.0: 3 GiB of memory; v4.7.0: LangGrap
   - End to end (24 questions, `python -m evaluation.ask_eval`): 15 right, 2 partly, 2 wrong, 1 missed, 4 of 4 unanswerable without an answer. The errors come from Whisper `tiny` and from retrieval. `max_tokens` 2048 is enough (max 584); about 0.03 USD per 100 questions. Live injection test: 5 of 5.
   - Evaluation data for spec 008: `evaluation/questions.json` (answer key), 4 recordings (CC BY-SA 4.0), `evaluation/results/`. The user `evaluation` (no known password) and its 4 batches are in the dev database.
   - Full suite: **352 passed, 0 skipped, 10 deselected** (5 benchmarks, 5 live LLM runs).
-- **Phase 7** (agent, `specs/007-agent`, issue #14): **closed on 2026-12-31**, T1 to T11 done; the pull request from `007-agent` is still to be opened and merged. Per-task details are in `specs/007-agent/tasks.md`, results in `spec.md` section 5, the pipeline in `docs/architecture.md` section 5.
+- **Phase 7** (agent, `specs/007-agent`, issue #14): **closed**, T1 to T11 done. PR #15 merged 2027-01-02 (`ff8d25b`), closes issue #14. Per-task details are in `specs/007-agent/tasks.md`, results in `spec.md` section 5, the pipeline in `docs/architecture.md` section 5.
   - Code: `POST /agent`; `app/agent.py` (our own LangGraph loop, ADR 0010), `agent_llm.py`, `agent_prompt.py`, `agent_tools.py` (`search_transcript`, `query_metadata`), `recordings.py`, `dates.py`. Limits: 4 tool calls, 6 LLM calls, 60 s, daily limit shared with `/ask`.
   - An answer before any tool call is thrown away and the LLM is asked once more with a forced tool (AC-1.4). Opus and Sonnet 5.5 and 5.6 reject forced calls: check it before changing `LLM_MODEL`.
   - Evaluation (`python -m evaluation.agent_eval`, about 0.045 USD): run 1 failed the gate (12 of 20 old questions), run 2 passed (tools 11 of 12, new answers 11 of 12, old ones 16 of 20, unanswerable 4 of 4). Most of the difference is variation between runs, not the fix (G10): spec 008 should run each question more than once.
   - About 4 s and 0.001 USD per question. Memory: the agent adds about 7 MiB, but 2 GiB was too tight for several 30 MB uploads in a row, also without it. The limit is now 3 GiB (constitution v4.8.0).
   - Not measured: questions in other languages, audio in a third language (G11).
   - Full suite: **702 passed, 0 skipped, 15 deselected** (5 benchmarks, 10 live LLM runs).
+- **Phase 8** (answer quality with RAGAS, `specs/008-evaluation`, issue #16): **started 2027-01-02** on the branch `008-evaluation`; spec (Q1-Q11), plan (P1-P4) and tasks approved the same day. Order: T1-T4 with a fake judge, T5-T7 the real pieces, T8-T10 the results.
 - Roadmap (`specs/000-vision.md` section 7): 3 security fixes · 4 CI · 5 storage + ingestion · 6 `/ask` with citations · 7 LangGraph agent · 8 RAGAS · ~~9 worker~~ (cut 2026-12-20) · 10 README + CD to Cloud Run.
 - Constitution section 1 has no TODO left (LLM rows added in v4.4.0).
 - **Memory (T13, 2026-12-14; Render spike, 2026-12-15): the API does NOT fit in 512 MiB without swap, nor on Render's free plan** (OOM kill while transcribing `vanilla.wav`; `docs/architecture.md` section 10). Decided by ADR 0007: Cloud Run with 2 GiB. **Spec 005 T12 (2026-12-20): with MiniLM it fits in 2 GiB** (peak 1379 MiB on a 30 MB upload). **Spec 006 T3b (2026-12-26): with e5 it fits with about 200 MiB to spare** (1033 MiB idle, peak 1852 MiB). **Spec 007 T11 (2026-12-31): 2 GiB is too tight** (several 30 MB uploads in a row: 1922 MiB, and one server died; the same without the agent), **so the limit is now 3 GiB**, in `compose.yaml` and for Cloud Run (peak 2006 MiB). One upload is not enough to measure it: do at least four in a row. For spec 010, add about 60 MB of in-memory files on Cloud Run, set a low request concurrency, check the request timeout with 1 vCPU. Measure with swap off (`memswap_limit`), never trust `memory.peak` or `anon` alone. Theory notes (git-ignored): `docs/theory/`.
@@ -79,7 +80,7 @@ Shared rules: `specs/constitution.md` (v4.8.0: 3 GiB of memory; v4.7.0: LangGrap
 **Plan to finish by 2027-01-15 (decided 2026-12-20; vision section 7 has the order of cuts):**
 - [ ] Week 1 (to 12-27): ~~spec 005, PR #10 merged, branches rebased, ADR 0008 accepted~~ (done 2026-12-20); push the ADR branch and merge its PR (Marco). ~~Marco: answer spec 006 Q1-Q13~~ (spec approved 2026-12-21); check the Google Cloud prepayment; record 3-4 real recordings and write 15-20 answerable + 3-5 unanswerable questions (expected recording, time range, answer).
 - [ ] Week 2 (to 01-03): ~~spec 006 `/ask` with citations~~ (merged 2026-12-27, PR #13). In parallel: Dockerfile with Whisper baked in, Cloud Run config.
-- [ ] Week 3 (to 01-10): ~~spec 007 agent~~ (closed 2026-12-31, PR to merge), spec 008 RAGAS (2 days). In parallel: README draft.
+- [ ] Week 3 (to 01-10): ~~spec 007 agent~~ (merged 2027-01-02, PR #15), spec 008 RAGAS (2 days, started 2027-01-02). In parallel: README draft.
 - [ ] Week 4 (buffer, to 01-15): spec 010 deploy (Marco: Google Cloud account, billing, budget), README with RAGAS numbers and the demo link, first public post.
 - Never cut: the evaluation set, citations, the injection test, the live demo.
 
@@ -93,7 +94,8 @@ Shared rules: `specs/constitution.md` (v4.8.0: 3 GiB of memory; v4.7.0: LangGrap
 - [ ] `python -m pytest tests\test_auth.py` alone fails `test_import_runs_no_commands` (`app` has no attribute `main` if nothing imported it first); the full suite passes. Small test fix, own commit.
 - [x] **Spec 005**: merged 2026-12-20 (PR #10).
 - [x] **Spec 006**: merged 2026-12-27 (PR #13).
-- [ ] **Spec 007**: closed 2026-12-31. Push `007-agent`, open the pull request (Closes #14; the text is in `docs/theory/pr-007-agent-description.md`, git-ignored) and merge it with green CI. **Next: spec 008, RAGAS** (`specs/008-evaluation`, not started).
+- [x] **Spec 007**: merged 2027-01-02 (PR #15).
+- [ ] **Spec 008**: started 2027-01-02. Spec, plan and tasks approved. T1 to T6 done. Next: T7, ask three times and keep what the LLM read. Before T8, decide if a 503 of Gemini is sent again (plan section 5.2, "What T6 found").
 - [ ] When the project is finished: write Marco's private interview guide in `docs/theory/` (git-ignored; asked 2026-12-30): critical decisions, changes of plan, drawbacks, good practices and design patterns, each with its reason.
 
 ## 6. Decisions already made for future specs

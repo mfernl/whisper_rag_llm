@@ -116,9 +116,15 @@ Answered by the developer (Marco) on 2026-12-20.
 - **Q5 Budget**: does the 1 EUR monthly budget cover the LLM too, or does the LLM get its own ceiling (for example the 5 USD of prepaid credits)? → **Its own ceiling:** the 5 USD minimum purchase is fine; about 1 EUR a month is the target.
 - **Q6 Constitution version**: MINOR? → **Yes, MINOR:** v4.3.0 → v4.4.0 (the draft said v4.2.0, written before v4.2.0 and v4.3.0 were used by spec 005).
 
+## Note of 2027-01-02: the judge and its embeddings (spec 008)
+- **The judge is `gemini-3.5-flash-lite`,** not Gemini 3.6 Flash. The free limits decide it: 3.6 Flash was reported with 20 requests a day, and the evaluation needs about 990, so it would take 50 days. Gemini 3.5 Flash-Lite has 15 a minute, 250,000 tokens a minute and 500 a day (read in the developer's AI Studio dashboard on 2027-01-02). The second choice above, 3.1 Flash-Lite, may be shut down from 2027-05-07; 3.5 Flash-Lite has no shutdown date ([deprecations](https://aistudio.google.com/docs/deprecations)).
+- **It is a smaller model than the first choice,** so spec 008 checks it against verdicts that a person already accepted before its scores are used (spec 008 R1).
+- **The embeddings are `multilingual-e5-small`,** not MiniLM: it is the app's model since ADR 0009. They are still passed explicitly and run locally.
+- Constitution: v4.8.0 → v4.9.0 (MINOR: the judge's row in section 1, and the evaluation's data in section 5).
+
 ## Still to verify (before or during spec 006)
 - Real token counts from the `usage` field of the first calls; replace the estimate above. **Measured 2026-12-27 (spec 006 T11, 24 questions):** 2200 input and 165 output tokens on average, thinking included; about 0.03 USD per 100 `/ask` calls, as estimated.
 - How many thinking tokens Haiku 5.5 spends at `effort: "low"` on a typical question.
 - The number of judge calls per RAGAS sample, from the first run's usage.
-- Gemini's free-tier rate limits for the judge model (AI Studio dashboard), and that a key from a project without billing stays on the free tier.
+- Gemini's free-tier rate limits for the judge model (AI Studio dashboard; **read on 2027-01-02**, see the note above), and that a key from a project without billing stays on the free tier.
 - Prices again at setup (they change; Gemini 3.6 Flash doubles on 2027-01-01).
