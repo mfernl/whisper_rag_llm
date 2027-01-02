@@ -73,7 +73,7 @@ class Job:                         # one score to get
   | The run failed before the LLM read any fragment | no context recall or precision: the search never ran (AC-4.6) |
 
 - **Once per question (AC-3.3):** the two search metrics of `/ask` have the key `ask/q04/all/context_recall`. `jobs_for` first checks that the 3 runs read the same fragments, and raises if they didn't. A run that failed without reading anything is left out of that check.
-- **`summarise(scores)`**: for each metric, the mean of each run, then the mean, the lowest and the highest of the three. It also gives the missing scores, the questions whose accuracy crosses 0.75 between runs, and the answers that a person has to read (AC-5.4).
+- **`summarise(runs, scores)`**: for each metric, the mean of each run, then the mean, the lowest and the highest of the three. It also gives the missing scores, the questions whose accuracy crosses 0.75 between runs, and the answers that a person has to read (AC-5.4).
 - **The targets** of AC-5.1 are a constant in this file. A target is `met`, `missed` or `unknown`; it is `unknown` while a score is missing (AC-6.3).
 
 ## 4. What the LLM read (`agent_eval.py`)

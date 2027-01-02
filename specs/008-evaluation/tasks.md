@@ -56,6 +56,7 @@
   - The Markdown report: the table for the README, then the answers that a person has to read (AC-5.4).
 - **Done when:** the tests pass and the report of invented scores reads well.
 - **Commit:** `feat(evaluation): runs, range and targets in the report`
+- **Done 2027-01-02:** 98 tests in `tests/test_quality.py`, still without Docker, a key or RAGAS; full suite 800 passed, 15 deselected. 27 wrong versions of the code each fail a test. `summarise(runs, scores)` now needs the answers too, because only they say which scores should exist; the scores that are 0 are added there, so `scores` holds only what the judge gave, and `None` or no key is a missing one. `/ask` and the agent are apart. The mean is that of the runs, so each run counts the same. Numbers are shown rounded down, so 0.696 can't look like a target of 0.70 that was met. The search of `/ask` has no range, because it is judged once. Failed runs have their own list and are not among the answers to read. The README lines about the judge and about where the errors come from wait for T8 and T9.
 
 ### T4. The command: confirm, save, wait, continue
 - **Teaches:** how to work with a service that has quotas: count, wait, stop cleanly, and start again without repeating work.

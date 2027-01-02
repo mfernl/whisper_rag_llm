@@ -9,8 +9,9 @@ from pathlib import Path
 import pytest
 
 from evaluation.judge import Metric, Score
-from evaluation.quality import (Action, action_for, calls_for, jobs_for, metrics_for, refusals_for,
-                                report, summarise, zeros_for)
+from evaluation.quality import (TARGETS, Action, MetricResult, Status, Summary, action_for,
+                                calls_for, jobs_for, metrics_for, refusals_for, report, summarise,
+                                zeros_for)
 
 # One question, as the evaluation will save it: the answer and everything the LLM read. Here both
 # systems give the same answer.
@@ -39,7 +40,7 @@ def test_one_answer_becomes_one_line_of_the_report(fake_judge):
     scores = {job.key: fake_judge.score(job.metric, job.sample) for job in jobs_for([[RESULT]])}
 
     assert "ask/q08/1/faithfulness" in scores
-    assert "Faithfulness 0.50" in report(summarise(scores))
+    assert "| Faithfulness | `/ask` | 0.50 |" in report(summarise([[RESULT]], scores))
 
 
 def test_the_judge_gets_what_the_llm_read_and_said(fake_judge):
@@ -63,7 +64,7 @@ def test_the_mean_of_several_answers(fake_judge):
         fake_judge.value = 1.0 if "/q08/" in job.key else 0.5
         scores[job.key] = fake_judge.score(job.metric, job.sample)
 
-    assert "Faithfulness 0.75" in report(summarise(scores))
+    assert "| Faithfulness | `/ask` | 0.75 |" in report(summarise([[RESULT, other]], scores))
 
 
 # --- Which metrics a question gets ---
@@ -113,7 +114,8 @@ def test_a_metadata_question_gets_only_answer_accuracy():
 
 def saved(answered: bool | None, *kinds: str) -> dict:
     """A saved answer whose LLM read one item of each of these kinds."""
-    return {"answered": answered,
+    return {"error": "502: The LLM provider failed" if answered is None else None,
+            "answered": answered,
             "statements": [{"text": "They lay two.", "citations": ["c1"]}] if answered else [],
             "read": [{"kind": kind, "text": f"a {kind}"} for kind in kinds]}
 
@@ -172,6 +174,11 @@ def result(question_id: str, kind: str, agent: dict, ask: dict | None = None) ->
     """One question with its saved answers. Only the old questions are asked to /ask."""
     return {"question_id": question_id, "kind": kind, "question": f"Question {question_id}?",
             "expected_answer": "Two.", "agent": agent, "ask": ask}
+
+
+def metric_of(summary: Summary, system: str, name: str) -> MetricResult:
+    [found] = [m for m in summary.metrics if (m.system, m.metric.value) == (system, name)]
+    return found
 
 
 def keys(jobs) -> list[str]:
@@ -265,11 +272,11 @@ def test_saying_i_dont_know_does_not_help(fake_judge, answered):
 
     def accuracy(last: dict) -> float:
         runs = [[*right, result("a07", "combined", last)]]
-        scores = zeros_for(runs)
+        scores = {}
         for job in jobs_for(runs):
             fake_judge.value = 0.0 if "wrong" in job.sample.answer else 1.0
             scores[job.key] = fake_judge.score(job.metric, job.sample)
-        return summarise(scores)[Metric("answer_accuracy")]
+        return metric_of(summarise(runs, scores), "agent", "answer_accuracy").mean
 
     assert accuracy(saved(answered, "date", "fragment")) == accuracy(wrong) == pytest.approx(2 / 3)
 
@@ -410,3 +417,252 @@ def test_the_calls_to_the_judge_for_the_real_questions():
     assert calls == {"ask, search": 120, "ask, answers": 300, "agent, content": 390,
                      "agent, metadata": 24}
     assert sum(calls.values()) == 834
+
+
+# --- The summary of several runs ---
+
+def judged(runs: list[list[dict]], value: float = 1.0, **others: float | None) -> dict:
+    """The judge's scores: `value` for every job, except for the keys that contain one of the names
+    in `others`. Write "/" as "__": a05__2__answer_accuracy=0.5."""
+    scores = {}
+    for job in jobs_for(runs):
+        given = next((other for name, other in others.items()
+                      if name.replace("__", "/") in job.key), value)
+        scores[job.key] = None if given is None else Score(given, 1, 100, 10)
+    return scores
+
+
+def agent_runs(count: int, *question_ids: str) -> list[list[dict]]:
+    """Runs where the agent answers all of these questions."""
+    return [[result(question_id, "combined", saved(True, "date", "fragment"))
+             for question_id in question_ids] for _ in range(count)]
+
+
+def test_the_mean_the_lowest_and_the_highest_run():
+    """Spec 008 AC-2.5: the range is of the runs, not of the questions. Here the questions go from
+    0 to 1, and the runs only from 0.5 to 1."""
+    runs = agent_runs(3, "a05", "a06")
+
+    summary = summarise(runs, judged(runs, a05__1__answer_accuracy=0.0,
+                                     a05__2__answer_accuracy=0.5))
+
+    accuracy = metric_of(summary, "agent", "answer_accuracy")
+    assert accuracy.by_run == (0.5, 0.75, 1.0)
+    assert accuracy.mean == 0.75
+    assert ("| Answer accuracy | Agent | 0.75 | 0.50 to 1.00 | 0.75 | met | 2 of 2 |"
+            in report(summary))
+
+
+def test_each_run_counts_the_same():
+    """Spec 008 AC-2.5: the mean is that of the runs, also when one run answered fewer questions.
+    Faithfulness is 0 and 1 in the first run, and 1 in the only answer of the second."""
+    runs = agent_runs(2, "a05", "a06")
+    runs[1][0] = result("a05", "combined", saved(False, "date", "fragment"))
+
+    faithfulness = metric_of(summarise(runs, judged(runs, a05__1__faithfulness=0.0)),
+                             "agent", "faithfulness")
+
+    assert faithfulness.by_run == (0.5, 1.0)
+    assert faithfulness.mean == 0.75
+
+
+def test_the_two_systems_are_apart():
+    """Spec 008 AC-2.5: /ask and the agent have their own numbers, and their own targets."""
+    runs = [[RESULT]]
+
+    summary = summarise(runs, judged(runs, ask__q08__1__answer_accuracy=0.5))
+
+    assert metric_of(summary, "ask", "answer_accuracy").mean == 0.5
+    assert metric_of(summary, "agent", "answer_accuracy").mean == 1.0
+
+
+def test_the_search_of_ask_has_no_range():
+    """Spec 008 AC-3.3: it was judged once, so a range would invent a measurement."""
+    runs = asked(*[read("one", "two")] * 3)
+
+    summary = summarise(runs, judged(runs, ask__q04__all__context_recall=0.8))
+
+    assert metric_of(summary, "ask", "context_recall").by_run == (0.8,)
+    assert "| Context recall | `/ask` | 0.80 | the same search | 0.75 | met |" in report(summary)
+
+
+def test_the_targets():
+    """Spec 008 AC-5.1: the numbers of the spec. Answer relevancy has none."""
+    assert {(system, metric.value): target for (system, metric), target in TARGETS.items()} == {
+        ("ask", "answer_accuracy"): 0.70, ("agent", "answer_accuracy"): 0.75,
+        ("ask", "faithfulness"): 0.85, ("agent", "faithfulness"): 0.85,
+        ("ask", "context_recall"): 0.75, ("agent", "context_recall"): 0.75,
+        ("ask", "context_precision"): 0.70}
+
+
+@pytest.mark.parametrize("by_run, status", [
+    ((0.65, 0.70, 0.75), Status.MET), ((0.5125, 0.70, 0.8875), Status.MET),
+    ((0.6875, 0.70, 0.70), Status.MISSED), ((), Status.UNKNOWN)])
+def test_a_mean_against_its_target(by_run, status):
+    """Spec 008 AC-5.1: exactly the target is enough, also when the mean has the small error of the
+    floats: the second one comes out as 0.6999999999999998. Without any score it is unknown."""
+    assert MetricResult("ask", Metric("answer_accuracy"), by_run, (20,), 20, 0).status is status
+
+
+def test_answer_relevancy_has_no_target():
+    """Spec 008 AC-5.1: it is reported, and it is never met or missed."""
+    runs = [[RESULT]]
+
+    summary = summarise(runs, judged(runs))
+
+    assert metric_of(summary, "ask", "answer_relevancy").status is Status.NO_TARGET
+    assert "| Answer relevancy | `/ask` | 1.00 | 1.00 | - | no target | 1 of 1 |" in report(summary)
+
+
+@pytest.mark.parametrize("saved_as_none", [True, False])
+def test_a_missing_score_makes_the_target_unknown(saved_as_none):
+    """Spec 008 AC-6.3: every score that is there is perfect, and one is missing, as None or not
+    saved at all. The target is not met, and the report says how many are missing."""
+    runs = agent_runs(3, "a05", "a06")
+    scores = judged(runs, a06__2__faithfulness=None)
+    if not saved_as_none:
+        del scores["agent/a06/2/faithfulness"]
+
+    summary = summarise(runs, scores)
+
+    faithfulness = metric_of(summary, "agent", "faithfulness")
+    assert (faithfulness.missing, faithfulness.status) == (1, Status.UNKNOWN)
+    assert metric_of(summary, "agent", "answer_accuracy").status is Status.MET
+    assert "Missing scores: 1." in report(summary)
+    assert "| unknown, 1 missing |" in report(summary)
+
+
+def test_nothing_is_missing_in_a_finished_report():
+    """Spec 008 AC-6.3: the warning is only there when it is true."""
+    runs = agent_runs(3, "a05")
+
+    summary = summarise(runs, judged(runs))
+
+    assert summary.missing == 0
+    assert "issing" not in report(summary)
+
+
+def test_a_score_of_another_answer_does_not_count():
+    """Spec 008 AC-6.3: the saved scores can have a key that these answers don't need."""
+    runs = agent_runs(1, "a05")
+
+    summary = summarise(runs, judged(runs) | {"agent/a99/1/faithfulness": Score(0.0, 1, 1, 1)})
+
+    assert metric_of(summary, "agent", "faithfulness").mean == 1.0
+
+
+def test_faithfulness_says_how_many_questions_were_answered():
+    """Spec 008 AC-4.2: a perfect faithfulness with one answer of two, and then with two of two."""
+    runs = agent_runs(2, "a05", "a06")
+    runs[0][0] = result("a05", "combined", saved(False, "date", "fragment"))
+
+    summary = summarise(runs, judged(runs))
+
+    assert metric_of(summary, "agent", "faithfulness").scored == (1, 2)
+    assert "| Faithfulness | Agent | 1.00 | 1.00 | 0.85 | met | 1 to 2 of 2 |" in report(summary)
+
+
+def test_a_system_that_never_answers():
+    """Spec 008 AC-4.2, AC-5.1: no faithfulness to show, so its target is unknown and not met, and
+    answer accuracy is 0."""
+    runs = [[result("a05", "combined", saved(False, "date"))]] * 3
+
+    summary = summarise(runs, {})
+
+    faithfulness = metric_of(summary, "agent", "faithfulness")
+    assert (faithfulness.mean, faithfulness.scored) == (None, (0, 0, 0))
+    assert faithfulness.status is Status.UNKNOWN
+    assert metric_of(summary, "agent", "answer_accuracy").status is Status.MISSED
+    assert "| Faithfulness | Agent | - | - | 0.85 | unknown | 0 of 1 |" in report(summary)
+
+
+@pytest.mark.parametrize("wrong, status", [(0, Status.MET), (1, Status.MET), (2, Status.MISSED)])
+def test_the_target_of_the_unanswerable_questions(wrong, status):
+    """Spec 008 AC-5.1: 4 questions to /ask and 6 to the agent, in 3 runs, are 30 answers. One can
+    be wrong."""
+    silent, invented = saved(False, "date"), saved(True, "fragment")
+    runs = [[result(f"q2{n}", "old_unanswerable", silent, silent) for n in range(4)]
+            + [result(f"a1{n}", "unanswerable", silent) for n in range(2)] for _ in range(3)]
+    for run in runs[:wrong]:
+        run[0] = result("q20", "old_unanswerable", invented, silent)
+
+    summary = summarise(runs, {})
+
+    assert summary.refusals_status is status
+    assert f"| {30 - wrong} of 30 | - | 29 of 30 | {status.value} |" in report(summary)
+
+
+def test_the_questions_that_changed_between_runs():
+    """Spec 008 AC-2.5: a05 goes from right to not right. a06 also changes its score, but it is
+    right every time, because 0.75 is enough. An unanswerable question can change too."""
+    runs = agent_runs(2, "a05", "a06")
+    runs[0].append(result("a11", "unanswerable", saved(False, "date")))
+    runs[1].append(result("a11", "unanswerable", saved(True, "date")))
+
+    summary = summarise(runs, judged(runs, a05__2__answer_accuracy=0.5,
+                                     a06__2__answer_accuracy=0.75))
+
+    assert list(summary.changed.items()) == [("agent/a05", {1: True, 2: False}),
+                                             ("agent/a11", {1: True, 2: False})]
+    assert "- Agent a05: run 1 right, run 2 not right" in report(summary)
+
+
+def test_a_missing_score_is_not_a_change():
+    """Spec 008 AC-2.5, AC-6.3: nobody knows yet if that run was right."""
+    runs = agent_runs(2, "a05")
+
+    assert summarise(runs, judged(runs, a05__2__answer_accuracy=None)).changed == {}
+
+
+def test_a_failed_run_is_listed_with_its_error():
+    """Spec 008 AC-4.5: the question, the run and the error. It isn't an answer to read."""
+    runs = agent_runs(2, "a05")
+    runs[1][0]["agent"] = saved(None, "date")
+
+    summary = summarise(runs, judged(runs))
+
+    assert summary.failed == {"agent/a05/2": "502: The LLM provider failed"}
+    assert summary.to_read == []
+    assert "- Agent a05, run 2: 502: The LLM provider failed" in report(summary)
+
+
+def test_the_answers_that_a_person_has_to_read():
+    """Spec 008 AC-5.4: accuracy under 0.75, or faithfulness under 1, or an answer to a question
+    that has none. Exactly 0.75 with a faithfulness of 1 is not there, and a missing score doesn't
+    hide the other one."""
+    runs = agent_runs(1, "a05", "a06", "a07", "a08")
+    runs[0] += [result("a09", "combined", saved(False, "date", "fragment")),
+                result("a11", "unanswerable", saved(True, "date")) | {"expected_answer": None},
+                result("a12", "unanswerable", saved(False, "date")) | {"expected_answer": None}]
+
+    summary = summarise(runs, judged(
+        runs, a05__1__answer_accuracy=0.5, a06__1__faithfulness=0.9, a06__1__answer_accuracy=None,
+        a07__1__answer_accuracy=0.75))
+
+    assert [(r.question_id, r.accuracy, r.faithfulness) for r in summary.to_read] == [
+        ("a05", 0.5, 1.0), ("a06", None, 0.9), ("a09", 0.0, None), ("a11", None, None)]
+    text = report(summary)
+    assert "### a05. Question a05?\n\n**Expected:** Two.\n" in text
+    assert "- **Agent, run 1** (accuracy 0.50, faithfulness 1.00): They lay two." in text
+    assert "- **Agent, run 1** (accuracy 0.00, faithfulness -): I don't know" in text
+    assert "**Expected:** I don't know (unanswerable)\n\n- **Agent, run 1**: They lay two." in text
+
+
+def test_a_number_never_looks_better_than_it_is():
+    """Spec 008 AC-5.1: 0.696 misses a target of 0.70, so the report can't show it as 0.70."""
+    runs = asked(read("one"))
+
+    text = report(summarise(runs, judged(runs, ask__q04__1__answer_accuracy=0.696)))
+
+    assert "| Answer accuracy | `/ask` | 0.69 | 0.69 | 0.70 | missed |" in text
+
+
+def test_the_report_says_what_was_asked_and_its_bias():
+    """Spec 008 AC-7.7: under the table, the questions, the runs, and that the system was tuned on
+    these questions (spec G1)."""
+    runs = [[RESULT, result("a05", "combined", saved(True, "date", "fragment"))]] * 3
+
+    text = report(summarise(runs, judged(runs)))
+
+    assert "Questions: 1 to `/ask`, 2 to the agent, in 3 runs." in text
+    assert "tuned on these questions" in text
