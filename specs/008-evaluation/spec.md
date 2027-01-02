@@ -179,6 +179,7 @@ ADR 0008 chose MiniLM for answer relevancy, because it was the app's model. Sinc
 - **AC-4.3 Metadata questions** (4, agent only) have no fragments. They SHALL get answer accuracy, plus the check of tools and dates that `agent_eval.py` already does. They SHALL NOT get faithfulness or context recall (Q8).
 - **AC-4.4 Combined and two-step questions** SHALL be scored on the fragments **and** the metadata the agent read, as text. Otherwise a true "your recording of 30 November" would count as invented.
 - **AC-4.5** IF a run fails with an error (502, 504), THEN the question SHALL be shown as failed and count as 0 in answer accuracy.
+- **AC-4.6** IF the LLM read no fragment for an answerable question about content, THEN context recall and context precision SHALL be 0, with no call to the judge: the search found nothing of what the answer needs. (Added on 2027-01-02 with the plan, P2. RAGAS raises an error in this case.)
 
 ### R5. Targets fixed before the first run
 **As** the developer, **I want** the targets written first, **so that** I can't adjust them to the results.
@@ -253,7 +254,7 @@ Test names are chosen in `tasks.md`.
 | AC-3.3 | Test: judged once; different fragments between runs give an error | No |
 | AC-3.4 | By hand, with RAGAS installed: a small sample before the full run | No |
 | AC-3.5 | Review of the two question files, recorded here | No |
-| AC-4.1 to AC-4.5 | Tests with a fake judge, one for each rule | No |
+| AC-4.1 to AC-4.6 | Tests with a fake judge, one for each rule | No |
 | AC-5.1 | By hand: the full run against the targets, recorded here. Test: the comparison | No |
 | AC-5.2 to AC-5.4 | Review: the table of causes, recorded here | No |
 | AC-6.1 to AC-6.3 | Tests with a fake judge: no confirmation, no call; quota ends and resumes; a missing score is reported | No |
