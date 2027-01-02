@@ -13,12 +13,12 @@ Each part is labelled **[current]** (already in the code), **[decided]** (agreed
 
 | Component | Role | Status |
 |---|---|---|
-| API (FastAPI + Uvicorn) | Auth, upload/real-time endpoints, `/ask` | [current, `/ask` since spec 006] |
+| API (FastAPI + Uvicorn) | Auth, upload/real-time endpoints, `/ask`, `/agent` | [current, `/ask` since spec 006, `/agent` since spec 007] |
 | Whisper `tiny` (in-process, CPU) | Audio → text with timestamps | [current] |
 | `multilingual-e5-small` (in-process, CPU) | Text → 384-dim vector | [current, since ADR 0009; MiniLM before] |
 | PostgreSQL + pgvector | Users, transcriptions, real-time sessions, chunks and their vectors | [current, written by the endpoints since spec 005] |
-| External LLM: Claude Haiku 5.5 (Anthropic API, ADR 0008) | Writes the answer from the retrieved text | [current, since spec 006] |
-| LangGraph agent | Picks between vector search and metadata (SQL) queries | [planned, Phase 7] |
+| External LLM: Claude Haiku 5.5 (Anthropic API, ADR 0008) | Writes the answer from the retrieved text; in `/agent`, also chooses the tools | [current, since spec 006] |
+| LangGraph agent (in-process, ADR 0010) | Runs the loop of `/agent`: the LLM picks between vector search and metadata queries, our code runs them | [current, since spec 007] |
 | Worker | Moves transcription/ingestion off the request path | [not planned: phase 9 cut on 2026-12-20] |
 
 ---
@@ -96,10 +96,27 @@ POST /ask {"question"} → token (401) → 1 to 500 characters (422) → LLM key
 
 ---
 
-## 5. Agent (Phase 7) [planned]
-A LangGraph agent wraps the question pipeline as tools:
-- `search_transcript`: the vector search from section 4.
-- `query_metadata`: SQL over transcription metadata (dates, durations, sessions…).
+## 5. Agent — `/agent` [current, since spec 007]
+For questions that name a day ("What did they say about the budget last Tuesday?"), are about the recordings themselves ("How many did I upload last week?"), or need two steps ("What does my longest recording say about engines?"). `/ask` stays as it is.
+```
+POST /agent {"question", "time_zone"} → token (401) → question and time zone (422) → LLM key set (503)
+  → the daily limit of /ask, shared (429); the question is counted now       (app/limits.py)
+  → system message: our fixed rules                                          (app/agent_prompt.py)
+    user message: calendar (today and the 14 days before) + question, as JSON  (app/dates.py)
+  → the LangGraph loop, at most 4 tool calls and 60 s (504)                  (app/agent.py)
+      llm ──(tool call)──► tools ──► llm ...                                 (app/agent_llm.py, app/agent_tools.py)
+       └───(answer)──► end
+  → validation, as in /ask                                                   (app/answers.py)
+  → {answered, statements, citations, steps}
+```
+- **Two tools, both only read:** `search_transcript` is the search of section 4 with optional filters by day and by recording; `query_metadata` runs fixed queries (count, total length, and the first 20 recordings; `app/recordings.py`). The LLM never writes SQL. Each call has its own read-only PostgreSQL transaction.
+- **The LLM decides, our code runs.** The LLM only gives a tool name and arguments. The code checks them, turns local days into UTC limits, and adds the owner filter. Who asks is in the run's hidden context, never in a message or in a tool's arguments, so a hidden order in a recording can't change it.
+- **Labels, not ids:** the LLM sees `c1` (fragment), `s1` (recording) and `q1` (query). A citation copies its values from the database. `steps` shows every tool call with the dates used, so a wrong "last Tuesday" is easy to see.
+- **An answer without any tool call is not accepted:** the LLM is asked once more, and that time the API forces a tool call. So a question makes at most 6 LLM calls. Not every Claude model accepts a forced call: check it before changing `LLM_MODEL` (plan of spec 007, section 3).
+- **Prompt injection:** checked with a fake LLM that obeys the attacker, and with the real one, 5 of 5 runs (spec 007 section 5).
+- **Ports and Adapters:** the loop depends on the `AgentLLM` protocol; `AnthropicAgentLLM` is the only code of the agent that knows Anthropic.
+- **Log:** one line per question with the tools, LLM calls, tokens, chunk ids and time; never the question or a text.
+- **Measured** (spec 007 section 5, second run): right tools and dates in 11 of 12 new questions, 11 of 12 right answers, 16 of 20 on the old ones, and 4 of 4 unanswerable ones without an answer. About 4 s and 0.001 USD per question, 3 times `/ask`.
 
 ---
 
@@ -109,11 +126,12 @@ A LangGraph agent wraps the question pipeline as tools:
 |---|---|---|
 | Audio | No | — |
 | Embeddings (vectors) | No | — (the model runs locally) |
-| Transcript text: the retrieved chunks (5 at most) + the question | **Yes** | Anthropic (Claude Haiku 5.5, ADR 0008) |
-| Usernames, source ids, times and similarities of the chunks | No | — (`/ask` adds the source and the times to the answer afterwards) |
+| Transcript text: the retrieved chunks (5 at most in `/ask`; 5 for each search in `/agent`) + the question | **Yes** | Anthropic (Claude Haiku 5.5, ADR 0008) |
+| Only `/agent`: dates, durations, types and states of the user's recordings, where each chunk starts, and today's date with the time zone | **Yes** | Anthropic (constitution section 5, v4.7.0) |
+| Usernames, source ids and similarities of the chunks | No | — (the source is added to the answer afterwards). `/ask` doesn't send the times of the chunks either |
 | Credentials and secrets | No | — |
 
-Nothing is sent if no chunk reaches the threshold or no key is set. Anthropic's inference runs "global", so the texts can leave the EU (spec 006 G7). The `/ask` endpoint description says what is sent and to whom; the README must say it too (constitution section 5, spec 010).
+Nothing is sent if no key is set. `/ask` also sends nothing if no chunk reaches the threshold; `/agent` always sends the question, because the LLM chooses the search. Anthropic's inference runs "global", so the texts can leave the EU (spec 006 G7). The descriptions of both endpoints say what is sent and to whom; the README must say it too (constitution section 5, spec 010).
 
 LangChain can also send prompts to LangSmith, but only if tracing is switched on (`LANGSMITH_TRACING`): never set it here.
 
@@ -214,7 +232,7 @@ checkout ─► Python 3.11 (pip cache) ─► ffmpeg ─► torch CPU ─► re
 - **Checked on 2026-12-14** (spec 004 T12): a pull request with a failing test showed "Merging is blocked"; a direct `git push` to `main` was rejected with `GH013: Repository rule violations` (required check `test`, changes must be made through a pull request).
 - **Renaming the job `test` breaks the rule**: pull requests would wait forever for a check that never comes. Rename it in the ruleset in the same change.
 
-## 10. Memory [512 MB: measured 2026-12-14 locally and 2026-12-15 on Render, Whisper tiny only · 2 GiB with Whisper and MiniLM: measured 2026-12-20, spec 005 T12 · 2 GiB with Whisper and e5: measured 2026-12-26, spec 006 T3b]
+## 10. Memory [512 MB: measured 2026-12-14 locally and 2026-12-15 on Render, Whisper tiny only · 2 GiB with Whisper and MiniLM: measured 2026-12-20, spec 005 T12 · 2 GiB with Whisper and e5: measured 2026-12-26, spec 006 T3b, and again 2026-12-31 with the agent, spec 007 T11 · **3 GiB, the limit since 2026-12-31**]
 
 **Result: the API does not fit in 512 MiB of RAM, locally or on Render's free plan.** Locally, with no swap, transcribing a 7-second file (`vanilla.wav`) makes the kernel kill the API (out-of-memory kill), with or without uvicorn's `--reload` (spec 004 R8, AC-8.1). Background on the terms (cgroups, anonymous memory, page cache, swap, exit code 137): [Docker: resource constraints](https://docs.docker.com/engine/containers/resource_constraints/) and [Linux kernel: cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html).
 
@@ -235,7 +253,7 @@ The same request (`PUT /upload` with `vanilla.wav`, Whisper `tiny`) on a Free we
 
 ### Decision
 
-**Decided 2026-12-15 (ADR 0007): the API moves to Google Cloud Run with 2 GiB and 1 vCPU per instance** (Frankfurt, at most 1 instance, Whisper baked into the image); the database stays on Render's free Postgres. Options that were weighed: transcribe in the Phase 9 worker, a lighter Whisper runtime, a paid Render plan, other free hosts (most also give 512 MB). On Cloud Run the container's writable file system is in memory, so uploaded audio counts against the 2 GiB. Measure again in spec 005, when MiniLM is added.
+**Decided 2026-12-15 (ADR 0007): the API moves to Google Cloud Run with 2 GiB and 1 vCPU per instance** (Frankfurt, at most 1 instance, Whisper baked into the image); the database stays on Render's free Postgres. **Since 2026-12-31 it is 3 GiB** (end of this section). Options that were weighed: transcribe in the Phase 9 worker, a lighter Whisper runtime, a paid Render plan, other free hosts (most also give 512 MB). On Cloud Run the container's writable file system is in memory, so uploaded audio counts against the 2 GiB. Measure again in spec 005, when MiniLM is added.
 
 ### On the 2 GiB target with Whisper and MiniLM (spec 005 T12, 2026-12-20)
 
@@ -272,6 +290,31 @@ The same request (`PUT /upload` with `vanilla.wav`, Whisper `tiny`) on a Free we
 - **For Cloud Run (spec 010):** the temp WAV was in memory here (`tmpfs`), as it will be there, but Starlette's spooled copy of the upload (about 30 MB) was not: expect about 1880 MiB. If that is too tight, raise the memory setting or lower the 30 MB limit; 2 GiB is the project's choice (ADR 0007), not Cloud Run's maximum.
 - **Times are not comparable** with the table above: this audio is different (three of the evaluation recordings joined) and other work ran on the computer during part of the test. Spec 010 must check the request timeout with 1 vCPU.
 - **Method:** as above, in a throwaway container and database, removed afterwards. **Limits:** the same, and only three big uploads.
+
+### With the agent (spec 007 T11, 2026-12-31)
+
+**Result: 2 GiB is too tight for 30 MB uploads, and the agent isn't the reason.** In one of six measurements the server closed the connection during the third big upload, without an answer. The same measurements with the code of `main`, without the agent, give the same peaks.
+
+`anon` + `shmem` in MiB, 2 GiB, no swap, production command. Each row is a new container and database; each number is one 30 MB upload (15.6 min of speech), in order.
+
+| Code | How it ran | Idle | Peak of each 30 MB upload |
+|---|---|---|---|
+| Agent | alone | 980 | 1605, **1922**, **server died** |
+| Agent | next to the row below | 981 | 1690, 1767, 1698, 1836, 1800 |
+| `main` | next to the row above | 975 | 1600, 1749, 1806, 1884, 1735 |
+| `main` | alone | 973 | 1495, 1710, 1882, 1841 |
+| Agent | alone | 980 | 1588, 1735, 1751, 1825 |
+| Agent, `MALLOC_ARENA_MAX=2` | alone | 980 | 1522, 1716, 1815, 1858 |
+
+- **The agent adds about 7 MiB.** LangGraph, the tools and the client are loaded at startup; an upload doesn't use them.
+- **The peak comes while Whisper transcribes,** not in the ingestion: in the last five rows, the highest value after the transcription was 1563 MiB.
+- **The first big uploads leave more memory in use** (about 1100 MiB before them, 1210 to 1570 after), so the third or fourth has the highest peak. The same file varies by up to 300 MiB between uploads.
+- **Limiting the allocator's arenas didn't help** (`MALLOC_ARENA_MAX=2`, [glibc](https://sourceware.org/glibc/manual/latest/html_node/Memory-Allocation-Tunables.html)).
+- **Why the server died is not proven.** An out-of-memory kill is the likely reason (Claude's judgment): the upload before it was 126 MiB below the limit. The script removed that container before its exit state was read; the later runs read it, and none of them died.
+- **Decision (2026-12-31, spec 007 AC-7.3): 3 GiB,** here and on Cloud Run (ADR 0007, "Changes"). Not chosen: smaller uploads, or waiting for spec 010.
+- **With 3 GiB, five uploads in a row** (agent, alone, idle 980 MiB): peaks 1628, 1782, 1939, **2006** and 1753 MiB, all answered with 200, no kill. That leaves about 1 GiB. **Not known:** whether the memory at rest stops growing after more uploads (it was 1647 MiB after the fifth).
+- **For Cloud Run (spec 010):** add about 30 MB for Starlette's copy of the upload, which was not in memory here.
+- **Method:** as above, in throwaway compose projects with their own database and copies of the model caches, removed afterwards. The audio is three of the evaluation recordings joined and cut to 29.98 MB.
 
 **Method:**
 - `docker compose up --build` on Docker Desktop 29.10.1 (WSL 2, cgroup v2), dev database migrated with `alembic upgrade head`. Runs 2 and 3 used a temporary override file (not committed) with `memswap_limit: 512m`, which sets RAM + swap = 512 MiB, so no swap; run 3 also replaced the command.

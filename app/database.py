@@ -1,4 +1,5 @@
-from sqlalchemy import URL, create_engine
+from contextlib import contextmanager
+from sqlalchemy import URL, create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 import os
 
@@ -51,3 +52,24 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def _make_read_only(session, transaction, connection):
+    connection.execute(text("SET TRANSACTION READ ONLY"))
+
+
+@contextmanager
+def read_only_session():
+    """A new session that can't write: PostgreSQL itself refuses it (spec 007 AC-5.3). For
+    the agent's tools, one per tool call, so no two threads share a session and no
+    connection is held while the LLM works (AC-4.6). It never commits.
+
+    SET TRANSACTION lasts one transaction, so it runs at the start of each one (after_begin):
+    a commit inside the block can't open a second transaction that writes.
+    """
+    db = SessionLocal()
+    event.listen(db, "after_begin", _make_read_only)
+    try:
+        yield db
+    finally:
+        db.close()   # also rolls back and gives the connection back to the pool

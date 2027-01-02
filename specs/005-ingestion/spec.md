@@ -39,7 +39,7 @@ The tables exist since Phase 1 (`specs/001-data-model`), but no endpoint writes 
 | `/ask`, vector search, retrieval isolation, the LLM | `006-ask`. **Done 2026-12-27** (its R2 to R6) |
 | Citing the exact segment inside a chunk: the chunk's range (about 30 s) finds it, then the stored segments in that range give the phrase and its time (a few seconds) | `006-ask` (the data is stored by R1-R3). **Decided there not to do it** (its Q2): a citation covers the chunk's whole range, about 45 s since ADR 0009 |
 | Endpoints to list or read stored transcriptions (Q9) | `006-ask`. **Listing done** (`GET /transcriptions`, its R8); reading a source's full text is not planned (its Q13) |
-| Queries by session and time range, without vector search (e.g. "what was said between 10:00 and 10:15") | `007-agent` (metadata queries) |
+| Queries by session and time range, without vector search (e.g. "what was said between 10:00 and 10:15") | `007-agent`. **Decided there not to do it for now** (its Q5): it filters by day and by recording, not by a time inside the recording |
 | Ingesting a session while it is open (incremental chunks) | Not planned: asking before close is a non-goal (`000-vision.md` section 5) |
 | Running transcription or ingestion in a separate worker process | Not planned: spec 009 was cut on 2026-12-20 (one Cloud Run instance with 2 GiB, ADR 0007; ingestion already runs in a thread) |
 | Retrying failed or stuck ingestion automatically | Not planned for now: G5 |
@@ -126,7 +126,7 @@ Validates `.wav`, converts to 16 kHz mono PCM, saves a temp file in `./temp_audi
 - **AC-6.3** THE `sentence-transformers` version SHALL be pinned in `requirements.txt` and constitution section 1.
 
 ### R7. Memory with both models
-- **AC-7.1** `compose.yaml` SHALL limit the API to 2 GiB with no swap (`memswap_limit` equal to the memory limit), mirroring ADR 0007 (Q11).
+- **AC-7.1** `compose.yaml` SHALL limit the API to 3 GiB with no swap (`memswap_limit` equal to the memory limit), mirroring ADR 0007 (Q11). (2 GiB until 2026-12-31: spec 007 AC-7.3 found it too tight.)
 - **AC-7.2** WHEN Whisper and MiniLM are loaded, THE peak memory while transcribing and ingesting `vanilla.wav` SHALL be measured without swap (method of spec 004 T13) and recorded in `docs/architecture.md` section 10, against the 2 GiB target.
 
 ## 5. Traceability
@@ -162,7 +162,7 @@ Test names are chosen in `tasks.md`; this column says what each test checks.
 | AC-6.1 | `alembic upgrade head` on an empty database (test fixture) and on the dev volume | Yes (2026-12-20: `test_alembic_downgrade`, `test_check_alembic`, `test_columns_after_upgrade` on an empty database; the dev database is at head `9b48b92d96bf`) |
 | AC-6.2 | Review of `specs/001-data-model/spec.md` and `docs/architecture.md` sections 2 and 3 | Yes (2026-12-20, T13: spec 001 sections 2, 3, AC-1.2 and Q2; `docs/architecture.md` sections 1, 2, 3) |
 | AC-6.3 | Review of `requirements.txt` and constitution section 1 | Yes (2026-12-17, T2: `sentence-transformers==6.3.0` and `transformers==5.27.1` in `requirements.txt` and constitution section 1) |
-| AC-7.1 | Review of `compose.yaml`; `docker inspect` shows the 2 GiB limit and no swap | Yes (2026-12-20: `docker inspect` shows `Memory` and `MemorySwap` both 2147483648; in the container `memory.max` 2 GiB, `memory.swap.max` 0) |
+| AC-7.1 | Review of `compose.yaml`; `docker inspect` shows the 2 GiB limit and no swap | Yes (2026-12-20: `docker inspect` shows `Memory` and `MemorySwap` both 2147483648; in the container `memory.max` 2 GiB, `memory.swap.max` 0; 3 GiB since 2026-12-31, checked in a container with the same settings: `memory.max` 3221225472, `memory.swap.max` 0) |
 | AC-7.2 | Measurement as in spec 004 T13, recorded in `docs/architecture.md` section 10 | Yes (2026-12-20, T12: idle 577 MiB, `vanilla.wav` peak 695 MiB, 30 MB upload peak 1379 MiB, no OOM kill; `docs/architecture.md` section 10) |
 
 ## 6. Known gaps

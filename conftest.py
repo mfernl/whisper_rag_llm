@@ -39,13 +39,18 @@ from sqlalchemy.orm import sessionmaker
 from pathlib import Path
 from docker.errors import DockerException
 import warnings
-from app.llm import GeneratedAnswer, LLMAnswer
+from app.llm import GeneratedAnswer, LLMAnswer, LLMProviderError
 from app.models import User, RealTimeSession, BatchTranscription
 from app.security import hash_password
 from fastapi.testclient import TestClient
 import hashlib
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 from datetime import datetime, timezone
+from langchain_core.messages import AIMessage
 
 # The repo root (this file's folder). Tests build file paths from it, so they work
 # from any working directory, on Windows and on Linux (spec 004 AC-3.1).
@@ -339,6 +344,18 @@ def ingestion_on_test_db(db_session, monkeypatch):
 
 
 @pytest.fixture
+def read_only_on_test_db(db_session, monkeypatch):
+    """Supports spec 007 AC-5.3: read_only_session() opens its session on db_session's
+    connection, so it sees the test's rows. Its transaction is then a savepoint, and
+    PostgreSQL ends the read-only mode with it (plan section 4.5).
+
+    Don't use db_session, or an object loaded with it, inside the block: its savepoint would
+    be inside the read-only one and end with it. In the app each has its own connection."""
+    monkeypatch.setattr(database, "SessionLocal", sessionmaker(
+        bind=db_session.get_bind(), join_transaction_mode="create_savepoint"))
+
+
+@pytest.fixture
 def app_embedder(fake_embedder, monkeypatch):
     """Supports spec 005 T5: puts the FakeEmbedder on app.state for clients that don't run
     lifespan (which is what normally sets app.state.embedder). raising=False because the
@@ -398,3 +415,125 @@ def asking_client(api_client, app_embedder, fake_answer_generator):
     """Supports spec 006 R3 to R6: api_client whose /ask can run: the app has the fake
     embedder and the fake LLM."""
     return api_client
+
+
+class FakeAgentLLM:
+    """Supports spec 007 T5: stands in for the agent's LLM (no key, no network, no cost). It
+    plays a script, one reply per next_step(), in the order the test wrote it:
+
+        fake_agent_llm.will_call(("search_transcript", {"text": "budget"}))
+        fake_agent_llm.will_answer(("It was cut.", ["c1"]))
+
+    `calls` has the messages, allow_tools, timeout and force_tool of each next_step()."""
+
+    def __init__(self):
+        self.calls = []
+        self._script = []
+        self._tool_calls = 0   # to give each tool call its own id
+
+    def will_call(self, *calls):
+        """One reply that asks for a tool: (name, arguments). Several pairs are several calls in
+        the same reply. The arguments can be wrong on purpose."""
+        tool_calls = []
+        for name, arguments in calls:
+            self._tool_calls += 1
+            tool_calls.append({"name": name, "args": arguments, "type": "tool_call",
+                               "id": f"toolu_{self._tool_calls}"})
+        self._script.append(AIMessage(content="", tool_calls=tool_calls))
+
+    def will_answer(self, *statements):
+        """The final answer: (text, labels) pairs. Without any, the LLM doesn't know."""
+        self._script.append({"answered": bool(statements), "statements": [
+            {"text": text, "citation_ids": labels} for text, labels in statements]})
+
+    def will_fail(self, error):
+        """An LLMTimeout or an LLMProviderError instead of a reply."""
+        self._script.append(error)
+
+    def next_step(self, messages, *, allow_tools, timeout, force_tool=False):
+        # Imported here: app.agent_llm loads torch, and most tests don't need it.
+        from app.agent_llm import AgentAnswer, LLMStep
+
+        # A copy: the graph goes on adding messages to its history.
+        self.calls.append({"messages": list(messages), "allow_tools": allow_tools,
+                           "timeout": timeout, "force_tool": force_tool})
+        if not self._script:
+            pytest.fail(f"FakeAgentLLM: call number {len(self.calls)} is not in the script")
+        reply = self._script.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        if isinstance(reply, AIMessage):
+            if not allow_tools:   # what the real adapter does
+                raise LLMProviderError("the LLM asked for a tool in the last step")
+            return LLMStep(message=reply, answer=None, input_tokens=900, output_tokens=60)
+        return LLMStep(message=AIMessage(json.dumps(reply, ensure_ascii=False)),
+                       answer=AgentAnswer.model_validate(reply),
+                       input_tokens=900, output_tokens=60)
+
+
+@pytest.fixture
+def fake_agent_llm():
+    """Supports spec 007 T5: a FakeAgentLLM with an empty script."""
+    return FakeAgentLLM()
+
+
+class FakeAnthropic:
+    """Supports spec 007 T5: a server on this machine that answers like Anthropic's API, to test
+    the adapter with the real ChatAnthropic. `url` goes in its base_url. `requests` has the body
+    of each request, as a dict."""
+
+    def __init__(self):
+        self.requests = []
+        self._replies = []
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                fake.requests.append(json.loads(body))
+                status, reply, delay = (fake._replies.pop(0) if fake._replies
+                                        else (500, {"error": "no reply was prepared"}, 0))
+                time.sleep(delay)
+                data = json.dumps(reply).encode()
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                except ConnectionError:
+                    pass   # the client stopped waiting: a timeout test
+
+            def log_message(self, *args):
+                pass       # the default one writes every request to the console
+
+        # Port 0: the system picks a free one. Only this machine can connect.
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._server.server_port}"
+        # poll_interval: how long stop() can take. The default is half a second per test.
+        threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.02},
+                         daemon=True).start()
+
+    def reply(self, *content, stop_reason="end_turn", status=200, delay=0):
+        """Prepare the next reply: its content blocks, or an error `status`. `delay` is in
+        seconds."""
+        if status == 200:
+            body = {"id": "msg_1", "type": "message", "role": "assistant",
+                    "model": "claude-haiku-5-5", "content": list(content),
+                    "stop_reason": stop_reason, "stop_sequence": None,
+                    "usage": {"input_tokens": 900, "output_tokens": 60}}
+        else:
+            body = {"type": "error", "error": {"type": "api_error", "message": "boom"}}
+        self._replies.append((status, body, delay))
+
+    def stop(self):
+        self._server.shutdown()
+        self._server.server_close()
+
+
+@pytest.fixture
+def fake_anthropic():
+    """Supports spec 007 T5: a running FakeAnthropic, stopped after the test."""
+    server = FakeAnthropic()
+    yield server
+    server.stop()

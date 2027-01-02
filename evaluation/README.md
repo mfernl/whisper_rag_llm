@@ -2,9 +2,21 @@
 
 By-hand evaluation of the search behind `/ask`: `questions.json` is the answer key, `export_segments.py` transcribes the recordings into `segments/`, and `metrics.py` has the hit rate and MRR. `ask_eval.py` asks the same questions through the real API and LLM (AC-4.7); it needs the API running and costs a little. See `specs/006-ask/plan.md` section 2.
 
+## The agent (spec 007 AC-6.3, AC-6.4)
+
+`agent_questions.json` has 12 questions for `POST /agent`, each with its expected answer, tools and dates, plus the fixed dates of the recordings and a fixed "now" (Thursday 2026-12-17). `agent_eval.py` starts a throwaway PostgreSQL, loads the exported segments with those dates, and asks the 12 questions to the agent, and the 24 of `questions.json` to the agent and to `/ask`:
+
+```
+python -m evaluation.agent_eval
+```
+
+It needs Docker and `ANTHROPIC_API_KEY`, and costs a little (about 100 LLM calls). It checks the tools and the dates by itself; a person reads the answers in `results/<date>-agent.md`. A second run on the same day is saved as `<date>-agent-2`. The results of the two runs of 2026-12-31, and what changed between them, are in `specs/007-agent/spec.md` section 5.
+
+The real-time session (`r5`, `segments/r5.auto.json`) was transcribed once with `export_recording()` in `auto` mode. It is only in `agent_questions.json`: in `questions.json` it would change the retrieval results of spec 006.
+
 ## Credits and licence
 
-The recordings are Wikipedia articles read aloud. The links point to the current version of each article on 2026-12-26.
+`recordings/meeting_recording.mp3` is an invented team meeting, written and recorded for this project. The other recordings are Wikipedia articles read aloud. The links point to the current version of each article on 2026-12-26.
 
 | Recording | Article |
 |---|---|

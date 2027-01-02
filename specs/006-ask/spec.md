@@ -44,7 +44,7 @@ So this spec measures retrieval **first** (R1), on an evaluation set built from 
 ### Out of scope
 | Item | Where it goes |
 |---|---|
-| Questions that combine content and metadata ("last Tuesday's meeting"), filters by date or source, queries by time range without vector search | `007-agent` |
+| Questions that combine content and metadata ("last Tuesday's meeting"), filters by date or source, queries by time range without vector search | `007-agent`. **Done 2026-12-31** (`POST /agent`): questions with a date or a recording, and counts and lengths. What was said in a time range inside a recording is not planned (its Q5, G3) |
 | Generation metrics (faithfulness, answer relevancy, context precision and recall) | `008-evaluation` (RAGAS), which reuses this spec's evaluation set. This spec only measures retrieval and reads the answers by hand |
 | Asking about a real-time session that is still open | Not planned (`000-vision.md` section 5): open sessions have no chunks |
 | Searching sources whose ingestion failed or is still pending | Not planned for now: spec 005 G5 (no automatic retry); see G6 |

@@ -1,7 +1,7 @@
 from fastapi import FastAPI, UploadFile, HTTPException, Depends, Body, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, StringConstraints
+from pydantic import AfterValidator, BaseModel, StringConstraints
 from typing import Annotated, Literal
 import os
 from pydub import AudioSegment
@@ -33,8 +33,11 @@ from contextlib import asynccontextmanager, suppress
 from functools import partial
 import threading
 import uuid
+from zoneinfo import ZoneInfo, available_timezones
 from app.auth import (check_logout, check_refresh_token, create_access_token, create_refresh_token,
                       require_admin, require_user, revoke_family)
+from app.agent import AgentResponse, ask_agent
+from app.agent_llm import load_agent_llm
 from app.ask import AskResponse, ask_question
 from app.embeddings import Embedder, load_embedding_model
 from app.ingestion import BatchSource, IngestionSource, SessionSource, ingest
@@ -78,6 +81,7 @@ async def lifespan(app: FastAPI):
     app.state.model = load_whisper_model()
     app.state.embedder = load_embedding_model()
     app.state.answer_generator = load_answer_generator()   # None without a key (spec 006 AC-6.2)
+    app.state.agent_llm = load_agent_llm()   # None without a key (spec 007 AC-1.5)
     app.state.worker = Thread(target=transcription_worker, args=(app.state.model,), daemon=True)
     app.state.worker.start()
     # The sweeper closes expired real-time sessions (spec 005 AC-2.6). Kept on app.state:
@@ -466,6 +470,46 @@ def ask(body: AskRequest, request: Request, user: User = Depends(require_user),
     `username` out of a normal user's citations."""
     return ask_question(db, request.app.state.embedder, request.app.state.answer_generator,
                         user, body.question, time_now())
+
+
+# Read once: available_timezones() looks through the time zone files every time.
+TIME_ZONES = available_timezones()
+
+
+def check_time_zone(name: str) -> str:
+    """Accept only a known IANA name. ValueError becomes a 422. It also keeps a path such as
+    "../x" away from ZoneInfo, which looks for a file with that name."""
+    if name not in TIME_ZONES:
+        raise ValueError("unknown time zone: use an IANA name such as Europe/Madrid")
+    return name
+
+
+class AgentRequest(AskRequest):
+    """JSON body of /agent (spec 007 AC-1.2): the question, with the rules of /ask, and the time
+    zone in which "today" and "last Tuesday" are read."""
+    time_zone: Annotated[str, AfterValidator(check_time_zone)] = "Europe/Madrid"
+
+
+@app.post("/agent", response_model=AgentResponse, description=(
+    "Ask a question about your recordings that can also name a day, such as \"What did they say "
+    "about the budget last Tuesday?\", or be about the recordings themselves, such as \"How many "
+    "did I upload last week?\". An agent decides what to search and what to count, with up to 4 "
+    "calls to its two tools, which only read. Every statement of the answer cites where it comes "
+    "from: a fragment, a recording or a query with its totals. `steps` shows the calls it made. If "
+    "the recordings don't hold the answer, `answered` is false. Admins ask about every user's "
+    "recordings. "
+    "Sends your question, the retrieved transcript fragments and the dates, durations, types and "
+    "states of your recordings, with today's date in your time zone, to Anthropic (Claude Haiku "
+    "5.5). Audio, embeddings, usernames and source ids are not sent. "
+    "At most 500 characters, and a known time zone (422). At most 100 questions per user and UTC "
+    "day, together with /ask (429). No LLM configured: 503; the LLM fails: 502; it takes too "
+    "long, at most 60 seconds in total: 504."))
+def agent(body: AgentRequest, request: Request, user: User = Depends(require_user),
+          db: Session = Depends(get_db)):
+    """Spec 007 R1. A plain def, as /ask: a run blocks for seconds, so FastAPI runs it in a
+    thread."""
+    return ask_agent(db, request.app.state.embedder, request.app.state.agent_llm, user,
+                     body.question, ZoneInfo(body.time_zone), time_now())
 
 
 def to_stored_segments(out: list[dict]) -> list[dict]:

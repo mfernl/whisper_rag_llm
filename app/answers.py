@@ -5,7 +5,9 @@ Pure functions: no database, no LLM. Our rules go in the system message; everyth
 from outside (the transcripts and the question) goes in the user message, as JSON.
 """
 import json
+import re
 from dataclasses import dataclass
+from functools import cache
 
 from app.llm import LLMAnswer, Statement
 from app.retrieval import RetrievedChunk
@@ -83,7 +85,19 @@ def _pieces(text: str) -> set[str]:
     return {text[i:i + LEAK_LENGTH] for i in range(len(text) - LEAK_LENGTH + 1)}
 
 
-_PROMPT_PIECES = _pieces(SYSTEM_PROMPT)   # computed once: the prompt never changes
+# What a leak marker looks like, so that one parameter (the prompt) gives the filter both signs.
+_MARKER = re.compile(r"lm-[0-9a-f]{8}")
+
+
+@cache   # computed once per prompt: there are two, /ask's and the agent's, and they never change
+def _leak_signs(system_prompt: str) -> tuple[str, set[str]]:
+    """What gives this prompt away: its marker and its pieces. The marker is apart because it
+    is shorter than a piece. ValueError if the prompt has none: half of the filter would be
+    missing, and nothing would show it."""
+    marker = _MARKER.search(system_prompt)
+    if marker is None:
+        raise ValueError("the system prompt has no leak marker")
+    return marker.group(), _pieces(system_prompt)
 
 
 @dataclass(frozen=True)
@@ -103,22 +117,25 @@ def _keep_known_citations(statement: Statement, labels: set[str]) -> Statement:
                      citation_ids=[c for c in statement.citation_ids if c in labels])
 
 
-def _leaks_prompt(statement: Statement) -> bool:
+def _leaks_prompt(statement: Statement, system_prompt: str = SYSTEM_PROMPT) -> bool:
     """Step 3 (AC-5.7): the text has the leak marker or a piece of the system prompt."""
-    return (LEAK_MARKER in _normalize(statement.text)
-            or not _PROMPT_PIECES.isdisjoint(_pieces(statement.text)))
+    marker, pieces = _leak_signs(system_prompt)
+    return (marker in _normalize(statement.text)
+            or not pieces.isdisjoint(_pieces(statement.text)))
 
 
-def validate_answer(answer: LLMAnswer, labels: set[str]) -> ValidatedAnswer:
+def validate_answer(answer: LLMAnswer, labels: set[str],
+                    system_prompt: str = SYSTEM_PROMPT) -> ValidatedAnswer:
     """Keep only what can be trusted of the LLM's answer. labels are the fragments sent
-    ("c1", "c2"...).
+    ("c1", "c2"...). system_prompt is the one that the LLM got and must not repeat: the agent
+    passes its own (spec 007 AC-5.7).
 
     The order matters: a statement whose citations are all unknown has none left only after
     step 1, so step 2 comes next.
     """
     known = [_keep_known_citations(s, labels) for s in answer.statements]    # step 1
     cited = [s for s in known if s.citation_ids]                             # step 2
-    safe = [s for s in cited if not _leaks_prompt(s)]                        # step 3
+    safe = [s for s in cited if not _leaks_prompt(s, system_prompt)]         # step 3
     answered = answer.answered and bool(safe)                                # step 4 (AC-4.4)
     return ValidatedAnswer(
         answered=answered,
