@@ -44,6 +44,7 @@
   - Different fragments between runs of `/ask` raise an error.
 - **Done when:** the tests pass.
 - **Commit:** `feat(evaluation): which metric each answer gets`
+- **Done 2027-01-02:** 73 tests in `tests/test_quality.py`, without Docker, a key or RAGAS; full suite 775 passed, 15 deselected. 21 wrong versions of the code each fail a test. `jobs_for()` gives what the judge has to score, `zeros_for()` the scores that are 0 without a call, and `refusals_for()` the unanswerable questions, right or wrong; a failed run there is not right. `calls_for()` gives the calls of a job, 834 for the real questions: T4 needs it for the confirmation and the quota. The 3 tests of T1 changed, because one answer now gives several jobs. **Decision:** a run that failed before it read any fragment has no search score, because no search was measured (exception in AC-4.6), and T3 has to list the failed runs. `summarise()` still mixes `/ask` and the agent in one mean: T3 separates them.
 
 ### T3. Three runs, the range and the targets
 - **Teaches:** how to report a number that changes by chance, and why a missing value is not a zero and not a detail.
@@ -51,7 +52,7 @@
 - **Closes:** AC-2.5, AC-5.1 (part: the comparison), AC-5.4 (part: the list), AC-6.3 (part: the report), AC-7.7 (part: the table).
 - **Files:** `evaluation/quality.py`, `tests/test_quality.py`.
 - **Steps:**
-  - Tests first: mean, lowest and highest of 3 runs; a question that crosses 0.75 between runs is listed; with one missing score the target is `unknown`, never `met`; the number of questions answered is always next to faithfulness.
+  - Tests first: mean, lowest and highest of 3 runs; a question that crosses 0.75 between runs is listed; with one missing score the target is `unknown`, never `met`; the number of questions answered is always next to faithfulness; every failed run is listed with its question and its error (AC-4.5).
   - The Markdown report: the table for the README, then the answers that a person has to read (AC-5.4).
 - **Done when:** the tests pass and the report of invented scores reads well.
 - **Commit:** `feat(evaluation): runs, range and targets in the report`

@@ -10,7 +10,11 @@ from typing import Protocol
 
 class Metric(Enum):
     """What a score measures. The value is its name in the saved files."""
-    FAITHFULNESS = "faithfulness"   # does the answer say only what the LLM read?
+    FAITHFULNESS = "faithfulness"             # does the answer say only what the LLM read?
+    ANSWER_ACC = "answer_accuracy"            # is the answer right, against the expected one?
+    ANSWER_RELEVANCY = "answer_relevancy"     # does the answer talk about the question?
+    CONTEXT_RECALL = "context_recall"         # did the search find all the expected answer needs?
+    CONTEXT_PRECISION = "context_precision"   # are the useful fragments at the top?
 
 
 @dataclass(frozen=True)
