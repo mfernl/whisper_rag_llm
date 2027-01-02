@@ -1,5 +1,5 @@
 # Constitution — whisper_rag_llm
-Version: 4.8.0 · Date: 2026-12-31
+Version: 4.9.0 · Date: 2027-01-02
 
 ## 1. Fixed stack
 Changing any of these elements requires opening a decision record (ADR) in `docs/decisions/`.
@@ -16,10 +16,10 @@ Changing any of these elements requires opening a decision record (ADR) in `docs
 | Agent (`POST /agent`, spec 007) | LangGraph, Graph API, with our own graph (ADR 0010) | langgraph 1.3.6 |
 | Authentication | python-jose + bcrypt | python-jose 3.5.0 · bcrypt 5.0.0 |
 | Packaging | Docker + Docker Compose | — |
-| LLM judge for RAGAS (spec 008, not in the image) | Google Gemini on the free tier, a different model family from the generator (ADR 0008; Gemini 3.6 Flash first, confirmed in spec 008) | pinned when spec 008 adds it |
+| Evaluation with an LLM judge (spec 008, by hand; not in the image or in CI) | RAGAS, with Google Gemini 3.5 Flash-Lite on the free tier as the judge: a different model family from the generator (ADR 0008), called with the `openai` client | model `gemini-3.5-flash-lite` · ragas 0.4.4 · openai 3.77.0 |
 | Testing (not in the image) | pytest + pytest-asyncio + httpx2 + testcontainers-python | pytest 9.2.0 · pytest-asyncio 1.5.0 · httpx2 2.18.1 · testcontainers 4.15.0 |
 
-Exact versions are pinned in `requirements.txt` (and torch also in the `Dockerfile`); test-only ones in `requirements-dev.txt`, which the Dockerfile does not install. This table and those files must always match.
+Exact versions are pinned in `requirements.txt` (and torch also in the `Dockerfile`); test-only ones in `requirements-dev.txt`, which the Dockerfile does not install; those of the evaluation in `requirements-eval.txt`, which neither the Dockerfile nor CI installs. This table and those files must always match.
 
 **LLM (Phases 6 to 8):** decided in ADR 0008 (v4.4.0, 2026-12-20); see the two LLM rows above. Only text (the question and the retrieved chunks) and, for the agent, recording metadata go to the provider (section 5, Third parties). The API key lives in `.env` locally and in Secret Manager on Cloud Run, never in git.
 
@@ -58,7 +58,7 @@ Exact versions are pinned in `requirements.txt` (and torch also in the `Dockerfi
 - **Secrets.** Passwords, keys and other secrets are read from environment variables (a `.env` file locally). They must never appear in git or in logs.
 - **Credentials.** User and admin passwords are stored only as bcrypt hashes. Credentials and tokens never travel in URLs or query strings.
 - **Tokens.** Every access token has an expiry date and it is always verified. There are no hard-coded tokens or authentication bypasses.
-- **Third parties.** Only text (retrieved transcript chunks and the user's question) and, for the agent, the dates, durations, types and states of the asker's recordings are sent to the external LLM provider (ADR 0010). Audio and embeddings never leave the server, and usernames and source ids are never sent to the provider. This is stated in the README and in the description of every endpoint that calls the LLM.
+- **Third parties.** Only text (retrieved transcript chunks and the user's question) and, for the agent, the dates, durations, types and states of the asker's recordings are sent to the external LLM provider (ADR 0010). Audio and embeddings never leave the server, and usernames and source ids are never sent to the provider. This is stated in the README and in the description of every endpoint that calls the LLM. The evaluation (spec 008), run by hand, also sends its own data to Google Gemini: the questions, transcripts and answers of `evaluation/`, which are public in this repository. Data of the application's users is never sent there, and the deployed API never calls Gemini.
 - **Persistence.** Each transcription request of a real-time session is stored in the database as soon as it is transcribed, linked to its session, with the date and time it was received and Whisper's full output. Closing a session records its close date and time. Transcriptions are never kept only in memory. See `docs/decisions/0002-store-each-realtime-request.md`.
 - **Retention.** Transcriptions and their embeddings are kept in the database. Users cannot delete them; deletion is not a feature.
 - **Upload limits.** Every audio upload is restricted by format (only `.wav`), maximum size per request and maximum amount of audio per user. The limits are stated in the endpoint description; their values are defined in the feature specs, not here.

@@ -242,7 +242,7 @@ Test names are chosen in `tasks.md`.
 
 | Criterion | How it is checked | Passes? |
 |---|---|---|
-| AC-1.1 | By hand: the dashboard's numbers and date, in this section | No |
+| AC-1.1 | By hand: the dashboard's numbers and date, in this section | Yes (2027-01-02, below) |
 | AC-1.2, AC-1.3 | Tests with a fake judge: the count and both limits, also for a judge that always says "right". By hand: the real check, recorded here | No |
 | AC-1.4, AC-1.5 | By hand: the real scores and the disagreements, recorded here | No |
 | AC-1.6 | Test: the full run doesn't start without a passed check or a recorded decision | No |
@@ -262,7 +262,17 @@ Test names are chosen in `tasks.md`.
 | AC-7.1 | Review | No |
 | AC-7.2, AC-7.3 | Tests: the variable is set before RAGAS is imported; no key in a result or a message | No |
 | AC-7.4, AC-7.5 | CI is green without RAGAS | No |
-| AC-7.6, AC-7.7 | Review | No |
+| AC-7.6, AC-7.7 | Review | AC-7.6 yes (constitution v4.9.0, ADR 0008 note); AC-7.7 no |
+
+### The judge's limits (AC-1.1)
+
+Read by Marco in the AI Studio dashboard on **2027-01-02**, for `gemini-3.5-flash-lite` on the free tier:
+
+| Requests per minute | Tokens per minute | Requests per day |
+|---|---|---|
+| 15 | 250,000 | 500 |
+
+They are the numbers that section 3.4 had from a third party. 500 is over the minimum of 300, so the judge doesn't change. The limit of tokens is far away: 15 calls of about 1,000 to 2,000 tokens are under 30,000.
 
 ---
 
@@ -270,7 +280,7 @@ Test names are chosen in `tasks.md`.
 - **G1. The system was tuned on these questions** (spec 006 G10, spec 007 G7). The threshold, the setup and the agent's second try were chosen with them, so the results are a bit optimistic. Three runs reduce the noise, not this bias. The README has to say it.
 - **G2. A small set.** One question is 5 points for `/ask` and 3 for the agent. The numbers show large problems, not small differences.
 - **G3. The judge is a small model.** The free limits rule out the stronger one. R1 measures how good it is, on 49 answers with only 9 bad ones: one mistake there is 11 points.
-- **G4. The judge also changes between runs.** Its temperature is near 0, but it isn't fixed. Part of the variation in AC-2.5 comes from the judge and not from our system.
+- **G4. The judge also changes between runs.** We can't lower its temperature: this model ignores the setting without a warning ([troubleshooting](https://aistudio.google.com/docs/troubleshooting), found in T5). Part of the variation in AC-2.5 comes from the judge and not from our system.
 - **G5. Faithfulness doesn't see Whisper's mistakes.** "500 kN" is faithful to a wrong transcript (q12). Only answer accuracy shows it. The two must be read together.
 - **G6. Faithfulness doesn't check the citation.** A true claim that cites the wrong fragment gets full marks (Q6). AC-1.5 looks at citations for 19 answers only.
 - **G7. Claims about metadata are checked by code only in part.** Tools and dates are exact; the sentence about them is judged against the expected answer.
